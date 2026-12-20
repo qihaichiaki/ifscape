@@ -47,7 +47,7 @@ class ShadowCache {
         bool ready{};
         int cooldown{};
     };
-    std::array<Layer, 3 + LightGrid::maxSpots> layers_;
+    std::array<Layer, 3 + LightGrid::maxSpots + 6 * LightGrid::maxPoints> layers_;
     std::vector<Area> footprints_;
     std::vector<uint8_t> flags_;
     bool enabled_{};

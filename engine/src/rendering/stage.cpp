@@ -650,7 +650,7 @@ void Stage::shadowMaps(const Context& c) {
     shadows_.prepare(c.world.camera3d, c.world.environment);
     history_.enable(c.world.environment.shadowCache);
     timer_.mark("gather");
-    if (shadows_.count() || lights_.shadows()) {
+    if (shadows_.count() || lights_.shadows() || lights_.pointFaces()) {
         glDepthMask(GL_TRUE);
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.2f, 1.6f);
@@ -658,6 +658,8 @@ void Stage::shadowMaps(const Context& c) {
             drawShadow(shadows_.shadow(i), i);
         for (int i = 0; i < lights_.shadows(); ++i)
             drawShadow(lights_.shadow(i), i + 3);
+        for (int i = 0; i < lights_.pointFaces(); ++i)
+            drawShadow(lights_.pointFace(i), i + 3 + LightGrid::maxSpots);
         glDisable(GL_POLYGON_OFFSET_FILL);
         checkGL("shadow pass");
         timer_.mark("shadows");
@@ -734,6 +736,7 @@ Json Stage::stats() const {
                    {"drawnTrianglesWithShadows", triangles_},
                    {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
+    lights_.describePointShadows(result);
     describePlacements(result);
     result["color"] = pipeline_.color.stats();
     result["irradiance"] = fieldStats();

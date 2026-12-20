@@ -62,6 +62,10 @@ vec3 traceLamp(vec3 start,vec3 ray,float limit,int index,float jitter) {
         if (energy.w> -1.0) power*=smoothstep(energy.w,max(energy.w+.00001,axis.w),dot(-l,axis.xyz));
         if (power<=0.0) continue;
         vec3 f=projected(layer,start+t*ray,vec3(0),0.0,true,true,vec3(0),vec3(0));
+#ifdef IFSCAPE_GPU_GRID
+        if (energy.w< -2.5)
+            f=vec3(pointVisibility(layer,ray*d-side,vec3(0),0.0,true));
+#endif
         float phase=1.0-.43*dot(ray,l);
         float distanceLoss=clamp(t*extinction.x+extinction.y,0.0,1.0);
         float transmission=1.0-distanceLoss;

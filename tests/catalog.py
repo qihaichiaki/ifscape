@@ -184,6 +184,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
     )
     yield Check(
+        "point_shadows",
+        "tests/visual/point_shadows.py",
+        "windows+art",
+        ("--work", work / "point_shadows", "--reports", reports / "point_shadows", *parallel),
+    )
+    yield Check(
         "shadow_refresh",
         "tests/visual/shadow_refresh.py",
         "windows",
@@ -473,6 +479,10 @@ AREAS = {
     "engine/src/rendering/texture_stream": "prefetch residency",
     "engine/src/rendering/instances": "instances cli.instances",
     "engine/src/rendering/irradiance": "irradiance cli.irradiance",
+    "engine/src/rendering/cube.hpp": "point_shadows irradiance probes",
+    "engine/src/rendering/projectors.cpp": "point_shadows shadow_refresh spotlights",
+    "engine/src/rendering/shadow_cache": "point_shadows shadow_refresh",
+    "engine/shaders/project.glsl": "point_shadows spotlights",
     "engine/src/rendering/bake_field.cpp": "irradiance",
     "engine/shaders/irradiance.glsl": "irradiance",
     "toolchain/assets/irradiance": "irradiance cli.irradiance",

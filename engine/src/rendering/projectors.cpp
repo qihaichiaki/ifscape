@@ -1,18 +1,72 @@
 #include "lighting.hpp"
+#include "cube.hpp"
+#include "native_device.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace ifscape::render {
-void LightGrid::project(Textures& textures) {
+namespace {
+bool hasPointShadows() {
+#ifdef __EMSCRIPTEN__
+    return false;
+#else
+    return device().compute;
+#endif
+}
+} // namespace
+
+void LightGrid::describePointShadows(Json& result) const {
+    result["pointShadowSupported"] = hasPointShadows();
+    result["pointShadowLimit"] = pointLimit_;
+    result["pointShadowSize"] = hasPointShadows() ? pointSize : 0;
+    result["pointShadows"] = points_;
+    result["pointShadowOverflow"] = pointOverflow_;
+}
+
+void LightGrid::pointShadows(int limit) {
+    std::array<Light*, maxPoints> selected{};
+    points_ = pointOverflow_ = 0;
+    pointLimit_ = hasPointShadows() ? std::clamp(limit, 0, maxPoints) : 0;
+    for (auto& light : lights_) {
+        const auto& lamp = *light.source;
+        if (!lamp.shadows || lamp.cone != 0)
+            continue;
+        if (points_ >= pointLimit_ || lamp.range < .01f)
+            ++pointOverflow_;
+        else
+            selected[points_++] = &light;
+    }
+    // Preserve physical tiles when only a light's priority or score changes.
+    std::sort(selected.begin(), selected.begin() + points_,
+              [](const Light* a, const Light* b) { return a->sceneOrder < b->sceneOrder; });
+    for (int i = 0; i < points_; ++i) {
+        auto& light = *selected[i];
+        const float range = light.centerRadius.w;
+        const Vec3 origin(light.centerRadius);
+        // Four guard texels per side keep PCF footprints on the same tile.
+        const float slope = float(pointSize) / (pointSize - 8.f);
+        const auto projection = glm::perspective(2.f * std::atan(slope), 1.f, std::min(.025f, range * .01f), range);
+        const auto translate = glm::translate(Mat4(1), -origin);
+        for (int k = 0; k < 6; ++k)
+            pointViews_[i * 6 + k] = projection * glm::lookAt(Vec3(0), cubeAxes[k], cubeUp[k]) * translate;
+        // Point lights use analytic face coordinates and share spotDepth.
+        // A - B / majorDistance is the perspective hardware depth.
+        light.energyCosOuter.w = -3.f;
+        light.projection = {-2.f, float(4 * shadows_ + 6 * i), .5f - .5f * projection[2][2], -.5f * projection[3][2]};
+    }
+}
+
+void LightGrid::project(Textures& textures, int pointLimit) {
     std::array<std::string_view,maxSpots> names{};
     std::array<Light*, maxSpots> casters{};
     shadows_=spots_=dropped_=0;
     int count=0;
     for (auto& l:lights_) {
         const auto& lamp=*l.source;
-        if (!lamp.shadows && lamp.cookie.empty()) continue;
+        if (lamp.cone == 0 || (!lamp.shadows && lamp.cookie.empty()))
+            continue;
         if (spots_==maxSpots || lamp.cone<.1f || lamp.cone>=90 || lamp.range<.01f) {
             ++dropped_;
             continue;
@@ -46,7 +100,8 @@ void LightGrid::project(Textures& textures) {
     count=int(std::unique(names.begin(),names.begin()+count)-names.begin());
     for (auto& l:lights_) if (l.projection.x>=0 && !l.source->cookie.empty())
         l.projection.z=float(std::find(names.begin(),names.begin()+count,l.source->cookie)-names.begin());
-    layers_.prepare(resolution,shadows_,14);
+    pointShadows(pointLimit);
+    layers_.prepare(resolution, shadows_ + (pointFaces() + 3) / 4, 14, shadows_);
     cookies(textures,names,count);
     lampCount_=skippedVolumes_=0;
     for (const auto& l:lights_) if (l.source->scatter>0) {

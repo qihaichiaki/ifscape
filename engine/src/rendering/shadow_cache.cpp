@@ -24,9 +24,11 @@ void ShadowCache::enable(bool requested) {
 }
 size_t ShadowCache::gpuBytes() const {
     size_t result = 0;
-    for (const auto& layer : layers_)
-        if (layer.stationary)
-            result += LightGrid::resolution * LightGrid::resolution * 4;
+    for (size_t i = 0; i < layers_.size(); ++i)
+        if (layers_[i].stationary) {
+            const int size = i < 3 + LightGrid::maxSpots ? LightGrid::resolution : LightGrid::pointSize;
+            result += size * size * 4;
+        }
     return result;
 }
 Json ShadowCache::describe() const {
@@ -47,11 +49,11 @@ void ShadowCache::copy(const ShadowView& view, const Image& saved, Area r, bool 
     const auto image = view.target.texture();
     const int w = r.right - r.left, h = r.top - r.bottom;
     if (save)
-        transfer(image, GL_TEXTURE_2D_ARRAY, 0, r.left, r.bottom, view.layer, saved.id(), GL_TEXTURE_2D, 0, r.left,
-                 r.bottom, 0, w, h, 1);
+        transfer(image, GL_TEXTURE_2D_ARRAY, 0, view.x() + r.left, view.y() + r.bottom, view.layer, saved.id(),
+                 GL_TEXTURE_2D, 0, r.left, r.bottom, 0, w, h, 1);
     else
-        transfer(saved.id(), GL_TEXTURE_2D, 0, r.left, r.bottom, 0, image, GL_TEXTURE_2D_ARRAY, 0, r.left, r.bottom,
-                 view.layer, w, h, 1);
+        transfer(saved.id(), GL_TEXTURE_2D, 0, r.left, r.bottom, 0, image, GL_TEXTURE_2D_ARRAY, 0, view.x() + r.left,
+                 view.y() + r.bottom, view.layer, w, h, 1);
 #endif
 }
 void ShadowCache::Area::include(const Area& area) {
@@ -71,7 +73,7 @@ bool ShadowCache::Area::overlaps(const Area& other) const {
 }
 
 ShadowCache::Area ShadowCache::bounds(const ShadowView& view, const Box& box, const Mat4& transform, Vec4 wind) {
-    const int n = view.target.resolution();
+    const int n = view.size();
     // Bound X,Y and W independently. A box that reaches the eye plane must
     // be treated as unbounded even when most of its vertices are behind it.
     const Mat4 m = view.vp * transform;
@@ -95,7 +97,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
     buildQueue(view.vp, Pass::Shadow);
     auto& h = history_;
     auto& layer = h.layers_[slot];
-    const int size = view.target.resolution();
+    const int size = view.size();
     const auto full = Cache::complete(size);
     h.pixels_ += full.pixels();
     const bool reusable = h.enabled_ && queue_.size() <= 16384;
@@ -220,11 +222,15 @@ void Stage::drawShadow(ShadowView view, int slot) {
                     queue_[n++] = queue_[i];
             queue_.resize(n);
         };
-        view.target.begin(view.layer);
+        view.begin();
         const auto all = queue_;
         divide(true);
         renderPass(depth_, view.vp, Pass::Shadow);
+        // End the depth pass before copying a subregion of its attachment.
+        // Resume with the tile's viewport and depth layer explicitly bound.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         Cache::copy(view, *layer.stationary, full, true);
+        view.begin(false);
         queue_ = all;
         divide(false);
         if (!queue_.empty())
@@ -251,7 +257,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
     if (partial) {
         ++h.partial_;
         glEnable(GL_SCISSOR_TEST);
-        glScissor(dirty.left, dirty.bottom, dirty.right - dirty.left, dirty.top - dirty.bottom);
+        glScissor(view.x() + dirty.left, view.y() + dirty.bottom, dirty.right - dirty.left, dirty.top - dirty.bottom);
     } else
         ++h.full_;
     if (partial || restoreBase) {
@@ -265,11 +271,12 @@ void Stage::drawShadow(ShadowView view, int slot) {
         queue_.resize(n);
     }
     h.changed_ += dirty.pixels();
-    view.target.begin(view.layer, !restoreBase);
     if (restoreBase) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         Cache::copy(view, *layer.stationary, dirty, false);
         ++h.restored_;
     }
+    view.begin(!restoreBase, partial);
     if (!queue_.empty())
         renderPass(depth_, view.vp, Pass::Shadow);
     layer.ready = restoreBase;

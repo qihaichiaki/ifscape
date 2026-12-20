@@ -1,4 +1,5 @@
 #include "stage.hpp"
+#include "cube.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -41,13 +42,11 @@ Bytes Stage::probe(const Context& source,const Json& settings,Json& report) {
 
     // glReadPixels writes the lower screen row first. Match the +X..-Z
     // face and (s,t) conventions used by OpenGL and toolchain/assets/ibl.py.
-    const Vec3 axes[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-    const Vec3 up[]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
     const size_t bytes=size_t(n)*n*8;
     Bytes faces(bytes*6);
     for (int i=0;i<6;++i) {
-        camera.up=basis*up[i];
-        camera.target=camera.eye+basis*axes[i];
+        camera.up = basis * cubeUp[i];
+        camera.target = camera.eye + basis * cubeAxes[i];
         const auto& target=lightFrame(c,{0,0,n,n});
         target.bind();
         glReadPixels(0,0,n,n,GL_RGBA,GL_HALF_FLOAT,faces.data()+bytes*i);
