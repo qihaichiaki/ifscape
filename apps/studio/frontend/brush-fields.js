@@ -39,6 +39,19 @@ export function surfaces(scene,doc,ids){
     const folder=ground?file.slice(0,file.lastIndexOf('/')):null;
     items.push({id,visible,proxy,ground,folder,model:file,score:area(file,id,e)});
   }
+  const s=scene.app.state,path=s.editorScene;
+  const generated=path?.match(/^scenes\/([^/]+)\/main\.json$/);
+  if(generated&&scene.app.player.native){
+    const prefix=path.slice(0,-9),folder='assets/terrain/'+generated[1];
+    for(const cell of s.document.files[path]?.partition?.cells||[]){
+      if(!cell.scene.startsWith(prefix))continue;
+      const file=cell.scene.slice(prefix.length);
+      if(!/^\d+_\d+\.json$/.test(file))continue;
+      const model=folder+'/'+file.slice(0,-5)+'.glb',ground=files.get(model)?.ground;
+      if(ground)items.push({id:cell.id+'/surface',visible:false,proxy:false,partitioned:true,
+        ground,folder,model,score:Infinity});
+    }
+  }
   return items.sort((a,b)=>b.score-a.score);
 }
 
@@ -126,11 +139,11 @@ export function controls(items,changed,spec){
     source.options[1].disabled=!item.proxy;
     source.options[2].hidden=source.options[2].disabled=!item.ground;
     source.value=item.ground?'terrain':item.visible?'model':'collider';
-    source.disabled=!item.ground&&(!item.visible||!item.proxy);
+    source.disabled=!!item.partitioned||!item.ground&&(!item.visible||!item.proxy);
     if(item.ground){
       const last=layer.value,prior=tiles.value;
-      group=items.filter(row=>row.folder===item.folder).map(row=>row.id);
-      tiles.innerHTML=`<option value="all">同目录 · ${group.length} 块</option><option value="one">仅当前地块</option>`;
+      group=items.filter(row=>row.folder===item.folder&&row.partitioned===item.partitioned).map(row=>row.id);
+      tiles.innerHTML=`<option value="all">${item.partitioned?'跨分区':'同目录'} · ${group.length} 块</option><option value="one">仅当前地块</option>`;
       if(spec?.targets?.includes(id)&&spec.targets.length>1)
         tiles.add(new Option('沿用配方 · '+spec.targets.length+' 块','saved'));
       if(prior==='one')tiles.value=prior;

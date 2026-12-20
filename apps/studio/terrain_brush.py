@@ -10,6 +10,7 @@ from collections import OrderedDict
 from functools import lru_cache
 from io import BytesIO
 from math import acos, degrees, hypot, isqrt
+import re
 import sys
 
 from toolchain.assets.preflight_data import ref
@@ -256,6 +257,10 @@ class Terrain:
                 self.info["loaded"] = len(self.seen)
                 return self.seen[path]
             session = self.session
+            if "cell" in file:
+                from .terrain_tiles import mounted_scene
+
+                mounted_scene(session, file["cell"])
             cache = getattr(session, "_terrain_grids", None)
             if cache is None:
                 session._terrain_grids = cache = OrderedDict()
@@ -294,12 +299,68 @@ class Terrain:
         return hit
 
 
-def layout_for(session, files, folder, targets, layers, cache):
-    stamp = (session.stamp, session.doc.content, folder, frozenset(targets) if targets else None)
+def partition_surfaces(session, files, terrain):
+    """Only generated cells qualify. Keep the authoring document rooted in its host."""
+    from .terrain_tiles import mounted_scene
+
+    doc = session.doc
+    match = re.fullmatch(r"scenes/([^/]+)/main\.json", doc.scene)
+    require(match, "请在地形宿主场景绘制。", "invalid_surface")
+    folder = "assets/terrain/" + match[1] + "/"
+    prefix = doc.scene.rsplit("/", 1)[0] + "/"
+    previous, objects = getattr(doc, "_terrain_children", (None, None))
+    stamp = (session.stamp, doc.content)
+    if stamp == previous:
+        return objects
+    objects = {}
+    for cell in doc.docs[doc.scene].get("partition", {}).get("cells", []):
+        name = cell["scene"]
+        if not name.startswith(prefix) or not re.fullmatch(r"[0-9]+_[0-9]+\.json", name[len(prefix) :]):
+            continue
+        model = folder + name[len(prefix) : -5] + ".glb"
+        if model not in files:
+            continue
+        key = cell["id"] + "/surface"
+        if terrain and key in terrain.ids:
+            position = terrain.centers[terrain.ids[key]]
+        else:
+            child = mounted_scene(session, name)
+            row = next((v for v in child["entities"] if v.get("id") == "surface"), {})
+            position = row.get("position")
+            mesh = row.get("mesh") or {}
+            require(
+                position
+                and mesh.get("model") == model
+                and not mesh.get("nodes")
+                and not mesh.get("instances")
+                and not row.get("prefab")
+                and not row.get("parent")
+                and row.get("visible", True)
+                and row.get("rotation", [0] * 3) == [0] * 3
+                and row.get("scale", [1] * 3) == [1] * 3
+                and (row.get("body3d") or {}).get("type", "static") == "static",
+                "分区来源的地表已被移动或替换，请核对地形。",
+                "invalid_surface",
+                file=name,
+            )
+        require(
+            cell.get("origin", [0, 0, 0]) == [0, 0, 0],
+            "地形分区已移动，请先核对生成位置。",
+            "invalid_surface",
+            id=cell["id"],
+        )
+        objects[key] = dict(
+            id=key, mesh={"model": model}, position=position, rotation=[0] * 3, scale=[1] * 3, cell=name
+        )
+    doc._terrain_children = stamp, objects
+    return objects
+
+
+def layout_for(session, files, folder, targets, layers, cache, objects, partitioned):
+    stamp = (session.stamp, session.doc.content, folder, frozenset(targets) if targets else None, partitioned)
     previous, layout = getattr(session.doc, "_terrain_layout", (None, None))
     if previous == stamp:
         return layout
-    objects = session.doc.current["entities"]
     if targets is None:
         targets = [
             key
@@ -324,7 +385,7 @@ def layout_for(session, files, folder, targets, layers, cache):
             "invalid_surface",
             id=key,
         )
-        file = files[path]
+        file = dict(files[path], cell=row["cell"]) if partitioned else files[path]
         origin, axes, _ = pose(objects, key, cache)
         items.append(Placement(file, origin, axes))
         faces += 2 * file["ground"]["side"] ** 2
@@ -337,6 +398,9 @@ def load(session, spec, keys, cache, *, terrain=None):
     objects = session.doc.current["entities"]
     files = {r["path"]: r for r in session.files if r.get("ground") and r.get("box")}
     primary = spec.get("target")
+    partitioned = isinstance(primary, str) and primary.endswith("/surface") and primary not in objects
+    if partitioned:
+        objects = partition_surfaces(session, files, terrain)
     require(isinstance(primary, str) and primary in objects, "请选择当前场景中的一个近景地块。", "invalid_surface")
     model = objects[primary].get("mesh", {}).get("model")
     require(model in files, "请选择地形工具生成的近景地块。", "invalid_surface")
@@ -358,16 +422,17 @@ def load(session, spec, keys, cache, *, terrain=None):
         require(isinstance(layer, str) and layer in layers, "请选择已有的地形图层。", "invalid_layer", layers=layers)
     else:
         require("minWeight" not in spec and "invertLayer" not in spec, "请指定材质图层后再设置权重。", "invalid_layer")
-    layout = layout_for(session, files, folder, targets, layers, cache)
+    layout = layout_for(session, files, folder, targets, layers, cache, objects, partitioned)
     if terrain:
         require(
-            layout.targets.issubset(terrain.ids) and not terrain.partitioned,
+            layout.targets.issubset(terrain.ids) and terrain.partitioned == partitioned,
             "此散布未完全落在当前可编辑的地形上。",
             "invalid_surface",
         )
     require(layout.targets.isdisjoint(keys), "复制的对象不能同时用作地块。", "invalid_surface")
     info = dict(
         kind="terrain",
+        partitioned=partitioned,
         target=primary,
         model=model,
         folder=folder,

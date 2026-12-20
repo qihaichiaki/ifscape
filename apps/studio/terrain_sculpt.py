@@ -29,6 +29,8 @@ class Draft:
         self.ticket = self.viewport = None
         self.owner = "cli"
         self.strokes = []
+        self.layout = False
+        self.batch = None
         self.offer = self.camera = self.out = None
 
     @property
@@ -118,7 +120,7 @@ def notice(session):
 def active(session):
     current = getattr(session, "terrain_draft", None)
     require(
-        current and current.owner == "ui" and current.scope == scope(session),
+        current and not current.layout and current.owner == "ui" and current.scope == scope(session),
         "请先在工作台打开雕刻地形。",
         "no_terrain_draft",
     )
@@ -208,6 +210,7 @@ def acquire(session, args, actor="cli"):
     if "draft" in args:
         require(current and current.key == args["draft"], "笔刷预览已失效，请重新载入。", "stale_preview")
         require(current.owner == actor, "请通过笔迹提案协作。", "draft_busy")
+        require(not current.layout, "散布预览不能作为雕刻草稿。", "draft_busy")
         return current
     require(
         not args.get("keep") or actor == "ui" or not current or current.owner != "ui",
@@ -297,6 +300,8 @@ def view(session, args, actor):
         "请在 Windows 工作台中打开当前场景。",
         "unsupported_host",
     )
+    if "copy" in args:
+        return scatter_view(session, args, actor)
     if "draft" not in args:
         return still(session, args)
     current = acquire(session, args, actor)
@@ -318,13 +323,52 @@ def view(session, args, actor):
     return render(current, args, raw=actor == "ui")
 
 
-def render(current, args, *, raw):
+def scatter_view(session, args, actor):
+    """Review a host-scene brush without loading gameplay cells or replacing an artist's terrain."""
+    from .terrain_placement import placement
+
+    keep = args.get("keep", False)
+    require(type(keep) is bool and (not keep or actor == "ui"), "请仅在画布内保留散布预览。")
+    require(not session.requests and not session.interval and not session.draft, "请先结束现场回看。", "viewport_busy")
+    current = getattr(session, "terrain_draft", None)
+    if "draft" in args:
+        require(
+            keep
+            and current
+            and current.layout
+            and current.key == args["draft"]
+            and current.owner == actor
+            and current.scope == scope(session),
+            "场景已变化，请重新打开散布画布。",
+            "stale_preview",
+        )
+        return render(current, args, raw=True, placement=placement(current, args))
+    if keep:
+        require(
+            not current or current.scope != scope(session) or current.layout, "请先关闭当前地形草稿。", "draft_busy"
+        )
+    draft = Draft(session, args.get("recipe"))
+    draft.layout = True
+    draft.owner = actor
+    try:
+        frame = render(draft, args, raw=actor == "ui", placement=placement(draft, args))
+        if keep:
+            release(session)
+            session.terrain_draft = draft
+            frame["draft"] = draft.key
+        return frame
+    finally:
+        if draft is not getattr(session, "terrain_draft", None):
+            draft.close()
+
+
+def render(current, args, *, raw, placement=None):
     if not current.viewport:
         from .terrain_view import Viewport
 
         current.viewport = Viewport(current.grid)
     try:
-        result = current.viewport.frame(args, raw=raw)
+        result = current.viewport.frame(args, raw=raw, placement=placement)
         if "point" not in args:
             current.camera = result["camera3d"]
         if not raw and "image" in result:

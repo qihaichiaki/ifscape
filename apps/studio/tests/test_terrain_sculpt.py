@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from apps.studio.session import Session
-from apps.studio import instance_bake, terrain_tiles
+from apps.studio import composition, instance_bake, terrain_tiles
 from apps.studio.tests.environment import studio_home
 from apps.studio.tests.terrain_fixture import fixture, HEIGHT, MAIN, RECIPE
 from toolchain.assets import terrain
@@ -231,11 +231,11 @@ class TerrainSculpt(TestCase):
         expected = [grid.sample(float(a), float(b))["position"][1] for a, b in zip(x, z)]
         np.testing.assert_allclose(heights(grid, x, z), expected, rtol=0, atol=1e-6)
 
-    def forest(self):
-        self.load()
+    def forest(self, partition=False):
+        self.load(partition=partition)
         s = self.s
         scatter = dict(
-            target="terrain_0_0",
+            target="terrain_0_0/surface" if partition else "terrain_0_0",
             surface="terrain",
             strokes=[[[3, 8], [8, 8]]],
             radius=2.1,
@@ -260,6 +260,38 @@ class TerrainSculpt(TestCase):
         self.s.open_scene(dict(scene=s.doc.scene))
         return group
 
+    def test_partition_brush_targets_the_host_and_verifies_touched_sources(self):
+        self.load(partition=True)
+        spec = dict(
+            target="terrain_0_0/surface",
+            surface="terrain",
+            strokes=[[[-39, 2], [38, 2]]],
+            radius=7,
+            count=108,
+            spacing=1,
+            seed=941,
+        )
+        args = dict(copy={"ids": ["marker"], "scatter": spec})
+        scene = self.s.doc.scene
+        plan = composition.plan(self.s, args)
+        info = plan["pattern"]["surface"]
+        self.assertTrue(info["partitioned"])
+        self.assertEqual(info["tiles"], 8)
+        self.assertEqual(info["loaded"], 8)
+        source = terrain.plan(self.project, RECIPE, self.value)
+        for x, y, z in plan["sites"]:
+            self.assertAlmostEqual(y, source.sample(x, z)["position"][1], places=5)
+        self.op(strokes=[], keep=True)
+        preview = composition.plan(self.s, args, terrain=self.s.terrain_draft.grid)
+        self.assertEqual(preview["sites"], plan["sites"])
+        self.assertEqual(scene, self.s.doc.scene)
+        self.assertEqual(list(self.s.doc.rows), ["marker"])
+        name = self.root / "scenes/ridge/0_0.json"
+        name.write_bytes(name.read_bytes() + b"\n")
+        with self.assertRaises(Problem) as changed:
+            composition.plan(self.s, args)
+        self.assertEqual(changed.exception.code, "source_conflict")
+
     def test_derived_grove_stays_editable_even_when_kept_in_place(self):
         group = self.forest()
         args = dict(strokes=[HILL], out="scenes/path")
@@ -272,6 +304,23 @@ class TerrainSculpt(TestCase):
         self.assertNotEqual(here["file"], group.file)
         self.assertEqual((self.root / here["file"]).read_bytes(), group.payload)
         self.assertEqual((self.root / group.author).read_bytes(), group.recipe)
+
+    def test_replant_in_a_partitioned_world_remains_editable(self):
+        group = self.forest(partition=True)
+        args = dict(strokes=[dict(HILL, points=[[5, 8]], radius=8)], replant=[group.id], out="scenes/path")
+        check = self.op(**args, keep=True)
+        self.assertEqual(check["groves"]["items"][0]["placed"], 13)
+        payload = self.s.terrain_draft.grid.groves.replanted[group.id]
+        self.assertNotEqual(payload, group.payload)
+        saved = self.op("derive", **args, draft=check["draft"], ticket=check["ticket"])["terrain"]
+        self.s = Session(self.project)
+        self.s.open_scene(dict(scene=saved["entry"]))
+        placed = instance_bake.read(self.s, {"id": group.id})
+        self.assertEqual((self.root / placed["file"]).read_bytes(), payload)
+        check = composition.plan(self.s, dict(copy=placed["copy"]))
+        self.assertEqual(check["pattern"]["copies"], 13)
+        self.assertTrue(check["pattern"]["surface"]["partitioned"])
+        self.assertEqual((self.root / group.file).read_bytes(), group.payload)
 
     def test_replant_rejects_no_sites_and_conflicts_without_destroying_last_preview(self):
         group = self.forest()
