@@ -181,10 +181,35 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     frame.duration = clip.duration;
     frame.elapsed = (frame.changed ? 0. : old.elapsed) + remaining;
     frame.rate = playbackRate(db, clip, query, time);
+    float travelScale = 1;
+    if (clip.stance) {
+        // Keep the cadence playable and shorten the spatial stride. A stop
+        // transfers to the standing cycle through the usual grounded fade.
+        if (frame.rate == db.minRate)
+            travelScale =
+                std::min(1.f, float(glm::length(query.velocity) / (frame.rate * glm::length(*clip.velocity))));
+        float target = travelScale;
+        if (query.goal) {
+            const auto requested = glm::length(query.goal->velocity);
+            if (requested >= db.minRate * glm::length(*clip.velocity))
+                target = 1;
+            else if (requested < .001f && !frame.changed)
+                target = old.strideScale;
+        }
+        frame.strideScale = target;
+        if (!frame.changed) {
+            const auto cap = float(seconds * 4);
+            frame.strideScale =
+                !frame.rate ? old.strideScale : std::clamp(target, old.strideScale - cap, old.strideScale + cap);
+        }
+    }
     const auto next = time + frame.rate * remaining;
     frame.time = clockTime(clip, next);
     frame.phase = frame.time / clip.duration;
-    const auto travel = prefix * clip.at(time).inverse() * clip.at(clip.next ? frame.time : next);
+    auto step = clip.at(time).inverse() * clip.at(clip.next ? frame.time : next);
+    step.x *= travelScale;
+    step.z *= travelScale;
+    const auto travel = prefix * step;
     frame.rootDelta = {float(travel.x), 0, float(travel.z)};
     frame.yawDelta = travel.yaw;
     frame.support = contacts(db.sample(current, frame.time));
@@ -208,6 +233,14 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
             transition->animation = from.name;
             transition->loop = !from.next;
             transition->time = float(clockTime(from, at + seconds * rate));
+            if (from.stance && (frame.changed ? mesh.blendWeight : state->transition->blendWeight) > 0) {
+                const auto& idle = db.clips[*from.stance];
+                const auto clock = frame.changed ? mesh.blendTime : state->transition->blendTime;
+                transition->blendAnimation = idle.name;
+                transition->blendTime = float(clockTime(idle, clock + seconds));
+                transition->blendWeight = frame.changed ? mesh.blendWeight : state->transition->blendWeight;
+                transition->blendLoop = true;
+            }
             support = contacts(db.sample(source, transition->time));
         }
         frame.support = glm::mix(support, frame.support, frame.fadeWeight);
@@ -218,6 +251,13 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     mesh.loop = !clip.next;
     mesh.blendAnimation.clear();
     mesh.speed = mesh.blendSpeed = mesh.blendTime = mesh.blendWeight = mesh.fadeSeconds = 0;
+    if (frame.strideScale < 1) {
+        const auto& idle = db.clips[*clip.stance];
+        mesh.blendAnimation = idle.name;
+        mesh.blendTime = float(clockTime(idle, frame.elapsed));
+        mesh.blendWeight = 1 - frame.strideScale;
+        mesh.blendLoop = true;
+    }
     player.current = current;
     player.previous = source;
     player.sourceRate = rate;

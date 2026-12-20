@@ -12,6 +12,17 @@ Vec2 flat(Vec3 v) {
 Vec3 point(const MotionFeatures& frame, size_t side) {
     return {frame[3 * side], frame[3 * side + 1], frame[3 * side + 2]};
 }
+MotionFeatures pathSample(const MotionDatabase& db, size_t track, double time, double idleTime, float scale) {
+    auto sample = db.sample(track, time);
+    if (scale >= 1 || !db.clips[track].stance)
+        return sample;
+    const auto stance = *db.clips[track].stance;
+    const auto idle = db.sample(stance, std::fmod(idleTime, db.clips[stance].duration));
+    const auto lift = std::sqrt(scale);
+    for (size_t i = 0; i < 6; ++i)
+        sample[i] = std::lerp(idle[i], sample[i], i % 3 == 1 ? lift : scale);
+    return sample;
+}
 Vec2 rotate(Vec2 v, float degrees) {
     const auto a = glm::radians(degrees);
     const auto c = std::cos(a), s = std::sin(a);
@@ -130,13 +141,16 @@ void planContacts(GraphState& state, const MotionQuery3D& query, double seconds)
         state.correction = std::make_shared<MotionCorrection>(*state.correction);
     auto& plan = *state.correction;
     plan.profile = db.feet;
-    plan.transition = bool(blend);
+    plan.transition = bool(blend) || frame.strideScale < 1;
     plan.weight = frame.contactWeight = query.contactWeight;
-    const auto sample = db.sample(playback.current, frame.time);
-    const auto from = blend && !blend->capture ? db.sample(playback.previous, blend->time) : sample;
+    const auto sample = pathSample(db, playback.current, frame.time, frame.elapsed, frame.strideScale);
+    const auto from = blend && !blend->capture
+                          ? pathSample(db, playback.previous, blend->time, blend->blendTime, 1 - blend->blendWeight)
+                          : sample;
     const auto next = frame.time + config.lead * frame.rate;
     const auto future =
-        db.sample(playback.current, clip.next ? std::min(next, clip.duration) : std::fmod(next, clip.duration));
+        pathSample(db, playback.current, clip.next ? std::min(next, clip.duration) : std::fmod(next, clip.duration),
+                   frame.elapsed + config.lead, frame.strideScale);
     const auto move = advance(query, db, config.lead);
     const auto speed = glm::length(query.velocity) + .4f * std::abs(glm::radians(query.turnRate));
     const auto radius = config.maxShift * glm::smoothstep(0.f, 1.f, speed);

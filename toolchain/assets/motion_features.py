@@ -57,6 +57,12 @@ class Track:
                     "Use the extracted trajectory for a turning clip.",
                 )
             x, z = velocity
+            if "stance" in profile:
+                require(
+                    math.hypot(x, z) * duration >= 0.001,
+                    path + "/velocity",
+                    "A step needs at least 1 mm of travel per cycle.",
+                )
             curve = [[0, 0, 0, 0], [1, x * duration, z * duration, 0]]
         else:
             curve = motion["keys"]
@@ -209,6 +215,8 @@ def bake(source, config):
                     "motion_index", "Check joint transforms and root trajectory values.", clip=track.name
                 ) from exc
             data.append(values)
+            if "stance" in clip:
+                row["stance"] = clip["stance"]
             report.append(row)
             clip.update(duration=track.duration, rows=np.round(values, 6).tolist())
         # Normalize by RMS distance for a whole vector group. Per-component

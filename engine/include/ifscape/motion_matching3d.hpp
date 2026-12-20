@@ -52,6 +52,7 @@ struct MotionMatchFrame3D {
     double time = 0, phase = 0, duration = 0, elapsed = 0, rate = 1;
     bool changed = false, searched = false;
     float fadeWeight = 1;
+    float strideScale = 1; // shortened step below a velocity loop's minimum playback rate
     Vec2 support{0};   // left/right confidence after transition blending
     float contactWeight = 0;
     std::array<Vec2, 2> footOffsets{Vec2(0), Vec2(0)}; // proposed model-space XZ shifts before reach limits

@@ -13,6 +13,7 @@
     },
     {
       "clip": "Walk_Loop",
+      "stance": "Idle_Loop",
       "velocity": [
         0,
         0.98172

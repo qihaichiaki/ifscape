@@ -95,6 +95,31 @@ void matchStartTests(animation::MotionDatabase db) {
     check(!db.choose(query, 0, .1).change, "an intentional pose-only search leaves travel unrestricted");
 }
 
+void matchStrideTests(Context& c, Mesh mesh, Json index) {
+    index["clips"][1]["stance"] = "Idle_Loop";
+    MotionMatching3D match(c, mesh.model, index);
+    MotionQuery3D query;
+    query.velocity = {0, .125f};
+    auto frame = match.step(c, mesh, query, .05);
+    check(frame.clip == "Walk" && frame.rate == .5 && frame.strideScale == .25f && mesh.blendAnimation == "Idle_Loop" &&
+              mesh.blendLoop && mesh.blendWeight == .75f && std::abs(frame.rootDelta.z - .00625f) < 1.e-6f,
+          "a fresh slow step keeps its cadence and shortens actual travel and the visual stride");
+    // Simulate a narrow measured pose close to phase zero of every full step.
+    query.pose.emplace()[0].position.x = 0;
+    for (int i = 0; i < 60; ++i) {
+        frame = match.step(c, mesh, query, .05);
+        check(!frame.changed && frame.clip == "Walk" && frame.strideScale == .25f,
+              "a compressed pose does not rewind the same walking loop");
+    }
+    auto held = mesh;
+    const auto stop = match.step(c, mesh, {}, .05);
+    check(stop.changed && stop.clip == "Idle_Loop" && mesh.blendAnimation.empty() &&
+              MotionMatching3D::inspect(held)->strideScale == .25f && held.blendAnimation == "Idle_Loop",
+          "stopping exits the shortened step without changing a checkpoint");
+    query.velocity = {0, .02f};
+    check(match.step(c, mesh, query, .05).clip == "Idle_Loop", "minor velocity noise cannot start a shortened step");
+}
+
 void matchTurnTests(animation::Rig rig, Json index) {
     // Two turning steps with a short planted pause between them. Only
     // the final stationary suffix may start another copy of the turn.
@@ -343,6 +368,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
           "index carries its authored sample schedule");
     matchSearchTests(db);
     matchStartTests(db);
+    matchStrideTests(c, mesh, index);
     matchTurnTests(rig, index);
     matchedContactTests(c, rig, index);
     MotionQuery3D corner;
@@ -372,6 +398,9 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     bad("/clips/0/rows/0", Json::array());
     bad("/clips/1/duration", 3.1);
     bad("/clips/2/next", "gone");
+    bad("/clips/1/stance", "Jog");
+    bad("/clips/1/stance", "gone");
+    bad("/clips/0/stance", "Idle_Loop");
     bad("/settings/interval", -1);
     bad("/weights/poseVelocity", -1);
     const auto idle = match.step(c, mesh, {}, .025);

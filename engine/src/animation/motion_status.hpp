@@ -10,6 +10,7 @@ inline Json motionStatus(const MotionMatchFrame3D& frame, bool full = true) {
     value["changed"] = frame.changed;
     value["searched"] = frame.searched;
     value["fadeWeight"] = frame.fadeWeight;
+    value["strideScale"] = frame.strideScale;
     value["support"] = {frame.support.x, frame.support.y};
     value["contactWeight"] = frame.contactWeight;
     value["rootDelta"] = {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z};

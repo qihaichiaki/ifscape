@@ -105,6 +105,20 @@ class MotionIndex(unittest.TestCase):
                 self.bake(recipe)
             self.assertTrue(failure.exception.details["path"].startswith("/"))
 
+    def test_short_stride_requires_a_named_stationary_loop(self):
+        profile = self.profile()
+        profile["clips"][1]["stance"] = "Idle_Loop"
+        out = self.root / "short.json"
+        report = self.bake(profile, out)
+        self.assertEqual(report["clips"][1]["stance"], "Idle_Loop")
+        self.assertEqual(json.loads(out.read_text(encoding="utf8"))["clips"][1]["stance"], "Idle_Loop")
+        for i, target in ((0, "Idle_Loop"), (1, "Walk"), (2, "Idle_Loop"), (1, "missing"), (1, [])):
+            recipe = self.profile()
+            recipe["clips"][i]["stance"] = target
+            with self.subTest(i=i, target=target), self.assertRaises(Problem) as error:
+                self.bake(recipe)
+            self.assertEqual(error.exception.details["path"], f"/clips/{i}/stance")
+
     def test_optional_foot_binding(self):
         profile = self.profile()
         profile["feet"] = dict(left="foot_l", right="foot_r")

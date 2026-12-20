@@ -13,7 +13,7 @@ struct MotionTrack {
     std::optional<Vec2> velocity;
     double duration = 0;
     size_t first = 0, intervals = 0;
-    std::optional<size_t> next;
+    std::optional<size_t> next, stance;
     Planar travel;
     std::optional<double> turnHold;
     bool moves() const { return travel.x * travel.x + travel.z * travel.z >= 1.e-6; }
