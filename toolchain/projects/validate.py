@@ -571,12 +571,12 @@ class Check:
             key = tuple(sorted(rules.items())), collision
             self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
 
-    def instances(self, path, mesh):
+    def instances(self, path, mesh, *, planned=False):
         field = path + "/instances"
         file = mesh.get("instances")
         if not isinstance(file, str) or not file.endswith(".instances") or len(file.encode("utf8", "replace")) > 240:
             self.issue(field, "expected an assets/*.instances placement file")
-        else:
+        elif not planned:
             self.reference(field, file)
         if any(
             mesh.get(key) for key in ("animation", "blendAnimation", "layers", "constraints", "morphs", "occluders")

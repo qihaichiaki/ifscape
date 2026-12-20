@@ -59,21 +59,23 @@ def _pack(index, row):
     )
 
 
-def compile_instances(rows, cluster_size=64) -> bytes:
-    """Return a deterministic, little-endian placement stream. Keep authoring order in the original JSON."""
+def compile_instances(rows, cluster_size=64, *, order=None) -> bytes:
+    """Compile placements. If supplied, append each packed row's original index to order."""
     if not isinstance(rows, (list, tuple)):
         raise ValueError("Expected an array of placements")
     _dimensions(len(rows), cluster_size)
     packed = []
     for index, row in enumerate(rows):
         record = _pack(index, row)
-        packed.append((*struct.unpack_from("<3f", record), record))
+        packed.append((*struct.unpack_from("<3f", record), index, record))
     out = bytearray(HEADER.pack(MAGIC, len(rows), cluster_size))
 
     def split(items):
         if len(items) <= cluster_size:
             for item in items:
                 out.extend(item[-1])
+                if order is not None:
+                    order.append(item[-2])
             return
 
         # The widest local axis adapts to both winding paths and terrain.
