@@ -147,6 +147,38 @@ void footing3DTests() {
     band.nearPlant = 1.1f;
     check(rejected([&] { fit.solve(Mat4(1), std::span(&f, 1), flat, band); }), "reject an out-of-range nearPlant");
 
+    // A pivot leaves a world-space contact behind. Preserve its lengthwise
+    // correction and let just the inward part go on a turned, mirrored rig.
+    const auto turnLock = [&](float hip, float ankle, float inward, float width) {
+        Mat4 model(1);
+        model[0] = {0, 0, 1, 0};
+        model[2] = {1, 0, 0, 0};
+        model[3] = {2, 0, -1, 1};
+        auto foot = boot;
+        foot.plant = 1;
+        for (auto* p : {&foot.hip, &foot.knee, &foot.joint, &foot.heel, &foot.ball, &foot.tip}) {
+            p->x = p == &foot.hip ? hip : ankle;
+            *p = Vec3(model * Vec4(*p, 1));
+        }
+        Footing3D pivot;
+        pivot.locks.push_back({foot.ankle, {foot.ball.x + .04f, foot.ball.z + inward}});
+        FootingTuning3D settings;
+        settings.lockSpeed = 20;
+        settings.minStance = width;
+        pivot.solve(model, std::span(&foot, 1), flat, settings);
+        check(pivot.locks.size() == 1 && std::abs(pivot.locks[0].shift.x - .04f) < .00001f,
+              "turns preserve longitudinal lock correction");
+        return pivot.locks[0].shift.y;
+    };
+    check(std::abs(turnLock(.1f, .12f, -.18f, .14f) + .05f) < .00001f &&
+              std::abs(turnLock(-.1f, -.12f, .18f, .14f) - .05f) < .00001f,
+          "ankles release at both stance margins");
+    check(std::abs(turnLock(.1f, .02f, -.08f, .14f)) < .00001f &&
+              std::abs(turnLock(.1f, .02f, .02f, .14f) - .02f) < .00001f,
+          "narrow authored poses can still open");
+    check(std::abs(turnLock(.1f, .12f, -.18f, 0) + .18f) < .00001f, "default lock has no stance constraint");
+    rejects([&] { turnLock(.1f, .12f, -.18f, -.01f); }, "reject negative minStance");
+
     f = boot;
     f.plant = 1;
     Footing3D pair;

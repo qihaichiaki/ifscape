@@ -17,6 +17,8 @@ Vec3 point(Mat4 m,Vec3 p) { return Vec3(m*Vec4(p,1)); }
 bool finite(auto v) { return std::isfinite(glm::dot(v,v)); }
 
 void validate(const FootingTuning3D& t) {
+    if (!(t.minStance >= 0 && std::isfinite(t.minStance)))
+        throw std::invalid_argument("footing minStance must be finite and non-negative");
     if (!(t.nearPlant >= 0 && t.nearPlant <= 1))
         throw std::invalid_argument("footing nearPlant must be in 0..1");
     if (!std::isfinite(t.floorOffset) || !(t.slope>=0 && t.slope<90))
@@ -145,6 +147,28 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     fit.shift = level(shift);
 }
 
+// During a fast turn, a stationary world anchor may move to the opposite
+// side of the character. Release only the medial part of that lock. An
+// authored cross-step remains possible, and forward restraint is preserved.
+void stance(Fit& fit, const FootPose3D& foot, const Mat4& model, float width) {
+    const auto center = flat(Vec3(model[3]));
+    auto side = flat(Vec3(model[0]));
+    const auto length = glm::length(side);
+    if (length < epsilon)
+        return;
+    side /= length;
+    const float hip = glm::dot(flat(foot.hip) - center, side);
+    if (std::abs(hip) < epsilon)
+        return;
+    if (hip < 0)
+        side = -side;
+    const float at = glm::dot(flat(foot.joint) - center, side);
+    const float minimum = std::min(0.f, width * .5f - at);
+    const float shift = glm::dot(flat(fit.shift), side);
+    if (shift < minimum)
+        fit.shift += level(side) * (minimum - shift);
+}
+
 // All six probes must agree on a walkable plane. A riser is not a ramp.
 // Turn around the ball so alignment preserves the horizontal stance target.
 void incline(Fit& fit, const FootPose3D& f, const FootingTuning3D& tuning, const std::array<Vec3, 6>& ground,
@@ -195,6 +219,8 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
     fit.shift=surface.horizontal(f);
     const auto& t=surface.tuning;
     plant(fit, f, surface, locks);
+    if (t.minStance > 0 && fit.planted)
+        stance(fit, f, model, t.minStance);
     if (!(f.align >= 0 && f.align <= 1) ||
         (f.align > 0 && (!finite(f.upInAnkle) || glm::length(f.upInAnkle) < epsilon)))
         throw std::invalid_argument(f.ankle + ": expected align in 0..1 and a valid up axis");
