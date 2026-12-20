@@ -37,6 +37,8 @@ def verify(root, scratch):
         paths = cli("paths", "get", "games")
         if Path(paths["settings"]).parent.resolve() != root:
             raise ValueError("The CLI and launcher use different homes")
+        if not (root / ".ifscape.local.json").exists() and Path(paths["paths"]["games"]["path"]) != root.parent / "Projects":
+            raise ValueError("The default library does not follow the installed workbench")
         library = cli("list")["games"]
         if not isinstance(library, list):
             raise ValueError("Invalid game library")

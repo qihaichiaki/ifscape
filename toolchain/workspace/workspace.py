@@ -10,7 +10,7 @@ import re
 import stat
 
 from toolchain.workspace import locations
-from toolchain.projects.project import ROOT, Problem, parse_object
+from toolchain.projects.project import Problem, parse_object
 
 
 def _absolute(value, *, local_setting=False):
@@ -108,7 +108,7 @@ class Policy:
         if root is None:
             root = self.root or locations._config()["paths"].get("games")
         implicit = root is None
-        return self.guard(ROOT / "games" if implicit else root, project=True), implicit
+        return self.guard(locations.default_games() if implicit else root, project=True), implicit
 
     def selected(self, root=None):
         return self.selection(root)[0]

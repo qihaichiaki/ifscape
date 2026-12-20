@@ -62,7 +62,6 @@ class HubTests(unittest.TestCase):
         with (
             patch.dict(os.environ, IFSCAPE_HOME=str(fresh)),
             patch.object(locations, "ROOT", fresh),
-            patch("toolchain.workspace.workspace.ROOT", fresh),
             patch("toolchain.projects.project.ROOT", fresh),
             patch("apps.cli.hub.ROOT", fresh),
         ):
@@ -81,6 +80,30 @@ class HubTests(unittest.TestCase):
             self.check_error("missing_workspace", "list", "--root", library)
             locations.change("games", library)
             self.check_error("missing_workspace", "space")
+
+    def test_portable_library_follows_unpack_location_and_preserves_overrides(self):
+        fresh = self.home.parent / "解压 位置/Kit"
+        fresh.mkdir(parents=True)
+        (fresh / "Ifscape.Cli.exe").touch()
+        library = fresh.parent / "Projects"
+        with (
+            patch.dict(os.environ, IFSCAPE_HOME=str(fresh)),
+            patch.object(locations, "ROOT", fresh / "Engine"),
+        ):
+            self.assertEqual(locations.location("games"), library)
+            self.assertEqual(self.run_hub("list")["root"], str(library))
+            self.assertEqual(self.run_hub("library")["library"], str(library))
+            self.assertFalse(locations.settings().exists())
+            self.assertFalse(library.exists())
+            first = self.run_hub("create", "风吹过")
+            self.assertEqual(Path(first["path"]), library / "风吹过")
+            self.assertEqual(Project.load(first["id"]).path, library / "风吹过")
+            self.run_hub("set-library", self.library, "--revision", 0)
+            second = self.run_hub("create", "回声")
+            self.assertEqual(Path(second["path"]), self.library / "回声")
+            self.assertEqual(self.run_hub("list")["root"], str(self.library))
+            self.assertEqual(locations.location("games"), self.library)
+            self.assertTrue((library / "风吹过/game.json").is_file())
 
     def test_title_does_not_identify_a_copy(self):
         title = "长风 入夜"

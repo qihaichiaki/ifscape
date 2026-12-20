@@ -55,15 +55,11 @@ def register(command):
     add("forget", "Remove a recent location only; leave every file intact").add_argument("path")
 
 
-def _games():
-    return workspace.guard(locations._config()["paths"].get("games", ROOT / "games"))
-
-
 def settings(*, diagnose=True):
     main = locations.home()
     receipt = workspace.guard(main / "package.json")
     runtime = read_object(receipt) if receipt.is_file() else {}
-    result = {**workspace.scope(), "library": str(_games()), "home": str(main),
+    result = {**workspace.scope(), "library": str(locations.game_library()), "home": str(main),
               "version": VERSION, "revision": runtime.get("revision"),
               "settingsRevision": locations._config()["revision"],
               "python": sys.version.split()[0], "emsdk": runtime.get("emsdk")}
@@ -252,7 +248,7 @@ def dispatch(args):
         return workspace.scan(root=args.root, project=args.project, space=args.action == "space")
     if args.action == "create":
         title = check_folder_name(args.title)
-        parent = workspace.guard(args.parent) if args.parent is not None else _games()
+        parent = workspace.guard(args.parent) if args.parent is not None else locations.game_library()
         return _remember(new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None))
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))

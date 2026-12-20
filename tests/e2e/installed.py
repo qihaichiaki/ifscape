@@ -25,7 +25,9 @@ def main():
     isolated_desktop.probe(api, name)
     root = args.install.resolve()
     require(not (root / "Engine/examples").exists(), "Installed Hub must work without prototypes")
-    require(not any((root.parent / "Projects").iterdir()), "Expected a new game library")
+    library = root.parent / "Projects"
+    require(not library.exists() or not any(library.iterdir()), "Expected a new game library")
+    require(not (root / ".ifscape.local.json").exists(), "A clean workbench must not pin build machine paths")
     info = verify(root, args.scratch.resolve())
     require(info["initialProjects"] == 0, "Expected an empty game library")
     info["launch"] = launch_exe(root)

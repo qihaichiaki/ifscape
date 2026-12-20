@@ -109,8 +109,8 @@ def check_folder_name(value: str) -> str:
 
 
 def _library():
-    from toolchain.workspace import locations, workspace
-    return workspace.guard(locations._config()["paths"].get("games", ROOT / "games"))
+    from toolchain.workspace.locations import game_library
+    return game_library()
 
 
 # GB2312's first-level characters are ordered by sound. Use their initials

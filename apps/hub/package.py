@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -214,12 +213,8 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
                          "materials": list(map(str, rules.materials)),
                          "ports": {str(path): port for path, port in rules.ports.items()},
                          "sites": {str(path): str(site) for path, site in rules.sites.items()}})
-    # Keep the advertised game library outside the software installation.
-    library.mkdir(exist_ok=True)
-    env = os.environ.copy()
-    env.pop("IFSCAPE_HUB_CONFIG", None)
-    subprocess.run([str(dest / "Ifscape.Cli.exe"), "paths", "set", "games", str(library),
-                    "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL, env=env)
+    # The default library is computed by the launcher after extraction. Do not
+    # persist an absolute build machine path or touch an existing Projects tree.
     for name in core_files():
         hashes[name] = sha256(dest / name)
     write_json(
