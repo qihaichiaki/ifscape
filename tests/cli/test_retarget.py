@@ -96,6 +96,83 @@ class Motion(unittest.TestCase):
             p = pose("raise", np.array([0.]))
             np.testing.assert_allclose(p[actor.node("elbow.R")].p[0], [-.33, 1.4, -.085], atol=1e-6)
 
+    @staticmethod
+    def spacer(target):
+        # Preserve the hand's bind position, but add a wrist joint like KayKit's.
+        nodes = target.doc["nodes"]
+        wrist = len(nodes)
+        nodes[8]["children"] = [wrist]
+        nodes[9]["translation"] = [0, -0.26, 0.105]
+        nodes.append(dict(name="wrist.R", translation=[0, -0.08, 0], children=[9]))
+
+    def test_follow_source_trajectory_on_animated_prop_over_spacer_bone(self):
+        actor = fixture["actor"](True)
+        self.spacer(actor)
+        clip = actor.doc["animations"][0]
+        clip["channels"][0]["target"] = {"node": 10, "path": "rotation"}
+        clip["samplers"][0]["output"] = actor.accessor([quaternion(), quaternion(z=72), quaternion()], "VEC4")
+        actor.doc["buffers"][0]["byteLength"] = len(actor.data)
+        self.target.write_bytes(actor.bytes())
+        offset = [0.043, 0.028, 0]
+        grip = dict(
+            chain=["arm.R", "elbow.R", "hand.R"],
+            anchor="chest",
+            socket="baton",
+            offset=offset,
+            follow="baton",
+            followScale=0.55,
+            point=[0, 0.05, 0.24],
+            engage=[0.07, 0.18],
+            release=[0.76, 0.91],
+        )
+        self.cfg = dict(
+            root="pelvis",
+            yaw=35,
+            map={**self.cfg["map"], "baton": None},
+            fps=120,
+            clips={"step": {"base": "pulse", "as": "hold", "grips": [grip]}},
+        )
+        report = self.bake()["transfer"]["clips"][0]["grips"][0]
+        self.assertEqual(report["helpers"], ["wrist.R"])
+        self.assertEqual(report["socket"], "baton")
+        self.assertGreater(report["before"], 0.2)
+        self.assertLess(report["heldError"], 0.00015)
+        self.assertTrue(0 <= report["peakPhase"] <= 1)
+        with library(self.source, True) as src, library(self.out) as dst:
+            t = np.linspace(0.18, 0.76, 137)
+
+            def points(rig, name):
+                body = Body(rig, [rig.node("baton")], None)
+                frames = body.fk(rig.sample(name, t), len(t))
+                return frames[rig.node("baton")], frames[rig.node("chest")]
+
+            original, anchor = points(src, "step")
+            prop, chest = points(dst, "hold")
+            expected = chest.point(grip["point"]) + 0.55 * rotate(np.asarray(quaternion(y=35)), original.p - anchor.p)
+            np.testing.assert_allclose(prop.point(offset), expected, atol=0.00016)
+            self.assertNotIn((dst.node("wrist.R"), "rotation"), dst.sample("hold", t))
+
+    def test_rejects_crossed_grips_and_independently_driven_helpers(self):
+        for bad, key in [
+            ({"socket": "hand.L"}, "socket"),
+            ({"follow": "hand.L"}, "follow"),
+            ({"followScale": 1}, "followScale"),
+            ({"follow": "hand.R", "followScale": 0}, "followScale"),
+        ]:
+            self.cfg = fixture["profile"]()
+            self.cfg["clips"]["raise"]["grips"][0].update(bad)
+            self.assertEqual(self.fails("invalid_retarget")["path"], "/clips/raise/grips/0/" + key)
+        self.cfg = fixture["profile"]()
+        self.cfg["clips"]["raise"]["grips"][0].update(anchor="lamp", follow="hand.R")
+        self.assertEqual(self.fails("invalid_retarget")["path"], "/clips/raise/grips/0/anchor")
+        self.cfg = fixture["profile"]()
+        for tall, path in ((True, self.target), (False, self.source)):
+            rig = fixture["actor"](tall)
+            self.spacer(rig)
+            path.write_bytes(rig.bytes())
+        with self.assertRaisesRegex(Problem, "wrist.R"):
+            self.bake()
+        self.assertFalse(self.out.exists())
 
     def test_distinct_reference_poses_include_unmapped_spine(self):
         target = fixture["actor"](True)
