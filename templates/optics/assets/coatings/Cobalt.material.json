@@ -1,0 +1,12 @@
+{
+  "refraction": 1,
+  "thickness": 0.092,
+  "ior": 1.52,
+  "roughness": 0.062,
+  "attenuationColor": [
+    0.026,
+    0.16,
+    0.76
+  ],
+  "attenuationDistance": 0.33
+}
