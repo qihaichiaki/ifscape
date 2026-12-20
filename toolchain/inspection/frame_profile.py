@@ -22,6 +22,49 @@ def distribution(samples):
     }
 
 
+def memory_summary(rows):
+    """Profile GPU allocation deltas only across consecutive samples on the same device."""
+    if not all("memory" in row for row in rows):
+        return None
+    memory = [row["memory"] for row in rows]
+    values = [m["defaultBytes"] for m in memory]
+    index = max(range(len(rows)), key=values.__getitem__)
+
+    def position(i):
+        return {"sample": i + 1, **{key: rows[i][key] for key in ("scene", "generation", "frame")}}
+
+    result = {
+        "startBytes": values[0],
+        "endBytes": values[-1],
+        "changeBytes": values[-1] - values[0],
+        "peak": {**position(index), **memory[index]},
+        "devicePeakBytes": max(m["peakBytes"] for m in memory),
+        "uploadPeakBytes": max(m["upload"] for m in memory),
+        "readbackPeakBytes": max(m["readback"] for m in memory),
+    }
+    if len(values) > 1:
+        i = max(range(1, len(values)), key=lambda i: values[i] - values[i - 1])
+        if values[i] > values[i - 1]:
+            result["growth"] = {
+                **position(i),
+                "bytes": values[i] - values[i - 1],
+                "parts": {
+                    k: memory[i][k] - memory[i - 1][k] for k in ("buffers", "textures", "targets", "acceleration")
+                },
+            }
+    measured = [i for i, m in enumerate(memory) if m.get("localBudget", 0) > 0]
+    if measured:
+        i = max(measured, key=lambda i: memory[i]["localUsage"] / memory[i]["localBudget"])
+        result["pressure"] = {
+            **position(i),
+            "localUsage": memory[i]["localUsage"],
+            "localBudget": memory[i]["localBudget"],
+            "measuredFrames": len(measured),
+            "overBudgetFrames": sum(memory[j]["localUsage"] > memory[j]["localBudget"] for j in measured),
+        }
+    return result
+
+
 def analyze(report, budget=None):
     trace = report.get("frameProfile")
     if not isinstance(trace, dict) or trace.get("schema") != "ifscape.frame-profile/1":
@@ -68,6 +111,8 @@ def analyze(report, budget=None):
         },
         "phases": pairs,
     }
+    if memory := memory_summary(rows):
+        result["memory"] = memory
     data["breakdown"] = result
     if budget is not None:
         over = sum(row["elapsedMs"] > budget for row in rows)

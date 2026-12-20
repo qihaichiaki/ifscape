@@ -2,7 +2,7 @@
 // A child of another selected instance already inherits that transform.
 import {ptr} from './ui.js';
 import {meshModel,meshCorners} from './collision-mesh.js';
-import {add,sub,mul,unit,dot,cross,len,pose,world,boxCorners,midpoint,round,
+import {add,sub,mul,unit,dot,cross,len,pose,parentPose,world,boxCorners,midpoint,round,
         inverseVec,rotate,angles,mm,transpose,bodyFrame,bodyExtent} from './geometry.js';
 
 export function roots(doc,ids){
@@ -11,7 +11,7 @@ export function roots(doc,ids){
     if(!Object.hasOwn(doc,id))return false;
     for(let p=doc[id].parent;p;p=doc[p].parent)if(all.has(p))return false;
     return true;
-  }).map(id=>({id,initial:doc[id],parent:pose(doc,doc[id].parent),tr:pose(doc,id)}));
+  }).map(id=>({id,initial:doc[id],parent:parentPose(doc,doc[id]),tr:pose(doc,id)}));
 }
 
 // Prefabs and editor groups may contain empty pivots at any depth. Follow the

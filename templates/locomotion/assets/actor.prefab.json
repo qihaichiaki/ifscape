@@ -1,0 +1,40 @@
+{
+  "mesh": {
+    "model": "assets/models/actor.glb",
+    "animation": "Idle_Loop",
+    "occluders": [
+      {"nodeA":"foot_l","nodeB":"ball_l","b":[0,0.026,0],"radius":0.087,"strength":0.93},
+      {"nodeA":"foot_r","nodeB":"ball_r","b":[0,0.026,0],"radius":0.087,"strength":0.93},
+      {"nodeA":"pelvis","nodeB":"spine_01","radius":0.27,"strength":0.5}
+    ],
+    "nearFade": 1.1,
+    "materials": {
+      "M_Main": {"metallic":0.21,"roughness":0.33,"color":"#ffdfcc"},
+      "M_Joints": {"metallic":0.54,"roughness":0.4,"color":"#457179"}
+    }
+  },
+  "properties": {
+    "locomotion": {
+      "schema": "ifscape.locomotion/1",
+      "graph": "assets/actor.graph.json",
+      "feet": [
+        {
+          "hip":"thigh_l", "knee":"calf_l", "ankle":"foot_l", "toe":"ball_l",
+          "heel":[0,0.006,0.117], "ball":[0,0.181,0.013], "tip":[0,0.064,-0.015], "halfWidth":0.049
+        },
+        {
+          "hip":"thigh_r", "knee":"calf_r", "ankle":"foot_r", "toe":"ball_r",
+          "heel":[0,0.006,0.117], "ball":[0,0.181,0.013], "tip":[0,0.064,-0.015], "halfWidth":0.049
+        }
+      ],
+      "support": [[0.40,0.40],[0.13,0.13],[0.13,0.13]],
+      "landing": [0.17,0.5],
+      "jab": {"clip":"Punch_Jab", "root":"spine_01", "duration":0.82},
+      "ragdoll": "assets/actor.ragdoll.json",
+      "impact": "spine_02",
+      "pelvis": "pelvis",
+      "hipHeight": 0.87,
+      "rise": ["Crawl_Exit","GroundSit_Exit"]
+    }
+  }
+}

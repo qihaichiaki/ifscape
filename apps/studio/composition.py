@@ -111,7 +111,7 @@ def describe():
 
 
 def visual(entity):
-    fields = ["id", "parent", "position", "rotation", "scale"]
+    fields = ["id", "parent", "parentNode", "position", "rotation", "scale"]
     if entity.get("visible", True):
         fields.extend(["mesh", "light", "probe"])
     return {name: entity[name] for name in fields if name in entity}
@@ -171,6 +171,8 @@ def prefab_entry(name, file, template, models):
     row = {"prefab": name}
     if template.get("parent"):
         row["parent"] = ""
+    if template.get("parentNode"):
+        row["parentNode"] = ""
     if template.get("visible") is False:
         row["visible"] = True
     # A blank root produces stable relative IDs and parent references.
@@ -389,7 +391,8 @@ def placements(items, session, used):
     for item in items:
         require(
             isinstance(item, dict)
-            and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size", "light", "motion"},
+            and set(item)
+            <= {"source", "id", "position", "rotation", "scale", "parent", "parentNode", "size", "light", "motion"},
             "放置参数无效。",
         )
         source = item.get("source")
@@ -420,6 +423,10 @@ def placements(items, session, used):
         if "parent" in item:
             require(isinstance(item["parent"], str), "请指定父对象 ID。")
             row["parent"] = item["parent"]
+        if "parentNode" in item:
+            node = item["parentNode"]
+            require(row.get("parent") and isinstance(node, str) and node, "请指定父级和 glTF 节点名或 #编号。")
+            row["parentNode"] = node
         for field in ("position", "rotation", "scale"):
             if field in item:
                 row[field] = vector(item[field], field)

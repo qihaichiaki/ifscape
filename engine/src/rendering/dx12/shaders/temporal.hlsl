@@ -24,6 +24,7 @@ float3 clipBox(float3 lo, float3 hi, float3 color) {
     return center + delta / max(1, max(d.x, max(d.y, d.z)));
 }
 float4 nearer(float4 a, float4 b) {
+    b.w = abs(b.w);
     return b.w > 0 && (a.w == 0 || b.w < a.w) ? b : a;
 }
 float2 coord(float2 p, float2 scale) {
@@ -57,6 +58,8 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     int2 p = int2(input.pos.xy);
     int2 low = int2(frame.raster.xy), high = low + int2(frame.screen.xy) - 1;
     float4 center = motion[p];
+    bool fractional = center.w < 0;
+    center.w = abs(center.w);
     float3 fresh = color[p].rgb;
     float age = frame.previousWind.w;
     if (age <= 1 || center.z < 0) return float4(fresh, center.w);
@@ -75,7 +78,8 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     for (int y = -1; y <= 1; ++y) {
         [unroll]
         for (int x = -1; x <= 1; ++x) {
-            float3 c = encode(color[clamp(p + int2(x, y), low, high)].rgb);
+            int2 cell = clamp(p + int2(x, y), low, high);
+            float3 c = encode(color[cell].rgb);
             second = max(second, min(c.x, peak));
             peak = max(peak, c.x);
             mean += c;
@@ -84,6 +88,14 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
             hi = max(hi, c);
             float2 delta = float2(x, y) - frame.raster.zw;
             float factor = exp2(-5 * dot(delta, delta));
+            [branch]
+            if (fractional) {
+                // A binomial kernel cancels the alternating residual but
+                // never borrows light from a stable or unrelated surface.
+                float z = motion[cell].w;
+                factor = (x == 0 ? 2 : 1) * (y == 0 ? 2 : 1);
+                if (z >= 0 || abs(z + center.w) > max(.025, center.w * .025)) factor = 0;
+            }
             sum += factor * c;
             weight += factor;
         }
@@ -94,7 +106,8 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     float3 extent = lerp(2.2, 1.12, smoothstep(.25, 10, speed)) * sigma;
     float3 prev = reconstruct(history, old, scale);
     float3 bounded = clipBox(max(lo, mean - extent), min(hi, mean + extent), prev);
-    float3 current = lerp(encode(fresh), sum / weight, smoothstep(0, .5, speed));
+    float3 current = fractional ? sum / weight :
+                     lerp(encode(fresh), sum / weight, smoothstep(0, .5, speed));
     float cap = max(.5, lerp(second, peak, .41));
     current *= min(1, cap / max(.00001, current.x));
     float mismatch = smoothstep(.38, .80, abs(current.x - bounded.x));

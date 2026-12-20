@@ -4,6 +4,8 @@
 
 若要由动画驱动角色移动，请先重定向带根位移的原始片段，再对最终角色使用 [asset root-motion](animation3d.md#从动作提取位移和转向)。重定向采样骨骼与形态键，源动画的附加轨迹元数据不会自动转移。
 
+需要角色受击倒地时，可在烘焙后的角色 GLB 上运行 [asset ragdoll](ragdoll3d.md#从现有角色生成碰撞配置)。它使用目标骨架与实际动作估算碰撞体和膝肘弯曲轴。
+
 ## 先检查整套动作能否迁移
 
 `asset retarget-plan` 读取两份 GLB，检查骨架层级、姿势差异、动作重名和有效运动。省略 `--out` 只读分析，指定时只创建新的 JSON 文件。下面先用引擎附带的 [Quaternius 角色](../templates/locomotion/art/SOURCE.md)验证，第二个 `$actor` 可换成自己的目标角色。

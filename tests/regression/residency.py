@@ -142,7 +142,7 @@ def run(work, reports, jobs, count, side, platforms, renderer):
                 stage = gpu["stage"]
                 require("assets/permanent.png" in r["files"], r["files"])
                 require(
-                    stage["models" if gpu0["device"]["path"] == "d3d12" else "modelCount"] == (5 if frame == 1 else 3),
+                    stage["modelCount"] == (5 if frame == 1 else 3),
                     (frame, stage),
                 )
                 if frame != 1:

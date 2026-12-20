@@ -31,6 +31,10 @@ struct FrameSample {
         const char* name{};
         double cpuMs{}, gpuMs{};
     };
+    struct Memory {
+        uint64_t buffers{}, textures{}, targets{}, acceleration{}, upload{}, readback{};
+        uint64_t objects{}, current{}, peak{}, budget{}, localUsage{};
+    } memory;
     std::array<Phase, 48> phases{};
     size_t count{};
     int timestampBits{};

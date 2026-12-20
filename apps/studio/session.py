@@ -16,7 +16,7 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
-from . import fbx_import, fbx_sources
+from . import fbx_import, fbx_sources, socket_frames
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -64,7 +64,17 @@ READS = {
 }
 # Samples require a connected, revision-matched frame but do not advance
 # the revision or need another copy of the entire scene in their reply.
-SAMPLES = ("motion", "focus", "moveInView", "overhead", "aimLight", "sequence.sample", "input.sample", "input.extract")
+SAMPLES = (
+    "motion",
+    "focus",
+    "moveInView",
+    "overhead",
+    "aimLight",
+    "lighting.sample",
+    "sequence.sample",
+    "input.sample",
+    "input.extract",
+)
 TRANSPORT = (
     "play",
     "pause",
@@ -266,6 +276,7 @@ class Session:
         self.adapter = for_target(self.target) if args else None
         self.native = None
         self.native_sample = None
+        self.frames = socket_frames.Provider(self)
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
         # or refreshing the page keeps this process and its in-flight drafts alive.
@@ -479,6 +490,7 @@ class Session:
         return info
 
     def state(self, full=False, *, native_view=False, fields=None):
+        self.frames.bind()
         r = self.runtime
         try:
             shortcuts, invalid = read_shortcuts(self.shortcut_file)
@@ -582,6 +594,7 @@ class Session:
     def request(self, data, actor="cli", *, native_view=False, fields=None):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
+            self.frames.bind()
             require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
                     "请求协议版本不匹配。", "protocol_version", supported=PROTOCOL)
             op, a = data.get("op"), data.get("args", {})
@@ -652,6 +665,8 @@ class Session:
                     return preview_entities.snapshot(self, a)
                 request = preview_entities.prepare(self, a)
                 result = self.native.command(request)
+                if a.get("kind") == "mount":
+                    self.frames.mounted(result)
                 if a.get("kind") in ("mount", "play", "stop", "hold", "step", "drive", "seek"):
                     result["host"] = self.host_info()
                     if a.get("reference") is True and "final" in result:
@@ -724,7 +739,7 @@ class Session:
                 if isinstance(source, str) and source.startswith("assets/") and source.endswith(".instances"):
                     entry = instance_assets.inspect(self, source, a.get("model"), a.get("lodModel"))
                 else:
-                    entry = composition.resolve(self, source)
+                    entry = self.frames.preview(composition.resolve(self, source))
                 if "motion" in a:
                     entry = composition.opening_pose(self, entry, a["motion"])
                 return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}

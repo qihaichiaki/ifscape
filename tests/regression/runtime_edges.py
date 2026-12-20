@@ -19,6 +19,21 @@ from toolchain.projects.validate import validate
 FIXTURE = ROOT / "tests/fixtures/runtime"
 
 
+def live_memory(gpu):
+    # The peaks span the session. Staging and screenshot arenas can be
+    # reused by later frames and are independent of asset lifetime.
+    memory = gpu.get("memory", {})
+    return {
+        "objects": gpu["objects"],
+        "textures": gpu["textures"],
+        "textureBytesEstimate": gpu["textureBytesEstimate"],
+        "models": gpu.get("stage", {}).get("modelCount", 0),
+        "allocated": memory.get("defaultBytes"),
+        "targets": memory.get("targets"),
+        "acceleration": memory.get("acceleration"),
+    }
+
+
 def exercise(host):
     def ask(*steps):
         reply = host.send(*steps)
@@ -34,8 +49,10 @@ def exercise(host):
     require(not rejected["ok"] and "missing.glb" in str(rejected["errors"]), rejected.get("errors"))
     retained = ask(draw)
     require(initial["generation"] == retained["generation"] and initial["name"] == retained["name"], retained["name"])
-    for name in ("count", "bytes", "gpu"):
+    for name in ("count", "bytes"):
         require(initial["resources"][name] == retained["resources"][name], f"Rollback leaked {name}")
+    resident = live_memory(initial["resources"]["gpu"])
+    require(resident == live_memory(retained["resources"]["gpu"]), "Rollback leaked GPU resources")
     baseline = None
     samples = []
     for index in range(20):
@@ -43,16 +60,16 @@ def exercise(host):
         require(mesh["resources"]["gpu"]["stage"]["visibleDraws"] > 0, "mesh was not drawn")
         final = ask(reset, draw)
         stats = final["resources"]["gpu"]
-        require(stats["stage"]["visibleDraws"] == 0 and stats["stage"]["shadowMapSize"] == 0, stats)
+        stage = stats.get("stage", {})
+        require(stage.get("visibleDraws", 0) == 0 and not stage.get("shadowMapSize", 0) and not stage.get("dxr"), stats)
         sample = {key: final["resources"][key] for key in ("bytes", "count")}
-        sample.update({key: stats[key] for key in ("objects", "textures", "textureBytesEstimate")})
-        sample["modelCount"] = stats["stage"]["modelCount"]
+        sample.update(live_memory(stats))
         if baseline is None:
             baseline = sample
         require(sample == baseline, ("unbounded cache", baseline, sample))
         samples.append(sample)
     fresh = ask({"op": "reload"}, draw)
-    require(fresh["resources"]["gpu"] == initial["resources"]["gpu"], "fresh reload retained stale models")
+    require(live_memory(fresh["resources"]["gpu"]) == resident, "fresh reload retained stale models")
     return {"cycles": len(samples), "first": samples[0], "last": samples[-1],
             "rejected": [e.split(":")[0] for e in rejected["errors"]], "retainedGeneration": retained["generation"],
             "initial": initial["resources"]["gpu"], "reloaded": fresh["resources"]["gpu"]}
@@ -64,12 +81,13 @@ def main():
     parser.add_argument("--reports", type=Path, default=ROOT / ".local/reports/local/runtime-edges")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--platform", choices=PLATFORMS)
     args = parser.parse_args()
     project = Project.load(str(FIXTURE))
     review = validate(project)
     require(review["ok"], review)
     report = {"version": VERSION, "startedUtc": now(), "platforms": {}}
-    for platform in PLATFORMS:
+    for platform in [args.platform] if args.platform else PLATFORMS:
         binary = build(project, platform, args.work.resolve() / platform, clean=False,
                        no_build=args.no_build, quiet=False, jobs=args.jobs)
         folder = args.reports / "screenshots" / platform

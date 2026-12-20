@@ -1,6 +1,7 @@
 import {$,clamp,num} from './ui.js';
 import {add,sub,dist,lens} from './geometry.js';
 import {Guides} from './guides.js';
+import {socketAxes} from './motion-prop.js';
 
 export const colors=['#6eebcd','#ffbf64'];
 export const letter=i=>i===0?'A':'B';
@@ -45,6 +46,7 @@ export class MotionView{
         if(parent>=0)g.path([points[parent],points[i]],joint?'#8de0ffc9':'#c1d3ec69',joint?1.4:1);
       for(const [i,[,name,joint]] of t.meta.nodes.entries())
         g.dot(points[i],joint?2.8:2,name?(joint?'#e3f4ff':'#91a2b1'):'#676f7c');
+      if(t.prop)socketAxes(t,g,pose);
     }
     const points=pose.points||[];
     if(points.length===2){
@@ -96,7 +98,7 @@ export class MotionView{
     let distance=16*scale,best;
     for(const [index,point] of skeleton.entries()){
       const q=this.g.lens.project(point);
-      if(!q||!this.trial.meta.nodes[index][1])continue;
+      if(!q)continue;
       const d=dist(pointer,q);
       if(d<distance){distance=d;best=index;}
     }

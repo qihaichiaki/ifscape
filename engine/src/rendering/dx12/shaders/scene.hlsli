@@ -73,7 +73,7 @@ struct DrawData {
     uint4 geometry;      // raw SRV, vertex byte offset, index byte offset, index count
     uint4 indexView;     // GPU address low/high, bytes, DXGI_FORMAT
     uint4 flags;         // occlusion map, surface bits, skin offset, placement SRV
-    uint4 range;         // placements, first visible slot, vertex count, surface ID
+    uint4 range;         // placements, first visible slot, vertex count, first placement job
     uint4 morph;         // float offsets for position, normal, tangent and stride
     uint4 trace;         // BLAS address low/high, instance offset, dynamic vertex base
 };
@@ -98,6 +98,9 @@ struct PlacementJob {
     uint first;
 };
 static const uint NoOffset = 0xffffffffu;
+// Each stream has at most 2^20 placements. Reserve the high bit of
+// InstanceContributionToHitGroupIndex for a batch in world coordinates.
+static const uint WindTrace = 0x800000u;
 static const uint TileSpan = 16u, DepthBands = 64u;
 static const uint WorldBands = 128u;
 static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;

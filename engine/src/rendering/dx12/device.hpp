@@ -1,5 +1,6 @@
 #pragma once
 #include "host.hpp"
+#include "allocation.hpp"
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -11,7 +12,6 @@
 
 namespace ifscape::render::dx12 {
 using Microsoft::WRL::ComPtr;
-using Resource = ComPtr<ID3D12Resource>;
 using GpuAddress = D3D12_GPU_VIRTUAL_ADDRESS;
 using CpuView = D3D12_CPU_DESCRIPTOR_HANDLE;
 using Pipeline = ComPtr<ID3D12PipelineState>;
@@ -38,6 +38,7 @@ struct Upload {
     uint64_t offset;
     GpuAddress gpu() const { return buffer->GetGPUVirtualAddress() + offset; }
 };
+class Device;
 struct Frame {
     struct Page {
         Resource store;
@@ -50,7 +51,7 @@ struct Frame {
     std::vector<std::shared_ptr<void>> retired;
     size_t bytes{};
     void reset();
-    Upload allocate(ID3D12Device* gpu, size_t size, size_t alignment);
+    Upload allocate(Device&, size_t size, size_t alignment);
 };
 struct Display {
     Resource image;
@@ -58,6 +59,9 @@ struct Display {
 };
 
 class Device final : public Host {
+    mutable Allocations allocations_;
+    ComPtr<IDXGIAdapter3> budget_;
+
   public:
     Device(HWND hwnd, bool automatic);
     ~Device() override;
@@ -82,7 +86,8 @@ class Device final : public Host {
                      unsigned samples = 1) const;
     void copyImage(ID3D12Resource*, unsigned level, const uint8_t*, size_t size, unsigned firstRow = 0,
                    unsigned rowCount = 0);
-    Upload upload(size_t bytes, size_t alignment = 256) { return active_->allocate(gpu.Get(), bytes, alignment); }
+    Upload upload(size_t bytes, size_t alignment = 256) { return active_->allocate(*this, bytes, alignment); }
+    void describeMemory(Json&) const;
     template <class T> GpuAddress put(std::span<const T> values, size_t alignment = 16) {
         static_assert(std::is_trivially_copyable_v<T>);
         const auto block = upload(values.size_bytes(), alignment);
@@ -130,7 +135,7 @@ class Device final : public Host {
     unsigned current_ = inFlight - 1;
     struct Flip {
         ComPtr<ID3D12CommandAllocator> allocator;
-        Resource color;
+        ComPtr<ID3D12Resource> color;
         uint64_t ready{};
     };
     std::array<Flip, inFlight> back_;

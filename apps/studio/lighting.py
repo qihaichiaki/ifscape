@@ -47,6 +47,22 @@ def describe():
                 "screen": "Uses reflectionThickness. A shared planar mirror takes precedence.",
             },
         },
+        "diffuseGI": {
+            "op": "lighting.sample",
+            "args": {
+                "environment": {
+                    "diffuseGI": {
+                        "grid": [8, 3, 7],
+                        "spacing": [0.8, 0.9, 0.8],
+                        "at": [-2.8, 0.5, -2.4],
+                        "response": 0.18,
+                    }
+                },
+                "image": True,
+            },
+            "compare": "DXR uses live GI before a baked field. Compare diffuseGI=false for baked only, irradianceBlend=0 for neither.",
+            "apply": "Read result.lighting.irradiance, then use edit with result.changes at the same revision. Preview is a single frame.",
+        },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
         "space": "world",
         "layerAxis": "y",
@@ -125,7 +141,7 @@ def listing(session, args):
         result = {
             "revision": session.revision,
             "scene": doc.scene,
-            "environment": {k: v for k, v in env.items() if k.startswith("irradiance")},
+            "environment": {k: v for k, v in env.items() if k.startswith("irradiance") or k == "diffuseGI"},
         }
         if detail:
             require(not terms, "采样点请用 layer、offset 和 limit 筛选。")
@@ -188,6 +204,7 @@ def listing(session, args):
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
             **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
             "pointShadowLimit": env["pointShadowLimit"],
+            "diffuseGI": env["diffuseGI"],
         },
     }
     frame = session.runtime
@@ -205,6 +222,8 @@ def listing(session, args):
             "indirectShadows",
             "indirectOverflow",
             "spotShadows",
+            "shadowMethod",
+            "shadowLights",
             "pointShadowSupported",
             "pointShadows",
             "pointShadowLimit",

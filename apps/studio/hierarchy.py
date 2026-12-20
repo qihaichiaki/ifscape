@@ -218,8 +218,10 @@ def listing(session, args):
             item.update(source_address(doc, key, positions[doc.instances.owner(key)]))
             item["editable"] = editable(doc, row, member)
             world = world_field(entities, key, cache)
-            item["world"] = {k: world[k] for k in ("position", "rotation", "scale")}
-            if cell:
+            item["world"] = {k: world[k] for k in ("position", "rotation", "scale", "unavailable") if k in world}
+            if row.get("parentNode"):
+                item["parentNode"] = row["parentNode"]
+            if cell and "position" in world:
                 item["hostPosition"] = [a + b for a, b in zip(cell["origin"], world["position"])]
         items.append(item)
     end = offset + len(items)

@@ -29,6 +29,17 @@ class RayScene {
         size_t scratch;
         size_t offset;
         bool dynamic;
+        uint job{NoOffset};
+        uint vertex{};
+        uint copies{1};
+    };
+    struct BuildJob {
+        uint draw, first, base, lo, hi, window;
+    };
+    struct Candidate {
+        float distance;
+        uint index;
+        const Instances* instances;
     };
     struct InstanceKey {
         Mat4 object, node;
@@ -39,17 +50,19 @@ class RayScene {
     };
     std::vector<InstanceKey> previous_, current_;
     std::vector<Task> pending_;
-    std::vector<PlacementJob> motion_;
+    std::vector<BuildJob> motion_, batches_;
+    std::vector<Candidate> wind_;
     struct Size {
         size_t output, scratch;
     };
-    std::map<std::tuple<uint, uint, bool>, Size> sizes_;
-    uint count_{}, skinned_{}, rigid_{}, reused_{}, vertexCount_{}, windProxies_{};
+    std::map<std::tuple<uint, uint, bool, uint>, Size> sizes_;
+    uint count_{}, skinned_{}, rigid_{}, reused_{}, vertexCount_{}, windProxies_{}, windCopies_{};
     bool unchanged_{};
     Store storage(size_t, bool as);
     void ensure(Store&, size_t, bool as = false);
     Slice allocateStatic(size_t);
-    Size bottomSize(const DrawData&, bool dynamic);
+    void selectWind(const Scene&);
+    Size bottomSize(const DrawData&, bool dynamic, uint copies = 1);
     void bottom(const DrawData&, const Task&);
     void fill(const Scene&, GpuAddress, GpuAddress, GpuAddress, GpuAddress);
 

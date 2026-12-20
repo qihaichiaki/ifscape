@@ -8,7 +8,36 @@ constexpr size_t pageBytes = 2 * 1024 * 1024;
 constexpr size_t alignUp(size_t n, size_t alignment) {
     return (n + alignment - 1) & ~(alignment - 1);
 }
-Resource allocateBuffer(ID3D12Device* gpu, size_t size, State state, D3D12_RESOURCE_FLAGS flags, D3D12_HEAP_TYPE type) {
+double elapsed(Clock::time_point then, Clock::time_point now = Clock::now()) {
+    return std::chrono::duration<double, std::milli>(now - then).count();
+}
+} // namespace
+FrameSample::Memory Allocations::snapshot() const {
+    FrameSample::Memory result;
+    const auto bytes = [this](Pool pool) { return groups[size_t(pool)].bytes; };
+    result.current = current;
+    result.peak = peak;
+    result.targets = bytes(Pool::Targets);
+    result.textures = bytes(Pool::Textures);
+    result.buffers = bytes(Pool::Buffers);
+    result.acceleration = bytes(Pool::Acceleration);
+    result.upload = bytes(Pool::Upload);
+    result.readback = bytes(Pool::Readback);
+    for (size_t i = 0; i < size_t(Pool::Upload); ++i)
+        result.objects += groups[i].count;
+    return result;
+}
+void Device::describeMemory(Json& out) const {
+    const auto m = allocations_.snapshot();
+    size_t retired = 0;
+    for (const auto& f : frames_)
+        retired += f.retired.size();
+    out["objects"] = m.objects;
+    out["memory"] = {{"defaultBytes", m.current}, {"peakBytes", m.peak},    {"buffers", m.buffers},
+                     {"textures", m.textures},    {"targets", m.targets},   {"acceleration", m.acceleration},
+                     {"upload", m.upload},        {"readback", m.readback}, {"pendingReleases", retired}};
+}
+Resource Device::buffer(size_t size, State state, D3D12_RESOURCE_FLAGS flags, D3D12_HEAP_TYPE type) const {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = type;
     D3D12_RESOURCE_DESC desc{};
@@ -17,17 +46,15 @@ Resource allocateBuffer(ID3D12Device* gpu, size_t size, State state, D3D12_RESOU
     desc.Height = desc.DepthOrArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
     desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     desc.Flags = flags;
-    Resource result;
+    ComPtr<ID3D12Resource> result;
     check(gpu->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&result)),
           "allocate buffer");
-    return result;
-}
-double elapsed(Clock::time_point then, Clock::time_point now = Clock::now()) {
-    return std::chrono::duration<double, std::milli>(now - then).count();
-}
-} // namespace
-Resource Device::buffer(size_t n, State initial, D3D12_RESOURCE_FLAGS flags, D3D12_HEAP_TYPE type) const {
-    return allocateBuffer(gpu.Get(), n, initial, flags, type);
+    const auto pool = type == D3D12_HEAP_TYPE_UPLOAD                                    ? Pool::Upload
+                      : type == D3D12_HEAP_TYPE_READBACK                                ? Pool::Readback
+                      : state == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE ? Pool::Acceleration
+                                                                                        : Pool::Buffers;
+    const auto info = gpu->GetResourceAllocationInfo(0, 1, &desc);
+    return Resource(result.Detach(), allocations_, pool, info.SizeInBytes);
 }
 Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RESOURCE_FLAGS flags, int levels,
                          const D3D12_CLEAR_VALUE* clear, int depth, int layers, unsigned samples) const {
@@ -42,15 +69,19 @@ Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RE
     desc.Format = format;
     desc.SampleDesc.Count = samples;
     desc.Flags = flags;
-    Resource result;
+    ComPtr<ID3D12Resource> result;
     check(gpu->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, clear, IID_PPV_ARGS(&result)),
           "allocate texture");
-    return result;
+    const auto pool = flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+                          ? Pool::Targets
+                          : Pool::Textures;
+    const auto info = gpu->GetResourceAllocationInfo(0, 1, &desc);
+    return Resource(result.Detach(), allocations_, pool, info.SizeInBytes);
 }
 void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* bytes, size_t size, unsigned firstRow,
                        unsigned rowCount) {
     const auto desc = image->GetDesc();
-    if (level >= desc.MipLevels * desc.DepthOrArraySize)
+    if (level >= unsigned(desc.MipLevels) * desc.DepthOrArraySize)
         throw std::runtime_error("D3D12 invalid image subresource");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
     UINT64 total{}, rowSize{};
@@ -92,7 +123,7 @@ void Frame::reset() {
         page.used = 0;
     bytes = 0;
 }
-Upload Frame::allocate(ID3D12Device* gpu, size_t n, size_t alignment) {
+Upload Frame::allocate(Device& d, size_t n, size_t alignment) {
     bytes += n;
     n = std::max<size_t>(16, n);
     for (auto& page : pages) {
@@ -103,8 +134,8 @@ Upload Frame::allocate(ID3D12Device* gpu, size_t n, size_t alignment) {
         return {page.store.Get(), page.ptr + offset, offset};
     }
     const auto capacity = std::max(pageBytes, alignUp(n, 65536));
-    auto store = allocateBuffer(gpu, capacity, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE,
-                                D3D12_HEAP_TYPE_UPLOAD);
+    auto store =
+        d.buffer(capacity, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_TYPE_UPLOAD);
     const D3D12_RANGE empty{};
     void* ptr{};
     check(store->Map(0, &empty, &ptr), "map upload arena");
@@ -189,6 +220,12 @@ void Device::timing() {
             sample_->phases[i].gpuMs = double(data[i + 1] - data[i]) * 1000. / frequency_;
     }
     ticks_->Unmap(0, &empty);
+    sample_->memory = allocations_.snapshot();
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (budget_ && SUCCEEDED(budget_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+        sample_->memory.budget = info.Budget;
+        sample_->memory.localUsage = info.CurrentUsage;
+    }
     sample_->readbackMs = elapsed(start);
     sample_ = nullptr;
 }
@@ -241,23 +278,26 @@ void Device::pixels(const Display& target, std::span<uint8_t> output) {
     const auto allocate = [&] {
         return buffer(size, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_TYPE_READBACK);
     };
-    Resource staging;
+    Resource temporary;
+    ID3D12Resource* staging{};
 #ifdef IFSCAPE_DEV
     // A preview is synchronous. The previous transfer has finished and
     // unmapped before the next camera gesture can reuse this allocation.
     if (size <= 64u * 1024 * 1024) {
         if (readbackBytes() < size)
             readback_ = allocate();
-        staging = readback_;
+        staging = readback_.Get();
     }
 #endif
-    if (!staging)
-        staging = allocate();
+    if (!staging) {
+        temporary = allocate();
+        staging = temporary.Get();
+    }
     CommandBatch capture(*this);
     D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
     src.pResource = target.image.Get();
     src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    dst.pResource = staging.Get();
+    dst.pResource = staging;
     dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     dst.PlacedFootprint = layout;
     cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);

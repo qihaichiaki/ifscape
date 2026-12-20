@@ -11,7 +11,7 @@ HitVertex hitVertex(DrawData item, uint index, float4x4 object) {
     if (item.flags.z != NoOffset) object = mul(object,skinMatrix(item,v));
     HitVertex o;
     o.p = mul(object,float4(v.position,1)).xyz;
-    if (!item.flags.w) o.p = sway(o.p,item.properties.y,v.uv.y,frame.eyeTime.w);
+    o.p = sway(o.p,item.properties.y,v.uv.y,frame.eyeTime.w);
     float parity;
     o.n = normalMatrix((float3x3)object,v.normal,parity);
     o.tangent = float4(mul((float3x3)object,v.tangent.xyz),v.tangent.w*parity);
@@ -40,6 +40,8 @@ HitSurface readHit(uint id, uint instance, uint primitive, float2 bary, float3 v
     float4 tint = item.tint;
     if (item.flags.w) {
         float4 paint;
+        if (!(instance & WindTrace)) item.properties.y = 0;
+        instance &= ~WindTrace;
         object = mul(mul(object,placement(item,instance,paint)),item.node);
         tint *= paint;
     }

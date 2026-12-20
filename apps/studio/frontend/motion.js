@@ -5,6 +5,7 @@ import {hz,windowLimit,motionFields,sample,measure,targetFor} from './motion-dat
 import {MotionView,letter} from './motion-view.js';
 import {showPanel,updatePanel,bindPanel} from './motion-panel.js';
 import {MotionTake} from './motion-take.js';
+import {previewProp} from './motion-prop.js';
 
 const matches=(a,b)=>typeof a==='number'?Math.fround(a)===Math.fround(b):a===b;
 const changes=(source,values)=>Object.keys(values).filter(k=>!matches(source[k],values[k]));
@@ -30,7 +31,7 @@ function initialSockets(nodes){
     if(tip>=0)break;
   }
   if(tip<0)tip=nodes.findIndex(([,name])=>name);
-  if(tip<0)return [];
+  if(tip<0)return nodes.length?[{node:'#0',offset:[0,0,0]}]:[];
   let root=nodes[tip][0];
   while(root>=0&&!nodes[root][1])root=nodes[root][0];
   return (root<0?[tip]:[root,tip]).map(index=>({node:nodes[index][1],offset:[0,0,0]}));
@@ -83,6 +84,7 @@ class Motion extends Trial{
   }
   reset(){
     this.take?.leave();
+    this.prop=null;this.showProps=false;this.propSearch='';this.propHidden=null;this.baseCamera=null;
     this.advanceFrozen=false;
     this.mode=this.initialMode;
     this.settings=this.initialSettings(this.mode);
@@ -235,9 +237,9 @@ class Motion extends Trial{
     }
   }
   showSkeleton(){this.guides.skeleton=true;this.syncGuides();}
-  chooseBone(index){
+  chooseBone(index,byIndex=false){
     if(!this.sockets.length)return;
-    this.sockets[this.active]={node:this.meta.nodes[index][1],offset:[0,0,0]};
+    this.sockets[this.active]={node:!byIndex&&this.meta.nodes[index][1]||'#'+index,offset:[0,0,0]};
     this.invalidate();this.fields('bones');
   }
   async pickAt(e){
@@ -257,7 +259,7 @@ class Motion extends Trial{
     }catch(error){this.app.error(error);return;}
     if(!this.desk.isConnected||this.stale())return;
     const index=this.view.nearest(e,skeleton);
-    if(index===undefined){this.app.toast('请靠近一个命名节点再试。');return;}
+    if(index===undefined){this.app.toast('请靠近骨骼节点再试。');return;}
     this.chooseBone(index);
   }
   setEnd(end){this.end=clamp(Math.round(end),1,this.limit);this.trace=null;this.clock(this.tick);}
@@ -301,7 +303,10 @@ class Motion extends Trial{
     $('#trialPlay').setAttribute('aria-pressed','true');
   }
   baseRequest(){
-    return this.isolated?{...this.isolated,camera3d:this.camera}:super.baseRequest();
+    if(this.isolated)return {...this.isolated,camera3d:this.camera};
+    const request=super.baseRequest();
+    if(this.propHidden&&!this.take?.run)request.hidden=this.propHidden;
+    return request;
   }
   proposal(){
     if(this.take?.run){
@@ -318,7 +323,10 @@ class Motion extends Trial{
     const motion={id:this.id,primary:true,settings:this.settings,sockets:this.sockets,tick:this.tick,advanceFrozen:this.advanceFrozen,
       skeleton:this.guides.skeleton};
     if(!this.trace&&this.sockets.length)motion.range={start:0,end:this.end};
-    return {request:{...this.baseRequest(),motion},changes:edits,hint};
+    if(this.prop&&motion.skeleton)motion.nodeFrames=[this.sockets[this.active].node];
+    const request={...this.baseRequest(),motion};
+    previewProp(this,request);
+    return {request,changes:edits,hint:this.prop?'正在试挂 '+this.prop.key+' · 仅在「骨架与挂点」中提交道具':hint};
   }
   async render(request,canvas){
     const {tick}=this,take=this.take?.run;

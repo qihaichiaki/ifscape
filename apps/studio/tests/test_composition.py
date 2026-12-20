@@ -90,6 +90,85 @@ class Composition(unittest.TestCase):
         self.save()
         self.assertEqual(self.scene.read_bytes(), self.raw)
 
+    def test_offline_attachment_validates_nodes_and_keeps_world_edits_safe(self):
+        from toolchain.assets.prefab import extract
+
+        model = "assets/rig.gltf"
+        write_json(
+            self.root / model,
+            {
+                "asset": {"version": "2.0"},
+                "nodes": [
+                    {"name": "hand"},
+                    {"name": "same"},
+                    {"name": "same"},
+                ],
+            },
+        )
+        self.session = Session(self.project)
+        actor = {"id": "actor", "source": model}
+        prop = {"id": "prop", "source": "@cube", "parent": "actor", "parentNode": "hand"}
+        child = {"id": "glow", "source": "@point", "parent": "prop"}
+        for key in ("absent", "#5", "same", "*", "", 0):
+            with self.assertRaises(Problem):
+                self.op("compose", add=[actor, {**prop, "parentNode": key}])
+            self.assertFalse(self.session.doc.changes)
+        self.op("compose", add=[actor, prop, child])
+        doc = self.session.doc
+        self.assertEqual(doc.packet()["world"]["glow"], {"unavailable": "attachment_frame"})
+        item = self.op("hierarchy", id="prop")["items"][0]
+        self.assertEqual(item["parentNode"], "hand")
+        self.assertEqual(item["world"], {"unavailable": "attachment_frame"})
+        for op, args, expected in (
+            ("edit", dict(path="/entities/prop/parentNode", value="#1"), "read_only"),
+            ("edit", dict(path="/entities/glow/position", value=[0, 1, 1], space="world"), "attachment_frame"),
+            ("compose", dict(reparent={"ids": ["prop"], "parent": ""}), "attachment_frame"),
+            ("compose", dict(group={"ids": ["prop"]}), "attached_group"),
+        ):
+            with self.assertRaises(Problem) as raised:
+                self.op(op, **args)
+            self.assertEqual(raised.exception.code, expected)
+        self.op("compose", reparent={"ids": ["prop"], "parent": "actor", "parentNode": "#1", "local": {}})
+        self.assertEqual(doc.rows["prop"]["parentNode"], "#1")
+        parts = {key: (i, "", row) for i, (key, row) in enumerate(doc.rows.items())}
+        self.assertNotIn("parentNode", extract(parts, "prop", False)[0])
+        self.assertEqual(extract(parts, "actor", False)[0]["children"]["prop"]["parentNode"], "#1")
+        self.save()
+        self.op("undo")
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
+    def test_frame_batches_reuse_a_rig_and_invalidate_when_media_changes(self):
+        from apps.studio.socket_frames import Provider
+
+        s = self.session
+        s.native = mock.Mock()
+        s.native.observe.side_effect = lambda q: {
+            "motion": {"nodeFrames": dict.fromkeys(q["motion"]["nodeFrames"], [[1, 0, 0]] * 4)}
+        }
+        sampler = Provider(s)
+        sampler.bind()
+        owners = {"a": {"mesh": {"model": "assets/test.glb"}}, "b": {"mesh": {"model": "assets/test.glb"}}}
+        rows = {str(i): {"parent": "a" if i < 65 else "b", "parentNode": f"#{i % 65}"} for i in range(130)}
+        sampler.fill({**rows, **owners}, rows)
+        self.assertTrue(all("parentNodeFrame" in row for row in rows.values()))
+        self.assertEqual(s.native.observe.call_count, 2)
+        sampler.fill({**rows, **owners}, rows)
+        self.assertEqual(s.native.observe.call_count, 2)
+        owners["a"]["mesh"]["time"] = 1
+        sampler.fill({**rows, **owners}, rows)
+        self.assertEqual(s.native.observe.call_count, 4)
+        s.stamp = "other"
+        sampler.bind()
+        sampler.fill({**rows, **owners}, rows)
+        self.assertEqual(s.native.observe.call_count, 8)
+        entry = {"visual": owners["b"], "members": [{"id": "/tag", "parent": "", "parentNode": "#1"}]}
+        preview = sampler.preview(entry)
+        self.assertIn("parentNodeFrame", preview["members"][0])
+        self.assertNotIn("parentNodeFrame", entry["members"][0])
+        self.assertEqual(s.native.observe.call_count, 8)
+
     def test_lamp_placement_is_one_validated_reversible_action(self):
         values = {"intensity": 19, "cone": 13.5, "color": "#fface4", "range": 4.5, "shadows": True}
         add = [{"source": "@spot", "position": [4, 2, 3], "rotation": [-18, 25, 0], "light": values}]

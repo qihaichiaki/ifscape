@@ -43,6 +43,8 @@ struct Instances {
     explicit Instances(Device&, std::span<const Mat4>);
     RawBuffer buffer;
     uint count;
+    std::vector<Box> blocks;
+    std::vector<std::array<uint8_t, 3>> pivots;
 };
 #ifdef IFSCAPE_DEV
 struct SurfaceInfo {
@@ -57,6 +59,12 @@ struct Scene {
     std::vector<GpuAddress> trim(const Assets::Names&);
     void gather(const Context&, Viewport);
     Json stats() const;
+    Json inventory() const {
+        return {{"modelCount", models_.size()},
+                {"placementStreams", placements_.size()},
+                {"geometryBytes", geometryBytes_},
+                {"visibleDraws", 0}};
+    }
     SceneData state{};
     std::vector<DrawData> draws;
     std::vector<uint64_t> owners;
@@ -69,6 +77,11 @@ struct Scene {
     std::vector<SceneLight> lights;
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
+    struct WindStream {
+        uint draw;
+        const Instances* instances;
+    };
+    std::vector<WindStream> wind;
     uint opaque{}, slots{};
 
   private:

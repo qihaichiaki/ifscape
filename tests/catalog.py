@@ -184,7 +184,7 @@ def all_checks(work, reports, jobs, base):
     yield Check(
         "ragdoll3d",
         "tests/regression/ragdoll3d.py",
-        "windows",
+        "windows+art",
         ("--work", work / "ragdoll3d", "--reports", reports / "ragdoll3d", *parallel),
     )
     yield Check(
@@ -490,6 +490,7 @@ AREAS = {
     "apps/studio/frontend/shortcut": "shortcuts navigation",
     "apps/studio/frontend/panels.js": "locations studio_assets",
     "apps/studio/frontend/lighting.js": "illumination staging sequence studio_partition studio_indirect studio_assets",
+    "apps/studio/frontend/live-field.js": "studio_indirect",
     "apps/studio/frontend/irradiance.js": "studio_indirect",
     "apps/studio/frontend/reflections.js": "studio_indirect",
     "apps/studio/tests/indirect.py": "studio_indirect",
@@ -507,7 +508,8 @@ AREAS = {
     "apps/studio/frontend/controller": "controllers",
     "apps/studio/frontend/trial-player.js": "motion controllers",
     "apps/studio/frontend/review.js": "controllers",
-    "apps/studio/frontend/motion": "motion",
+    "apps/studio/frontend/motion": "motion studio_assets",
+    "apps/studio/socket_frames.py": "motion studio_assets",
     "apps/studio/frontend/resources.js": "refresh sequence controllers studio_scatter studio_assets",
     "apps/studio/frontend/asset-": "studio_assets",
     "apps/studio/asset_desk.py": "studio_assets",
@@ -624,7 +626,9 @@ AREAS = {
     "engine/src/animation/ragdoll": "core ragdoll3d",
     "engine/include/ifscape/ragdoll3d.hpp": "core ragdoll3d",
     "engine/tests/ragdoll_tests.hpp": "core ragdoll3d",
-    "docs/ragdoll3d.md": "core ragdoll3d",
+    "docs/ragdoll3d.md": "core ragdoll3d cli.ragdoll",
+    "toolchain/assets/ragdoll": "cli.ragdoll ragdoll3d",
+    "toolchain/assets/skin_pose.py": "cli.ragdoll cli.lod",
     "engine/src/animation/contact_fit3d.cpp": "core animation3d",
     "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
     "engine/tests/contact_fit_tests.hpp": "core",
@@ -702,7 +706,7 @@ AREAS = {
     "templates/locomotion/scenes/main.json": "ragdoll3d",
     "templates/locomotion/game.json": "ragdoll3d",
     "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
-    "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
+    "toolchain/assets/retarget": "cli.retarget cli.retarget_plan cli.ragdoll",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "docs/retarget": "cli.retarget cli.retarget_plan",
@@ -715,7 +719,8 @@ AREAS = {
     "docs/blender.md": "cli.dcc cli.fbx cli.fbx_batch cli.guide",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
-        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan cli.lod skinning"
+        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget "
+        "cli.retarget_plan cli.ragdoll cli.lod skinning"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",

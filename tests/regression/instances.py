@@ -97,7 +97,7 @@ def fixture(root, side):
         (assets / f"{tag}.glb").write_bytes(BinaryScene(card).bytes())
     (assets / "one.instances").write_bytes(compile_instances([{}]))
     panel = dict(model="assets/nearRed.glb", lodModel="assets/farBlue.glb", lodDistance=7.5, fadeDistance=3, unlit=True)
-    for samples in (1, 4):
+    for samples in (1, 2, 4):
         write_json(
             root / f"scenes/fade{samples}.json",
             dict(
@@ -218,14 +218,14 @@ def fixture(root, side):
     return Project.load(str(root))
 
 
-def run(work, reports, jobs, side):
+def run(work, reports, jobs, side, backend="d3d12"):
     project = fixture(work / "project", side)
     check = validate(project)
     require(check["ok"], check["issues"][:3])
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
     summary = {}
 
-    def visit(key, steps, backend="gl43", history=0):
+    def visit(key, steps, history=0):
         folder = reports / f"{backend}-{key}"
         plan = dict(scene=f"scenes/{key}.json", windowsRenderer=backend, steps=steps)
         if history:
@@ -242,7 +242,11 @@ def run(work, reports, jobs, side):
                 updateMs=statistics.median(row["updateMs"] for row in rows),
                 gatherMs=statistics.median(row["phases"]["gather"][0] for row in rows),
                 opaqueMs=statistics.median(row["phases"]["opaque"][1] for row in rows),
-                **gpu["stage"].get("placements", {}),
+                **(
+                    gpu["stage"].get("placements", {})
+                    if backend == "gl43"
+                    else {k: gpu["stage"][k] for k in ("placements", "visibleDraws", "placementStreams")}
+                ),
             )
         write_json(folder / "run.json", evidence)
         return result
@@ -267,10 +271,13 @@ def run(work, reports, jobs, side):
     visit("raw", bench)
     grouped = visit("field", bench)
     require(len(grouped["final"]["entities"]) == 5, "placements expanded into simulation entities")
-    require(summary["field"]["gpuBytes"] == side * side * 64, summary)
-    require(0 < summary["field"]["draws"] <= summary["field"]["clusters"], summary)
-    compare("gl43", "", "f48")
-    backend = "gl43"
+    if backend == "gl43":
+        require(summary["field"]["gpuBytes"] == side * side * 64, summary)
+        require(0 < summary["field"]["draws"] <= summary["field"]["clusters"], summary)
+    else:
+        require(summary["field"]["placementStreams"] == 1 and 0 < summary["field"]["placements"] <= side**2, summary)
+        require(0 < summary["field"]["visibleDraws"] < summary["raw"]["visibleDraws"], summary)
+    compare(backend, "", "f48")
     frames = (0, 4, 14, 22, 23, 25, 36)
     steps = []
     last = 0
@@ -279,10 +286,16 @@ def run(work, reports, jobs, side):
             steps.append(dict(op="advance", frames=frame - last))
         steps.append(capture(frame))
         last = frame
-    visit("rawmove", steps, backend, 8)
-    motion = visit("fieldmove", steps, backend, 8)
+    visit("rawmove", steps, 8)
+    motion = visit("fieldmove", steps, 8)
     stage = motion["final"]["resources"]["gpu"]["stage"]
-    require(stage["shadowDraws"] > 0 and stage["reducedDetails"] > 0, stage)
+    if backend == "gl43":
+        require(stage["shadowDraws"] > 0 and stage["reducedDetails"] > 0, stage)
+    else:
+        trace = stage["dxr"]
+        require(stage["placementStreams"] and trace["deformedWindInstances"] > 0, stage)
+        require(trace["deformedVertices"] <= 524288 and trace["deformedMeshes"] < 64, trace)
+        require(trace["deformedWindInstances"] + trace["rigidWindInstances"] == stage["placementCandidates"], trace)
     if stage["temporal"]["supported"]:
         require(stage["temporal"]["moving"] > 0, stage["temporal"])
     for frame in frames:
@@ -290,9 +303,10 @@ def run(work, reports, jobs, side):
     steps = []
     for frame in (2, 4, 6):
         steps.extend([dict(op="advance", frames=2), capture(frame), dict(op="snapshot", name=f"s{frame}")])
-    road = visit("road", steps, backend)
+    road = visit("road", steps)
     before, away, after = (snap["state"]["resources"] for snap in road["snapshots"])
-    require("placements" in before["gpu"]["stage"] and "placements" not in away["gpu"]["stage"], "retained buffer")
+    resident = "placements" if backend == "gl43" else "placementStreams"
+    require(before["gpu"]["stage"][resident] and not away["gpu"]["stage"].get(resident), "retained buffer")
     require("assets/fir.instances" not in away["files"], "retained CPU placements")
     require(before["gpu"]["stage"]["placements"] == after["gpu"]["stage"]["placements"], "placement reentry")
     shots = [item["sha256"] for item in road["captures"]]
@@ -300,43 +314,49 @@ def run(work, reports, jobs, side):
     steps = [capture(0)]
     for frame in range(1, 9):
         steps.extend([dict(op="advance", frames=1), capture(frame)])
-    for samples in (1, 4):
+    for samples in (1, 2, 4):
         tag = f"fade{samples}"
         fade = visit(tag, steps)["final"]["resources"]["gpu"]
         variation = []
         red = []
         for frame in range(9):
-            with Image.open(reports / f"gl43-{tag}" / f"f{frame}.png") as im:
+            with Image.open(reports / f"{backend}-{tag}" / f"f{frame}.png") as im:
                 section = np.asarray(im.convert("RGB"), dtype="f")[152:280, 320:448]
             require(section[:, :, 1].max() < 110, "crack between LODs")
             variation.append(round(float(section[:, :, 0].std()), 3))
             red.append(round(float(section[:, :, 0].mean()), 3))
         summary[tag] = dict(red=red, variation=variation)
         require(all(a > b for a, b in zip(red, red[1:])), red)
-        if fade["device"]["compute"] and fade["stage"]["samples"] == 4:
-            require(max(variation[i] for i in (2, 4, 6)) < 2, "whole-pixel pattern remains at exact MSAA ratios")
-            require(max(variation) < max(summary["fade1"]["variation"]) * 0.6, "no subpixel fade improvement")
+        require(fade["stage"]["samples"] == samples, "coverage mismatch")
+        if samples > 1:
+            require(
+                max(variation[i] for i in range(8 // samples, 8, 8 // samples)) < 2,
+                "whole-pixel pattern remains at exact MSAA ratios",
+            )
+            require(
+                max(variation) < max(summary["fade1"]["variation"]) * (0.8 if samples == 2 else 0.6),
+                "no subpixel fade improvement",
+            )
         print(tag, summary[tag], flush=True)
-    if fade["device"]["compute"] and fade["stage"]["samples"] == 4:
-        # Hold 1/8 coverage (half of one MSAA tap) before a slow dolly.
-        steps = [dict(op="advance", frames=23)]
-        for frame in range(24, 65):
-            steps.extend([dict(op="advance", frames=1), capture(frame)])
-        visit("fade4", steps, history=23)
-        regions = []
-        for frame in range(24, 65):
-            with Image.open(reports / "gl43-fade4" / f"f{frame}.png") as im:
-                regions.append(np.asarray(im.crop((320, 152, 448, 280)), dtype="f")[:, :, 0])
-        hold, dolly = np.asarray(regions[:17]), np.asarray(regions[17:])
-        stats = dict(
-            still=float(hold.std((1, 2)).mean()),
-            flicker=float(np.abs(np.diff(hold, axis=0)).mean()),
-            moving=float(dolly.std((1, 2)).mean()),
-            change=float(dolly[-1].mean() - dolly[0].mean()),
-        )
-        require(stats["still"] < 2 and stats["flicker"] < 0.6, stats)
-        require(stats["moving"] < 6 and stats["change"] > 35, stats)
-        summary["fractional"] = stats
+    # Hold 1/8 coverage (half of one MSAA tap) before a slow dolly.
+    steps = [dict(op="advance", frames=23)]
+    for frame in range(24, 65):
+        steps.extend([dict(op="advance", frames=1), capture(frame)])
+    visit("fade4", steps, history=23)
+    regions = []
+    for frame in range(24, 65):
+        with Image.open(reports / f"{backend}-fade4" / f"f{frame}.png") as im:
+            regions.append(np.asarray(im.crop((320, 152, 448, 280)), dtype="f")[:, :, 0])
+    hold, dolly = np.asarray(regions[:17]), np.asarray(regions[17:])
+    stats = dict(
+        still=float(hold.std((1, 2)).mean()),
+        flicker=float(np.abs(np.diff(hold, axis=0)).mean()),
+        moving=float(dolly.std((1, 2)).mean()),
+        change=float(dolly[-1].mean() - dolly[0].mean()),
+    )
+    require(stats["still"] < 2 and stats["flicker"] < 0.6, stats)
+    require(stats["moving"] < 6 and stats["change"] > 35, stats)
+    summary["fractional"] = stats
     print(summary, flush=True)
     write_json(reports / "summary.json", summary)
 
@@ -347,7 +367,8 @@ if __name__ == "__main__":
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--side", type=int, default=64)
+    parser.add_argument("--renderer", choices=("d3d12", "gl43"), default="d3d12")
     args = parser.parse_args()
     if not 16 <= args.side <= 256:
         parser.error("--side expects 16..256")
-    run(args.work.absolute(), args.reports.absolute(), args.jobs, args.side)
+    run(args.work.absolute(), args.reports.absolute(), args.jobs, args.side, args.renderer)
