@@ -2,6 +2,8 @@
 
 轻微击退、连击和瞄准时的胸肩反馈可用 [Reaction3D](reaction3d.md)。需要身体真的与地面、墙壁或活动道具碰撞时，再启用 `Ragdoll3D`。它从角色当前姿势建立一组[三维刚体和关节](dynamics3d.md)，可以模拟全身，也可以只让一条手臂被撞开。
 
+可在[第三人称运动模板](../templates/locomotion/README.md#从倒地到起身)按 **G** 或手柄 **B**，试试原地、上台阶或跳起时受击。按 **Tab** 检查状态和起身片段。[fall.lua](../templates/locomotion/assets/scripts/fall.lua) 包含从受击到恢复移动的完整代码，示范了空间受阻时保留物理模拟和在台阶上对齐姿势。
+
 ## 给已有角色配骨段
 
 [第三人称模板](../templates/locomotion/assets/actor.ragdoll.json)包含一份完整的 Quaternius 配置。换模型时先核对骨名、比例和关节轴。下面是只接管左臂的例子。

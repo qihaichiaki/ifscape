@@ -10,6 +10,7 @@
       "left": ["A","LEFT"], "right": ["D","RIGHT"], "forward": ["W","UP"], "back": ["S","DOWN"],
       "walk": ["CTRL","PAD:LT"], "sprint": ["SHIFT","PAD:RT"],
       "jump": ["SPACE","PAD:A"], "jab": ["F","PAD:X"],
+      "fall": ["G","PAD:B"],
       "orbitLeft": ["Q","PAD:LB"], "orbitRight": ["E","PAD:RB"],
       "center": ["C","PAD:RS"], "reset": ["R","PAD:START"], "help": ["H","PAD:Y"],
       "stats": ["TAB","PAD:UP"]
