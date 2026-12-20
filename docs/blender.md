@@ -69,6 +69,35 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 & $env:IFSCAPE_BLENDER --background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python tests/fixtures/dcc/make_fbx.py -- "..\MyGame\art\actor"
 ```
 
+## 只有骨架和动作的 FBX
+
+下载资源时常能选择只含骨架和动作的 FBX。用 `fbx.motionOnly` 建立可复用的动作库。游戏需要带网格的角色，故这类源动作库和配方都保存在工程 `art/` 下。工作台导入模型时仍要求可见网格。上面的样例生成器还会写出 `动作.fbx`，可把下面的配方保存为 `art/actor/动作.json`。
+
+```json
+{
+  "source": "动作.fbx",
+  "output": "art/actor/动作.glb",
+  "fbx": {"motionOnly": true},
+  "sockets": ["root", "pelvis"],
+  "clips": {"Turn90_L": {"duration": 2}}
+}
+```
+
+在工作包中沿用前面指定的 `IFSCAPE_BLENDER`，用 `--recipe` 告诉预检这里需要骨架和动作，不要求网格。成功时 `assetKind` 为 `motionLibrary`。常规模型仍须提供网格。源动作和角色可各自更新，重定向会另写一份有网格、可直接播放的 GLB。
+
+```powershell
+$p = '..\MyGame'
+.\Ifscape.Cli.exe asset blender "$p\art\actor\动作.json" --reimport --json
+.\Ifscape.Cli.exe asset preflight "$p\art\actor\动作.glb" --recipe "$p\art\actor\动作.json" --json
+.\Ifscape.Cli.exe asset retarget-plan "$p\art\actor\动作.glb" "$p\assets\models\walker.glb" --root root --clip Turn90_L --prefix bank_ --out "$p\art\actor\转身.json" --json
+```
+
+检查 `status`、`coverage`、`pairs` 和 `warnings`。确认骨架匹配后再烘焙。`--prefix` 避免碰到目标原有的同名动作。下面的输出保留目标材质和原动作，并新增 `bank_Turn90_L`。跨体型或需要绑定手脚时参阅[动作重定向](retarget.md)。
+
+```powershell
+.\Ifscape.Cli.exe asset retarget "$p\art\actor\动作.glb" "$p\assets\models\walker.glb" --profile "$p\art\actor\转身.json" --out "$p\assets\models\turner.glb" --json
+```
+
 ## 试一只会振翅的机械燕
 
 在引擎源码根目录运行下面的 PowerShell。第一行改成本机可信的 Blender 可执行文件绝对路径。`$demo` 必须是新目录。脚本从零生成珐琅纹理、黄铜羽片、13 个关节、两个循环和单独的静态停靠架。可直接打开生成的 `swallow.blend` 查看。

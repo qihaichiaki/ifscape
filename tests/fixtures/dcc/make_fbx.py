@@ -35,7 +35,8 @@ def make(folder):
     tex.image = bpy.data.images.load(str(image))
     tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
     bpy.context.view_layer.update()
-    for name, embedded in (("厘米", False), ("米", True)):
+    for name, embedded in (("厘米", False), ("米", True), ("动作", False)):
+        mesh.select_set(name != "动作")
         result = bpy.ops.export_scene.fbx(
             filepath=str(folder / f"{name}.fbx"),
             use_selection=True,

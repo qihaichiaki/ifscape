@@ -17,6 +17,13 @@ TOPICS = {
         "cli:asset model",
         "doc:blender",
     ),
+    "动作库 纯动作 重定向 骨架匹配 motiononly retarget": (
+        "cli:asset retarget-plan",
+        "cli:asset retarget",
+        "cli:asset blender",
+        "doc:retarget",
+        "doc:blender",
+    ),
     "脚底 脚步 落脚 落足 锁脚 台阶 脚贴合 贴地 footing footik foot": (
         "lua:footing3D",
         "doc:footing3d",
