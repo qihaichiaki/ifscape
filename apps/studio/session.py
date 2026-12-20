@@ -76,6 +76,7 @@ SAMPLES = (
     "motion",
     "focus",
     "moveInView",
+    "placeInView",
     "overhead",
     "aimLight",
     "lighting.sample",
@@ -652,6 +653,20 @@ class Session:
                     **(
                         {
                             "arrays": composition.describe(),
+                            "placeInView": {
+                                "op": "placeInView",
+                                "args": {
+                                    "source": "assets/tower.glb",
+                                    "point": [640, 430],
+                                    "view": "scene",
+                                    "fit": 0.32,
+                                },
+                                "usage": "暂停后将模型或预制件的底面中心落在设计像素命中的表面。可按 game 镜头、"
+                                "用 ignore 忽略网格、snap 吸附。可选 id、motion、heading 度、lift 米、ratio 倍率或 fit "
+                                "包围盒占画面最大比例。也可在 items 中传 1 到 64 项，共用 view 和 image:true 的整组 png。"
+                                "检查 hit、target、projection，"
+                                "用返回的 revision 提交 compose {add:result.add}。",
+                            },
                             "moveInView": {
                                 "op": "moveInView",
                                 "args": {"view": "scene", "from": [320, 180], "to": [350, 210], "snap": False},

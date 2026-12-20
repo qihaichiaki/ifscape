@@ -9,6 +9,7 @@ import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {readOverhead} from './overhead-data.js';
+import {placeInView} from './place-in-view.js';
 import {aimLight} from './light-aim.js';
 import {sampleField} from './live-field.js';
 import {showShortcutPanel} from './shortcut-panel.js';
@@ -290,6 +291,7 @@ class Workbench{
     if(op==='motion')return readMotion(this,args);
     if(op==='focus')return readFocus(this,args);
     if(op==='moveInView')return this.player.observer.moveInView(args);
+    if(op==='placeInView')return placeInView(this.player.observer,args);
     if(op==='overhead')return readOverhead(this.player.observer,args);
     if(op==='aimLight')return aimLight(this.player.observer,args);
     if(op==='lighting.sample')return sampleField(this.player.observer,args);
@@ -735,7 +737,7 @@ class Workbench{
       <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
       <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
-      <span>添加对象</span><span>将模型、预制体或灯光从资源面板拖到场景。单击资源可设置大小、朝向与 ID，Shift 单击场景可连续放置。Enter 提交，Esc 取消。</span>
+      <span>添加对象</span><span>从资源面板拖到场景，或从文件管理器拖入 GLB 并确认导入。放置中按 F 适配画面，再按恢复。Shift 单击可连续放置，Enter 提交，Esc 取消。</span>
       <span>Ctrl + D / Delete</span><span>原位复制 / 移除所选对象及子层级。Ctrl + Shift + D 预览复制阵列。</span>
       <span>Ctrl + G / Ctrl + Shift + G</span><span>编组 / 解散组。层级中拖到另一对象可挂接，拖到场景名可移至根。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>

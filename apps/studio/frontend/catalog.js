@@ -276,12 +276,17 @@ export class Catalog{
   }
   dragEvents(){
     const root=this.grid,placement=this.app.player.observer.placement;
+    // A committed revision can reach the hierarchy before the player has
+    // finished mounting it. A new gesture supersedes any deferred drop.
+    const cancel=()=>{this.waiting=null;};
+    document.addEventListener('pointerdown',cancel,true);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')cancel();},true);
     root.addEventListener('pointerdown',e=>{
       const button=e.target.closest('[data-source]');
       if(!button||!e.isPrimary||e.button!==0||button.ownerDocument!==document)return;
       const entry=this.cards.get(button.dataset.source);
       if(!entry)return;
-      this.drag={button,entry,pointer:e.pointerId,x:e.clientX,y:e.clientY};
+      this.drag={button,entry,pointer:e.pointerId,x:e.clientX,y:e.clientY,revision:this.app.state.revision};
       button.setPointerCapture(e.pointerId);
     });
     root.addEventListener('pointermove',e=>{
@@ -289,13 +294,26 @@ export class Catalog{
       if(!d||d.pointer!==e.pointerId)return;
       if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)>5){
         d.moved=true;
-        if(d.entry.pending){
-          d.ready=this.prepare(d.entry).then(()=>{
-            if(!d.cancelled&&placement.begin(d.entry,{},true)){
-              if(this.drag===d)placement.hover(d.latest);
-              return true;
+        const updating=this.app.state.content!==this.app.player.content;
+        if(d.entry.pending||updating){
+          d.updating=updating;
+          this.waiting=d;
+          d.ready=Promise.all([this.prepare(d.entry),this.app.mounting]).then(async()=>{
+            if(this.waiting!==d)return;
+            this.waiting=null;
+            if(d.cancelled||d.revision!==this.app.state.revision||this.cards.get(d.entry.source)!==d.entry||
+               placement.active||$('#modal').open)return;
+            if(d.release){
+              // The creator released over an older image. Require an
+              // explicit confirmation on the freshly sampled surface.
+              const drop=placement.captureDrop(d.release);
+              if(drop)await placement.pin(d.entry,drop);
+              return;
             }
-          }).catch(error=>this.app.error(error));
+            if(!placement.begin(d.entry,{},true))return;
+            if(this.drag===d)placement.hover(d.latest);
+            return true;
+          }).catch(error=>this.app.error(error)).finally(()=>{if(this.waiting===d)cancel();});
         }else if(!placement.begin(d.entry,{},true))return;
         d.button.classList.add('dragging');
       }
@@ -311,6 +329,7 @@ export class Catalog{
       this.suppress=d.button;
       setTimeout(()=>{this.suppress=null;});
       d.cancelled=e.type!=='pointerup';
+      if(d.updating&&this.waiting===d&&!d.cancelled)d.release=e;
       if(d.ready&&!await d.ready)return;
       if(!placement.active)return;
       if(e.type==='pointerup')placement.click(e);else placement.stop();
@@ -319,6 +338,15 @@ export class Catalog{
     root.addEventListener('click',e=>{
       if(this.suppress&&this.suppress===e.target.closest('[data-source]')){e.preventDefault();e.stopPropagation();}
     },true);
+  }
+  async fromDrop(source,drop){
+    const {app}=this,entry=this.cards.get(source),scene=app.player.observer;
+    if(!entry||app.state.copy!==drop.copy||app.state.editorScene!==drop.scene||app.player.playing){
+      app.toast('工程现场已变化。请从资源栏选择导入的模型。');return;
+    }
+    if(this.files.get(source)?.clips?.length)return this.preview(entry,'',{drop});
+    await this.prepare(entry);
+    if(this.cards.get(source)===entry&&!$('#modal').open)await scene.placement.pin(entry,drop);
   }
   async preview(entry,extra,restore={}){
     const {app}=this,{player,state:s}=app,scene=player.observer;
@@ -356,7 +384,7 @@ export class Catalog{
       ${file?.geometry?'<p class="hint">'+esc(details(file,false))+'</p>':''}
       <div class="catalog-params"><label>对象 ID<input id="placeName" placeholder="自动分配" maxlength="128" autocomplete="off"></label>
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
-      <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
+      <p class="hint">${restore.drop?'可先选开局动作，再到原落点确认位置。':'点击场景放置，Shift 单击可连续布景。'}${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
         entry.kind==='collider'?'半透明盒仅供定位。游戏中不可见，放置后可在检查器调整碰撞。':
         entry.kind==='prefab'?(register?'放置时登记为 '+esc(entry.label)+'，可一并撤销':'保留预制件引用')+parts+'。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
@@ -364,7 +392,7 @@ export class Catalog{
       (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+
       (swap?btn('modelSwap','cube','对比替换选中对象的模型，保留 ID','试换选中'):'')+
       btn('atOrigin','axis','将底面中心放在世界原点，保留抬高','放在原点')+
-      btn('placeModel','plus','用场景视口定位',probe?'放置探针':'放置到场景','primary'));
+      btn('placeModel','plus','用场景视口定位',restore.drop?'预览原落点':probe?'放置探针':'放置到场景','primary'));
     const canvas=$('#modelView'),error=$('#placeError'),apply=$('#modal [data-action="placeModel"]'),
       origin=$('#modal [data-action="atOrigin"]');
     const use=$('#modal [data-action="useEnvironment"]');
@@ -400,7 +428,7 @@ export class Catalog{
       const inputs=['placeName',...fields.map(([key])=>key)].map(key=>[key,$('#'+key).value]);
       const returnMotion=animated?settings=>{
         if(!current()){app.toast('资源已变动，请重新打开。',true);return;}
-        this.preview(entry,extra,{inputs,yaw,rise,zoom,settings});
+        this.preview(entry,extra,{inputs,yaw,rise,zoom,settings,drop:restore.drop});
       }:null;
       openTrial(()=>showMotion(app,{model:entry.source,request,returnMotion,opening:opening?.settings}));
     };
@@ -466,6 +494,7 @@ export class Catalog{
       if(app.state.view.mode==='game')await app.op('view',{mode:'scene'});
       await app.queue;
       if(!current())return;
+      if(restore.drop&&!atOrigin)return scene.placement.pin(placed,restore.drop,{heading,ratio,lift,id});
       if(scene.placement.begin(placed,{heading,ratio,lift,id})&&atOrigin)scene.placement.origin();
     };
     apply.onclick=()=>place(false);
