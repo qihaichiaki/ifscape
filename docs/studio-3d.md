@@ -26,9 +26,24 @@ python ifscape.py studio open examples/vale --collaborate
 
 要体验嵌入工作台的 Web 玩家，请指定 `--target web`。双工程并排复验（含 `--proposal`）、浏览器预览帧率控制需要 Web 玩家和匹配的 Web 开发包。
 
+### 发现工作台与播放器的能力
+
+`studio open --json` 的 `target` 是构建目标。`host.version` 为 1 时，`connection` 表示独立进程或嵌入运行，`surface` 表示窗口或画布，`clock` 表示由播放器或工作台推进时间。`features` 列出宿主可用选项，包含 `hidden` 的宿主允许隐藏试玩窗口，`previewLimit` 允许调节预览帧率，`compare` 允许双工程对照。客户端应读取这些字段再决定显示哪些操作。
+
+启动回执发出时可能还没有播放器。进入工作台后，用 `studio state --session ID --json` 或 `describe` 查询当前状态。连接了独立开发播放器时，`host.session` 会列出实际协商到的会话版本和能力。没有声明可选能力时，工作台使用已有控制和 PNG，并在场景修改时重新启动预览。
+
 ### 无编辑器的本地控制
 
-独立 `live` 会话也可用同一组原生控制。用 `live PROJECT --dev --start --hidden --paused --op '{"op":"session","action":"status"}' --json` 启动。后续请求省去启动参数，保留 `--dev`。每次只发一个 `session` 操作。用完执行 `live PROJECT --dev --close --json`。
+独立 `live` 会话可直接驱动 Windows 开发播放器，不需要浏览器或 Studio。以下 PowerShell 示例启动隐藏窗口，从初始状态重演按住 W 的四步输入，观察屏幕中心并释放播放器。
+
+```powershell
+python ifscape.py live PROJECT --dev --start --hidden --paused --op '{"op":"session","action":"describe","versions":[1]}' --json
+python ifscape.py live PROJECT --dev --op '{"op":"session","action":"seek","recording":{"steps":[{"op":"key","key":"W","down":true},{"op":"advance","frames":4}]}}' --select /session/ticks --json
+python ifscape.py live PROJECT --dev --op '{"op":"session","action":"observe","query":{"point":[640,360]}}' --json
+python ifscape.py live PROJECT --dev --close --json
+```
+
+把 `PROJECT` 和坐标换成实际工程及其设计画布上的位置。每次只发一个 `session` 操作。`describe` 只读取状态，`versions` 可省略。双方没有共同版本时请求失败，原现场保持不变。响应 `host.protocol` 为 `ifscape.session`，`host.version` 为协商版本，`host.actions` 和 `host.observe` 分别列出操作与观察选项。`ownerPreview` 供直接拥有该进程的预览工具使用，CLI 仅开放 `actions` 中的操作。
 
 - `status` 返回 `session.ticks`、场景、当前帧、暂停和面板状态。`hold` 原子暂停并返回 `recording`、`final`、`sessionTicks` 和 `sessionScenes`。附 `closePanel:true` 可关闭本机 F8 面板。
 - `seek` 传入从初始场景开始的 `recording` 输入前缀，成功时停在目标步，失败时保留原现场。可通过 `--script -` 从标准输入传整个操作。`resume` 可附 `releaseInput:true` 释放按键、`show:true` 显示独立窗口。

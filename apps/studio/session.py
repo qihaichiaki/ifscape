@@ -15,6 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, inputs, prefab_export
 from .scenes import SceneLibrary
+from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
 
@@ -235,6 +236,7 @@ class Session:
         self.lock = threading.RLock()
         self.args = args
         self.target = getattr(args, "target", "windows") if args else None
+        self.adapter = for_target(self.target) if args else None
         self.native = None
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
@@ -268,13 +270,13 @@ class Session:
         document = Document(project)
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
         require(document.sources_match(versions), "打开过程中场景或预制件已在外部更改。", "source_conflict")
-        self.program = resources.program(binary, project.id if self.target == "windows" else None)
+        self.program = resources.program(binary, self.adapter.programs(project)) if self.adapter else {}
         self.release_resources()
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
-        if self.target == "windows" and binary:
+        if binary and self.adapter.process:
             from .native import NativeHost
 
-            self.native = NativeHost(self)
+            self.native = NativeHost(self, self.adapter.process)
         self.library = SceneLibrary(self)
         self.route = self.doc.scene
         self.editor_arrival = {}
@@ -428,6 +430,12 @@ class Session:
                     locations.install_bytes(backup, self.recovery.read_bytes())
         locations.atomic_json(self.recovery, data)
 
+    def host_info(self):
+        if self.adapter is None:
+            return None
+        player = self.native.player if self.native else None
+        return self.adapter.describe(player.descriptor if player and player.running() else None)
+
     def state(self, full=False):
         r = self.runtime
         try:
@@ -450,6 +458,7 @@ class Session:
             "revision": self.revision,
             "version": VERSION,
             "target": self.target,
+            "host": self.host_info(),
             "stamp": self.stamp,
             "project": self.project.id,
             "title": self.project.game["title"],
@@ -525,9 +534,20 @@ class Session:
             require(data.get("session") == self.id and data.get("copy") == self.project.copy_id,
                     "会话或工程副本已切换。", "wrong_session", session=self.id, copy=self.project.copy_id)
             if op == "describe":
-                return {"v": PROTOCOL, "reads": sorted(READS), "operations": list(OPERATIONS),
-                        "request": {"v": PROTOCOL, "session": self.id, "copy": self.project.copy_id,
-                                    "base": self.revision, "op": "select", "args": {"id": ""}}}
+                return {
+                    "v": PROTOCOL,
+                    "host": self.host_info(),
+                    "reads": sorted(READS),
+                    "operations": list(OPERATIONS),
+                    "request": {
+                        "v": PROTOCOL,
+                        "session": self.id,
+                        "copy": self.project.copy_id,
+                        "base": self.revision,
+                        "op": "select",
+                        "args": {"id": ""},
+                    },
+                }
             if op == "state":
                 state = self.state(bool(a.get("full")))
                 if self.native and self.runtime.get("playing"):
@@ -547,7 +567,10 @@ class Session:
                     "播放器对应的草稿已更新。",
                     "stale_revision",
                 )
-                return self.native.command(a)
+                result = self.native.command(a)
+                if a.get("kind") in ("mount", "play", "stop", "hold", "step", "drive", "seek"):
+                    result["host"] = self.host_info()
+                return result
             if op == "sequence.read":
                 return sequences.read(self, a)
             if op == "input.read":
@@ -935,7 +958,7 @@ class Session:
             require(actor == "ui" and self.args, "需要在本地工作台确认。", "local_only")
             if op == "feedback.decide":
                 return comparison.decide(self, a)
-            require(not self.native, "双工程并排复验请使用 --target web。", "unsupported_target")
+            require("compare" in self.adapter.features, "双工程并排复验请使用 --target web。", "unsupported_target")
             return comparison.mount(self, a)
         elif op == "feedback.import":
             return records.import_file(self, a.get("text"))

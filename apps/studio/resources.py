@@ -49,8 +49,7 @@ def files(project, versions):
         }
 
 
-def program(binary, native=None):
-    files = (native + ".exe",) if native else ("game.js", "game.wasm")
+def program(binary, files):
     return {name: sha256(binary / name) for name in files} if binary else {}
 
 

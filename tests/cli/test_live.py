@@ -20,6 +20,8 @@ class DevelopmentSession(unittest.TestCase):
 
     def test_single_session_control_passes_through_without_becoming_an_input_step(self):
         for command in (
+            {"op": "session", "action": "describe"},
+            {"op": "session", "action": "describe", "versions": [2, 1]},
             {"op": "session", "action": "status"},
             {"op": "session", "action": "hold", "closePanel": True},
             {"op": "session", "action": "seek", "recording": {"steps": [{"op": "tap", "key": "K"}]}},
@@ -33,6 +35,9 @@ class DevelopmentSession(unittest.TestCase):
 
     def test_development_session_refuses_batches_state_edits_and_unrelated_fields(self):
         base = {"op": "session", "action": "status"}
+        for versions in (True, 1, [], [True], [0], [2.5], [65536], [1] * 17):
+            with self.subTest(versions=versions), self.assertRaises(Problem):
+                self.request({**base, "action": "describe", "versions": versions})
         for command in (
             {**base, "show": True},
             {**base, "action": "hold", "closePanel": 1},

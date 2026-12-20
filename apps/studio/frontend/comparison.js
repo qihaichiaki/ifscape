@@ -65,7 +65,7 @@ export class Comparison{
   }
   async operate(op,args){
     if(op==='compare.open'){
-      if(this.a.native)throw failure('unsupported_target','双工程并排复验请使用 --target web。');
+      if(!this.a.supports('compare'))throw failure('unsupported_target','双工程并排复验请使用 --target web。');
       if(!args.ref||!args.project)throw failure('bad_request','需要反馈编号和可信的提案工程。');
       await this.r.open(args.ref);
       await this.attach(args);
@@ -81,7 +81,7 @@ export class Comparison{
     return this.summary();
   }
   async attach(args){
-    if(this.a.native)throw failure('unsupported_target','双工程并排复验请使用 --target web。');
+    if(!this.a.supports('compare'))throw failure('unsupported_target','双工程并排复验请使用 --target web。');
     const r=this.r,proposal=r.packet?.revision,started=performance.now();
     if(!r.verified||!proposal)throw failure('missing_revision','这条意见还没有提案。请先生成提案或导入提案包。');
     this.close();

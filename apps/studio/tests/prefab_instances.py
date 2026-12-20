@@ -135,6 +135,16 @@ def drag_and_transform(page, run, reports):
 
 
 def exercise(page, run, game, reports):
+    host = run.info["host"]
+    if run.info["target"] == "web":
+        require(
+            host["connection"] == "embedded"
+            and host["clock"] == "studio"
+            and {"previewLimit", "compare"}.issubset(host["features"]),
+            host,
+        )
+    else:
+        require(host["connection"] == "process" and "hidden" in host["features"], host)
     export_and_place(page, run, game, reports)
     drag_and_transform(page, run, reports)
     scene = game.path / game.game["scene"]

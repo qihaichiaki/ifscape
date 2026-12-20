@@ -143,7 +143,26 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
     const auto action = request.at("action").get<std::string>();
     Json result = Json::object();
     try {
-        if (action == "primeInput") {
+        if (action == "describe") {
+            // A read-only handshake, including while the game is running.
+            // The mailbox identity receipt stays independent of controls.
+            if (request.contains("versions")) {
+                const auto& versions = request.at("versions");
+                if (!versions.is_array() || versions.empty() || versions.size() > 16 ||
+                    std::any_of(versions.begin(), versions.end(),
+                                [](const Json& v) { return !v.is_number_integer() || v < 1 || v > 65535; }))
+                    throw std::invalid_argument("expected one to sixteen positive session protocol versions");
+                if (std::find(versions.begin(), versions.end(), Json(1)) == versions.end())
+                    throw std::invalid_argument("no common session protocol version (player supports 1)");
+            }
+            result["host"] = {
+                {"protocol", "ifscape.session"},
+                {"version", 1},
+                {"actions", {"describe", "status", "hold", "seek", "resume", "observe"}},
+                {"observe", {"gameOnly", "camera2d", "camera3d", "point", "onlyMotion", "onlySequence", "inputTrack"}},
+                {"capture", "png"},
+                {"ownerPreview", allowPreview ? Json::array({"primeInput", "remount", "rgba8"}) : Json::array()}};
+        } else if (action == "primeInput") {
             if (!allowPreview || !rt_.paused_ || open_ || rt_.generation_ != 1 || rt_.context().frame || ticks() ||
                 !previewControls_.is_null() || !rt_.recording().at("steps").empty())
                 throw std::invalid_argument("prime input only on a fresh paused hidden preview without --record");
