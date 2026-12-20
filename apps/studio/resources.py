@@ -306,7 +306,7 @@ class Pending:
                 verified_assets=names if doc.project.path == project.path else None,
             )
         if candidate:
-            if candidate.kind == "instances":
+            if candidate.kind in ("instances", "material"):
                 self.doc = candidate.preview_document(session, self.index)
             updated = {f["path"]: f for f in session.files}
             updated[candidate.file] = {
@@ -330,7 +330,7 @@ class Pending:
         }
         if candidate:
             self.command[candidate.kind] = candidate.command
-            if candidate.kind == "instances" and session.target == "web":
+            if candidate.kind in ("instances", "material") and session.target == "web":
                 self.command["draftFiles"] = self.doc.docs
 
     def build(self, session):

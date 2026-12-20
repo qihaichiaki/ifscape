@@ -16,6 +16,17 @@ def fixture(game, bone):
     from toolchain.assets import BinaryScene, SurfaceMesh, Rig
     from toolchain.assets.ibl import bake
 
+    finishes = {
+        "青瓷": {"color": "#74cbbf", "clearcoat": 0.75, "roughness": 0.14},
+        "鎏金": {"color": "#f5bb6a", "metallic": 1, "roughness": 0.23, "anisotropy": 0.62},
+        "百褶银": {"color": "#ddddff", "metallic": 1, "roughness": 0.57, "anisotropy": 0.88},
+        "赤铜": {"color": "#db643f", "metallic": 0.86, "roughness": 0.28},
+        "绛紫": {"color": "#964580", "roughness": 0.54, "clearcoat": 0.35},
+        "石蓝": {"color": "#2a5c8f", "roughness": 0.82},
+    }
+    for name, material in finishes.items():
+        write_json(game.path / "assets" / "釉料" / (name + ".material.json"), material)
+
     def image(rgb):
         out = BytesIO()
         Image.fromarray(np.clip(rgb, 0, 255).astype("uint8")).save(out, format="PNG")
@@ -180,4 +191,125 @@ def exercise(page, run, game, reports):
     require(record["maps"]["anisotropyMap"]["current"]["file"] == MODEL, record)
     command(page, run, "undo")
     require(not inspect(run)["dirty"], "coating undo failed")
+    shared(page, run, game, reports)
     switch(page, game.game["scene"])
+
+
+def shared(page, run, game, reports):
+    original = (game.path / SCENE).read_bytes()
+    target = "assets/釉料/青瓷.material.json"
+    prior = (game.path / target).read_bytes()
+    tests = {
+        "items": [
+            {"file": target},
+            {"material": {"source": target}},
+            {"material": {"source": target, "roughness": 0.9}},
+        ]
+    }
+    sheet = run.op("material.swatches", tests)
+    require(
+        sheet["items"][0]["image"] == sheet["items"][1]["image"] != sheet["items"][2]["image"], "material contact sheet"
+    )
+    repeat = run.op("material.swatches", tests)
+    require(repeat["stats"]["hits"] == 2, repeat["stats"])
+    name = "汝窑/" + run.sid[:8]
+    file = "assets/materials/" + name + ".material.json"
+    path = game.path / file
+
+    def open_library():
+        page.click('[data-light-tab="library"]')
+        page.fill("#matSearch", "釉料")
+        page.wait_for_selector(".mat-swatches img")
+
+    def confirm():
+        page.click("[data-confirm]:not(:disabled)")
+        page.wait_for_selector("#modal", state="hidden", timeout=30000)
+        page.wait_for_selector("#busy", state="hidden")
+
+    def trial():
+        page.click('[data-action="materials"]')
+        page.wait_for_selector("[data-mat=roughness]")
+
+    def linked():
+        return run.op("material.read", dict(file=file))
+
+    trial()
+    open_library()
+    require(page.locator(".mat-swatches img").count() == 6, "incomplete shelf")
+    shot(page, reports / "surface-library.png")
+    page.click('[data-bind$="青瓷.material.json"]')
+    page.wait_for_selector("[data-unlink]")
+    page.click('[data-light-tab="surface"]')
+    page.fill("[data-mat=roughness]", "0.156")
+    open_library()
+    page.wait_for_selector("[data-inherit=roughness]")
+    page.click("[data-shape]")
+    page.click("[data-turn]")
+    page.wait_for_selector(".mat-swatches img")
+    shot(page, reports / "surface-tile.png")
+    page.fill("#matDestination", name)
+    page.click("[data-save-as]")
+    page.wait_for_selector("[data-confirm]:not(:disabled)")
+    require(not path.exists(), "unconfirmed file reached disk")
+    confirm()
+    initial = path.read_bytes()
+    require(linked()["total"] == 1, "new material has no scene usage")
+    require(
+        run.op("materials", {"id": "main", "slot": "glaze"})["detail"]["settings"] == {"source": file},
+        "flattened binding",
+    )
+    trial()
+    require(page.input_value("[data-mat=roughness]") == "0.156", "trial ignored shared roughness")
+    page.fill("[data-mat=roughness]", "0.87")
+    page.click('[data-light-tab="library"]')
+    page.click("[data-update]")
+    page.wait_for_selector("[data-confirm]:not(:disabled)")
+    page.click("[data-cancel]")
+    require(path.read_bytes() == initial, "cancelled update reached disk")
+    page.click("[data-update]")
+    confirm()
+    require(linked()["material"]["roughness"] == 0.87, "shared update not applied")
+    trial()
+    page.click('[data-light-tab="library"]')
+    page.click("[data-backup]")
+    confirm()
+    require(path.read_bytes() == initial, "restore was not byte-exact")
+    command(page, run, "undo")
+    require(linked()["total"] == 0 and path.is_file(), "undo removed the independent asset")
+    command(page, run, "redo")
+    require(linked()["total"] == 1, "redo lost shared reference")
+    command(page, run, "undo")
+    command(page, run, "select", {"ids": ["red", "blue", "main"]})
+
+    def slots():
+        entities = inspect(run)["document"]["values"]["entities"]
+        return {k: entities[k]["mesh"]["materials"]["glaze"] for k in ("red", "blue", "main")}
+
+    def batch():
+        trial()
+        page.check("#matBatch")
+        open_library()
+
+    def apply():
+        page.click("#lightApply:not(:disabled)")
+        page.wait_for_selector("#modal", state="hidden")
+
+    before = slots()
+    batch()
+    page.check("[data-keep]")
+    page.click('[data-bind$="青瓷.material.json"]')
+    page.wait_for_selector("[data-unlink]")
+    apply()
+    require(slots() == {name: {**row, "source": target} for name, row in before.items()}, "batch lost local slots")
+    batch()
+    page.click("[data-unlink]")
+    apply()
+    base = run.op("material.read", {"file": target})["material"]
+    require(slots() == {name: {**base, **row} for name, row in before.items()}, "unlink lost individual tints")
+    command(page, run, "undo")
+    command(page, run, "undo")
+    require(slots() == before and not inspect(run)["dirty"], "batch undo changed scene")
+    require(
+        (game.path / SCENE).read_bytes() == original and (game.path / target).read_bytes() == prior,
+        "library edited sources",
+    )

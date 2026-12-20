@@ -595,6 +595,22 @@ class NativeHost:
                         "开局未找到散布组，已中止烘焙。",
                         "resource_preview_failed",
                     )
+                elif source.candidate.kind == "material":
+                    # A new library file may have no consumers in the opening.
+                    # Resolve through the candidate mount, including its maps.
+                    host.observe(
+                        {
+                            "isolated": True,
+                            "camera3d": {"eye": [0, 0, 2], "target": [0, 0, 0], "up": [0, 1, 0]},
+                            "additions": [
+                                {
+                                    "id": "surface_test",
+                                    "mesh": {"model": "@sphere", "materials": {"*": {"source": track["file"]}}},
+                                }
+                            ],
+                            "image": False,
+                        }
+                    )
                 elif source.candidate.kind == "input":
                     host.observe({"inputTrack": {"recording": track["recording"]}})
                 else:

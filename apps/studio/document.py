@@ -1,7 +1,7 @@
 """Headless scene document shared by the browser and command-line clients."""
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 import hashlib
 from typing import Any
@@ -400,9 +400,22 @@ class Document:
     def index(self, docs):
         return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
 
+    def fork(self, index):
+        # Rows and action snapshots are immutable. Only the registries that
+        # record() appends to must be private to a staged resource candidate.
+        doc = copy(self)
+        doc.origins, doc.undo, doc.redo = self.origins.copy(), self.undo.copy(), self.redo.copy()
+        doc.instances = copy(self.instances)
+        doc.instances.members = self.instances.members.copy()
+        doc.instances.hashes = self.instances.hashes.copy()
+        doc.scene_index = index
+        return doc
+
     def check(self, docs, *, scene_index=None, verified_assets=None, library=None):
         index = scene_index or self.scene_index
         check = SceneCheck(self.project, index, pending_instance=getattr(self, "pending_instance", None))
+        if pending := getattr(self, "pending_material", None):
+            check.material_documents[pending[0]] = pending[1]
         check.asset_names = verified_assets
         check.file = self.scene
         check.scene(docs[self.scene], library=library or self.library)

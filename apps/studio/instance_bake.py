@@ -1,6 +1,5 @@
 """Publish new immutable placement streams only after the isolated player accepts a draft."""
 
-from copy import copy
 import json
 from pathlib import PurePosixPath
 import re
@@ -171,14 +170,7 @@ class Candidate:
         }
 
     def preview_document(self, session, index):
-        # Document rows and action snapshots are immutable. Fork only the
-        # registries that replace() and record() append to during validation.
-        doc = copy(session.doc)
-        doc.origins, doc.undo, doc.redo = doc.origins.copy(), doc.undo.copy(), doc.redo.copy()
-        doc.instances = copy(doc.instances)
-        doc.instances.members = doc.instances.members.copy()
-        doc.instances.hashes = doc.instances.hashes.copy()
-        doc.scene_index = index
+        doc = session.doc.fork(index)
         if "replace" in self.options:
             after = {**doc.patch, entity_path(self.id) + "/mesh/instances": self.file}
         else:
