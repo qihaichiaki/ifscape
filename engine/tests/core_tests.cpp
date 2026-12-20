@@ -547,6 +547,10 @@ return {
     local p=c.probe3D("actor",{map="assets/sunset.ibl",size={12,4,6},priority=2})
     assert(p.size[1]==12 and p.projected and p.priority==2)
     assert(c.probe3D("actor",{fade=0.25}).map==p.map and c.probe3D("actor",false)==nil)
+    local d=c.decal3D("actor",{texture="assets/seal.png",mask=258,paint=.75})
+    assert(d.mask==258 and d.priority==0 and d.paint==.75)
+    assert(c.decal3D("actor",{emissive=3}).texture==d.texture)
+    assert(c.decal3D("actor").emissive==3 and c.decal3D("actor",false)==nil)
     assert(c.environment({ibl=p.map,iblRotation=90,iblIntensity=2,iblBackground=1}).ibl==p.map)
     c.environment({ibl=""})
     assert(c.material3D("actor","cloth")==nil)
@@ -652,6 +656,10 @@ return {
                            "c.environment({shadowCascades=1.2})",
                            "c.ocean({waveScale=-1})",
                            "c.light3D('actor',{cone=150})",
+                           "c.decal3D('actor',{normalMap='../x.png'})",
+                           "c.decal3D('actor',{mask=65536})",
+                           "c.decal3D('actor',{metallic=-.5})",
+                           "c.decal3D('actor',{angle=0})",
                            "c.animate('actor','wave',{weight=5})",
                            "c.probe3D('actor',{map='assets/../secret.ibl'})",
                            "c.probe3D('actor',{map='assets/x.ibl',size={1,0,3}})",

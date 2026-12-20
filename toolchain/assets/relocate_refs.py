@@ -19,7 +19,7 @@ from .relocate_paths import conflict
 _NODE = r"(?:/entities/\d+|/prefabs/[^/]+)(?:/children/[^/]+)*"
 _FIELD = (
     rf"/(?:source|mesh/(?:model|lodModel|instances|texture|materials/[^/]+/(?:source|{'|'.join(MAPS)}))"
-    r"|body3d/model|sprite/texture|light/cookie|probe/map|emitter3d/file)"
+    r"|decal/(?:texture|normalMap|orm)|body3d/model|sprite/texture|light/cookie|probe/map|emitter3d/file)"
 )
 _SOUND = r"/(?:events/[^/]+(?:/surfaces/[^/]+)?/files(?:/\d+)?|scenes/[^/]+/layers/[^/]+/file)"
 _SURFACE = r"/(?:height|paint|layers/\d+/(?:albedo|normal|orm|mask|relief))"

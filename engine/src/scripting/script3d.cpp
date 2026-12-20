@@ -33,6 +33,9 @@ Json environment(World& w,const Json& patch) { return component(w.environment,pa
 Json ocean(World& w,const Json& patch) { return optional(w.ocean,patch); }
 Json light(Entity& e,const Json& patch) { return optional(e.light,patch); }
 Json probe(Entity& e,const Json& patch) { return optional(e.probe,patch); }
+Json decal(Entity& e, const Json& patch) {
+    return optional(e.decal, patch);
+}
 Json socket(const Mat4& m) {
     return {{"position",vec(m[3])},{"x",vec(m[0])},{"y",vec(m[1])},{"z",vec(m[2])}};
 }

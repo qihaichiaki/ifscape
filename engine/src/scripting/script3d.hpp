@@ -11,6 +11,7 @@ Json environment(World& world, const Json& patch);
 Json ocean(World& world, const Json& patch);
 Json light(Entity& e, const Json& patch);
 Json probe(Entity& e, const Json& patch);
+Json decal(Entity& e, const Json& patch);
 Json socket(const Mat4& pose);
 Json ray(const Context&, Vec2 pixel);
 Json raycast(const Context&, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask);

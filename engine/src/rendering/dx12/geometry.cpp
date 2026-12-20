@@ -164,6 +164,10 @@ void Scene::prepare(const World& world) {
     for (const auto& [id, e] : world.entities()) {
         if (e.light && !e.light->cookie.empty())
             images_.get(e.light->cookie);
+        if (e.decal)
+            for (const auto* path : e.decal->textures())
+                if (!path->empty())
+                    images_.get(*path, true);
         if (!e.mesh)
             continue;
         const auto& m = *e.mesh;
