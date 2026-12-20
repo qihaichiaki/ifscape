@@ -40,7 +40,8 @@ template<int N> void decode(const Json& value, glm::vec<N,float>& v) {
     if constexpr (N == 4) {
         if (value.is_string()) { v = hex(value.get<std::string>()); return; }
     }
-    require(value.is_array() && value.size() == N, "expected " + std::to_string(N) + " coordinates");
+    if (!value.is_array() || value.size() != N)
+        throw std::invalid_argument("expected " + std::to_string(N) + " coordinates");
     for (int i=0; i<N; ++i) {
         v[i] = value.at(i).get<float>();
         require(std::isfinite(v[i]), "non-finite vector element");
@@ -156,9 +157,14 @@ struct Reader {
     const Json& object;
     template<class T> void operator()(const char* name, T& value) const {
         if (!object.is_object()) throw std::invalid_argument("expected object");
-        if (!object.contains(name)) return;
-        try { decode(object.at(name), value); }
-        catch (const std::exception& e) { throw std::invalid_argument(std::string(name) + ": " + e.what()); }
+        const auto it = object.find(name);
+        if (it == object.end())
+            return;
+        try {
+            decode(*it, value);
+        } catch (const std::exception& e) {
+            throw std::invalid_argument(std::string(name) + ": " + e.what());
+        }
     }
 };
 struct Writer {
@@ -535,9 +541,10 @@ Entity& World::create(std::string id, std::string prefab) {
     if (!prefab.empty())
         return create(std::move(id), prefab, Json::object());
     require(!id.empty(),"entity id cannot be empty");
-    Entity e; e.id = id;
-    auto [it,added] = objects_.emplace(id,std::move(e));
-    require(added,"duplicate entity '" + id + "'");
+    auto [it, added] = objects_.try_emplace(id);
+    if (!added)
+        throw std::invalid_argument("duplicate entity '" + id + "'");
+    it->second.id = std::move(id);
     it->second.instance=nextInstance_++;
     return it->second;
 }
@@ -851,32 +858,39 @@ void World::validate() const {
         validateEntity(id, e);
 }
 void World::validateEntity(const std::string& id, const Entity& e) const {
-    require(id == e.id && !id.empty(), "invalid entity id: " + id);
-    require(e.properties.is_object(), id + ": properties must be an object");
+    if (id != e.id || id.empty())
+        throw std::invalid_argument("invalid entity id: " + id);
+    // Construct per-entity diagnostics only on failure. Large scenes are
+    // validated once on decode and again after the game start hook.
+    const auto check = [&](bool ok, const char* reason) {
+        if (!ok)
+            throw std::invalid_argument(id + ": " + reason);
+    };
+    check(e.properties.is_object(), "properties must be an object");
     if (!e.parent.empty() || !e.parentNode.empty())
         spatial(e, sockets_.expired());
     if (e.mesh) {
         const auto& m = *e.mesh;
-        require(!m.model.empty(), id + ": mesh has no model");
+        check(!m.model.empty(), "mesh has no model");
         m.nodes.validate(m.model, m.lodModel);
         if (!m.instances.empty()) {
-            require(assetPath(m.instances) && m.instances.ends_with(".instances"),
-                    id + ": expected an assets/*.instances placement file");
-            require(m.animation.empty() && m.blendAnimation.empty() && m.layers.empty() && m.constraints.empty() &&
-                        m.morphs.empty() && m.occluders.empty(),
-                    id + ": placements require a static mesh without animation or occluder capsules");
-            require(m.color.a == 1, id + ": placements require an opaque mesh tint");
+            check(assetPath(m.instances) && m.instances.ends_with(".instances"),
+                  "expected an assets/*.instances placement file");
+            check(m.animation.empty() && m.blendAnimation.empty() && m.layers.empty() && m.constraints.empty() &&
+                      m.morphs.empty() && m.occluders.empty(),
+                  "placements require a static mesh without animation or occluder capsules");
+            check(m.color.a == 1, "placements require an opaque mesh tint");
         }
         if (!m.morphs.empty()) {
-            require(!m.model.starts_with("@"), id + ": morphs need a glTF model");
+            check(!m.model.starts_with("@"), "morphs need a glTF model");
             std::set<std::pair<std::string, std::string>> used;
             for (const auto& v : m.morphs) {
                 v.validate();
-                require(used.emplace(v.node, v.target).second, id + ": duplicate morph override");
+                check(used.emplace(v.node, v.target).second, "duplicate morph override");
             }
         }
-        require(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
-                id + ": expected up to 8 animation layers on a glTF model");
+        check(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
+              "expected up to 8 animation layers on a glTF model");
         for (const auto& layer : m.layers) {
             try {
                 layer.validate();
@@ -884,8 +898,8 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 throw std::invalid_argument(id + ": " + err.what());
             }
         }
-        require(m.constraints.size() <= 16 && (m.constraints.empty() || !m.model.starts_with("@")),
-                id + ": expected up to 16 pose constraints on a glTF model");
+        check(m.constraints.size() <= 16 && (m.constraints.empty() || !m.model.starts_with("@")),
+              "expected up to 16 pose constraints on a glTF model");
         for (const auto& control : m.constraints) {
             try {
                 control.validate();
@@ -893,22 +907,22 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 throw std::invalid_argument(id + ": " + err.what());
             }
         }
-        require(m.nearFade >= 0 && std::isfinite(m.nearFade), id + ": invalid mesh nearFade");
-        require(m.occluders.size() <= 64, id + ": too many indirect shadow capsules");
+        check(m.nearFade >= 0 && std::isfinite(m.nearFade), "invalid mesh nearFade");
+        check(m.occluders.size() <= 64, "too many indirect shadow capsules");
         for (const auto& v : m.occluders)
-            require(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&
-                        v.strength >= 0 && v.strength <= 1,
-                    id + ": invalid indirect shadow capsule");
-        require(m.blendWeight >= 0 && m.blendWeight <= 1 && m.fadeSeconds >= 0 &&
-                    (!m.blendAnimation.empty() || (m.blendWeight == 0 && m.fadeSeconds == 0)),
-                id + ": invalid clip blend");
-        require(m.cullDistance >= 0 && m.lodDistance >= 0 && m.fadeDistance >= 0 &&
-                    (m.lodModel.empty() == (m.lodDistance == 0)) &&
-                    (m.cullDistance == 0 || m.cullDistance > m.lodDistance),
-                id + ": invalid mesh LOD distances");
+            check(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&
+                      v.strength >= 0 && v.strength <= 1,
+                  "invalid indirect shadow capsule");
+        check(m.blendWeight >= 0 && m.blendWeight <= 1 && m.fadeSeconds >= 0 &&
+                  (!m.blendAnimation.empty() || (m.blendWeight == 0 && m.fadeSeconds == 0)),
+              "invalid clip blend");
+        check(m.cullDistance >= 0 && m.lodDistance >= 0 && m.fadeDistance >= 0 &&
+                  (m.lodModel.empty() == (m.lodDistance == 0)) &&
+                  (m.cullDistance == 0 || m.cullDistance > m.lodDistance),
+              "invalid mesh LOD distances");
         for (const auto& [slot, surface] : m.materials) {
-            require(!slot.empty(), id + ": missing material name");
-            require(m.instances.empty() || surface.color.a == 1, id + ": placements require opaque material tints");
+            check(!slot.empty(), "missing material name");
+            check(m.instances.empty() || surface.color.a == 1, "placements require opaque material tints");
             try {
                 validateComponent(surface);
             } catch (const std::exception& err) {
@@ -932,11 +946,11 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
     }
     if (e.sprite) {
         const auto& s = *e.sprite;
-        require(s.flash >= 0 && s.flash <= 1, id + ": sprite flash must be in [0,1]");
-        require(s.size.x > 0 && s.size.y > 0 && s.columns > 0 && s.rows > 0 && s.first >= 0 && s.frames > 0 &&
-                    int64_t(s.frames) + s.first <= int64_t(s.columns) * s.rows && s.frame >= 0 && s.frame < s.frames &&
-                    s.fps >= 0,
-                id + ": invalid sprite/atlas");
+        check(s.flash >= 0 && s.flash <= 1, "sprite flash must be in [0,1]");
+        check(s.size.x > 0 && s.size.y > 0 && s.columns > 0 && s.rows > 0 && s.first >= 0 && s.frames > 0 &&
+                  int64_t(s.frames) + s.first <= int64_t(s.columns) * s.rows && s.frame >= 0 && s.frame < s.frames &&
+                  s.fps >= 0,
+              "invalid sprite/atlas");
     }
 }
 World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
