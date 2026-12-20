@@ -65,8 +65,11 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
         }
         return false;
     }
-    if (!filter_)
-        filter_ = Pass{shader(dxil_ScreenVS), shader(dxil_TemporalPS), hdrFormat}.build(d_);
+    if (!filter_) {
+        Pass filter{shader(dxil_ScreenVS), shader(dxil_TemporalPS), hdrFormat};
+        filter.second = Surfaces::signalFormat;
+        filter_ = filter.build(d_);
+    }
     const bool resize = !buffers_ || buffers_->velocity.width != w || buffers_->velocity.height != h;
     const auto& current = snapshots_[slot_];
     auto& frame = scene.state;
@@ -121,12 +124,14 @@ void Temporal::resolve(ID3D12Resource* color, uint hdr) {
     const auto& previous = buffers_->history[slot_ ^ 1];
     motion.read(d_);
     d_.barrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    const auto target = output.write(d_);
-    cmd->OMSetRenderTargets(1, &target, false, nullptr);
-    const uint args[] = {hdr, motion.view.id(), previous.view.id()};
-    cmd->SetGraphicsRoot32BitConstants(1, 3, args, 0);
+    auto& signal = buffers_->signal[slot_];
+    const CpuView target[] = {output.write(d_), signal.write(d_)};
+    cmd->OMSetRenderTargets(2, target, false, nullptr);
+    const uint args[] = {hdr, motion.view.id(), previous.view.id(), buffers_->signal[slot_ ^ 1].view.id()};
+    cmd->SetGraphicsRoot32BitConstants(1, 4, args, 0);
     cmd->SetPipelineState(filter_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
+    signal.read(d_);
     // Continue into a separate color image so glass and transient effects
     // cannot feed back into the next frame.
     d_.barrier(output.image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -136,7 +141,7 @@ void Temporal::resolve(ID3D12Resource* color, uint hdr) {
     d_.barrier(output.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, shaderRead);
 }
 size_t Temporal::bytes() const {
-    return buffers_ ? size_t(buffers_->velocity.width) * buffers_->velocity.height * 24 : 0;
+    return buffers_ ? size_t(buffers_->velocity.width) * buffers_->velocity.height * 28 : 0;
 }
 Json Temporal::stats() const {
     Json info = {{"supported", true}, {"requested", requested_}, {"enabled", active_}};
