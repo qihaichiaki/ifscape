@@ -5,9 +5,10 @@ from pathlib import PurePosixPath
 import re
 
 from toolchain.projects.prefabs import flatten, instance, source_path
+from . import arrays
 from .document import require, valid_value, ZERO
 from .instances import External
-from .transforms import pose, to_local
+from .transforms import pose
 
 LIMIT = 64
 VISUAL = ("mesh", "light", "probe", "rotation", "scale")
@@ -25,11 +26,64 @@ ZONES = {
 }
 
 
+def describe():
+    return {
+        "preview": "plan",
+        "apply": "compose",
+        "limits": {"sceneRows": arrays.MAX_ROWS, "nodes": arrays.MAX_NODES, "points": arrays.MAX_POINTS},
+        "pivot": "ids[-1]",
+        "space": "world",
+        "examples": [
+            {
+                "copy": {
+                    "ids": ["<id>"],
+                    "grid": {"columns": 8, "rows": 4, "columnStep": [2, 0, 0], "rowStep": [0, 0.3, 2]},
+                }
+            },
+            {"copy": {"ids": ["<id>"], "path": {"points": [[0, 0, 8], [6, 0, 8]], "spacing": 2, "align": True}}},
+        ],
+    }
+
+
 def visual(entity):
     fields = ["id", "parent", "position", "rotation", "scale"]
     if entity.get("visible", True):
         fields.extend(["mesh", "light", "probe"])
     return {name: entity[name] for name in fields if name in entity}
+
+
+def preview(doc, candidate, plan):
+    """Fit complete groups across the draft in the observer's 64-node budget."""
+    objects = doc.fields(candidate)["entities"]
+    keys = list(doc.instances.expand(plan["additions"]))
+    plan["visualCount"] = len(keys)
+    if "pattern" in plan:
+        # The UI draws all sites and never needs every serialized row.
+        del plan["additions"]
+        count = plan["pattern"]["copies"]
+        width = len(keys) // count
+        groups = min(count, LIMIT // width)
+        if groups and groups < count:
+            picks = arrays.samples(plan["sites"], groups)
+            keys = [key for i in picks for key in keys[i * width : (i + 1) * width]]
+    if len(keys) > LIMIT:
+        # One oversized group can reference a parent listed after its child.
+        # Retain the ancestors before truncating so the preview remains legal.
+        inside = set(keys)
+        order = {}
+
+        def include(key):
+            if key in inside and key not in order:
+                include(objects[key].get("parent"))
+                order[key] = None
+
+        for key in keys:
+            include(key)
+            if len(order) >= LIMIT:
+                break
+        keys = list(order)[:LIMIT]
+    plan["visuals"] = [visual(objects[key]) for key in keys]
+    plan["bodies"] = {key: objects[key]["body3d"] for key in keys if "body3d" in objects[key]}
 
 
 def vector(value, name):
@@ -168,7 +222,7 @@ def listing(session, args):
     }
 
 
-def new_id(used, stem, explicit=None):
+def new_id(used, stem, explicit=None, *, counters=None):
     reserved = {"__proto__", "prototype", "constructor"}
     if explicit is not None:
         require(
@@ -183,11 +237,14 @@ def new_id(used, stem, explicit=None):
         key = explicit
     else:
         stem = re.sub(r"[^\w.-]+", "_", stem).strip("_.-")[:96] or "object"
-        key, count = stem, 1
+        key = stem
         stem = re.sub(r"_\d{2,}$", "", stem)
+        count = counters.get(stem, 1) if counters is not None else 1
         while key in used or key in reserved:
             count += 1
             key = f"{stem}_{count:02}"
+        if counters is not None:
+            counters[stem] = count
     used.add(key)
     return key
 
@@ -251,23 +308,46 @@ def branch(doc, args):
     return ids, [key for key in objects if key in included]
 
 
-def copies(doc, args, used):
-    require(isinstance(args, dict) and set(args) <= {"ids", "step", "count"}, "复制参数无效。")
+def copies(doc, args, used, preview):
+    require(
+        isinstance(args, dict)
+        and (set(args) <= {"ids", "step", "count"} or set(args) in ({"ids", "grid"}, {"ids", "path"})),
+        "请单独指定直线步进、网格 grid 或路线 path。",
+    )
     objects = doc.current["entities"]
     ids, keys = branch(doc, args)
     rows = [key for key in keys if key in doc.rows]
-    count = args.get("count", 1)
-    require(
-        type(count) is int and 1 <= count and count * len(rows) <= LIMIT,
-        "每批最多复制 64 个对象，包含子对象。",
-        "too_many_entities",
-        size=len(rows),
-    )
-    step = vector(args.get("step", ZERO), "step")
     additions, selection = [], []
-    cache = {}
-    for n in range(1, count + 1):
-        mapping = {key: new_id(used, key) for key in rows}
+    cache, counters, details = {}, {}, {}
+    if "grid" in args or "path" in args:
+        origin = vector(pose(objects, ids[-1], cache)[0], "origin")
+        spec, generate = (args["grid"], arrays.grid) if "grid" in args else (args["path"], arrays.path)
+        sites, pattern = generate(spec, origin, len(rows), len(keys))
+        count = len(sites)
+        pattern.update(
+            pivot=ids[-1],
+            origin=origin,
+            copies=count,
+            sceneRows=count * len(rows),
+            nodes=count * len(keys),
+            selectLast=count * len(ids) > LIMIT,
+        )
+        details["pattern"] = pattern
+        if preview:
+            details["sites"] = [[round(v, 8) for v in site] for site, _ in sites]
+    else:
+        count = args.get("count", 1)
+        require(
+            type(count) is int and 1 <= count and count * len(rows) <= LIMIT,
+            "每批最多复制 64 个对象，包含子对象。",
+            "too_many_entities",
+            size=len(rows),
+        )
+        step = vector(args.get("step", ZERO), "step")
+        origin = ZERO
+        sites = [([n * d for d in step], 0) for n in range(1, count + 1)]
+    for site, yaw in sites:
+        mapping = {key: new_id(used, key, counters=counters) for key in rows}
         for key in keys:
             if key not in mapping:
                 root = doc.instances.owner(key)
@@ -277,17 +357,16 @@ def copies(doc, args, used):
             parent = objects[key].get("parent")
             if parent in mapping:
                 row["parent"] = mapping[parent]
-            elif any(step):
-                origin = pose(objects, key, cache)[0]
-                end = [p + n * d for p, d in zip(origin, step)]
-                local = to_local(objects, key, "position", end)
-                row["position"] = vector([round(v, 8) for v in local], "position")
+            elif yaw or site != origin:
+                row.update(arrays.place_root(objects, key, cache, origin, site, yaw))
             additions.append(row)
         selection.extend(mapping[key] for key in ids)
-    return additions, selection
+    if len(selection) > LIMIT:
+        selection = selection[-len(ids) :]
+    return additions, selection, details
 
 
-def plan(session, args):
+def plan(session, args, *, preview=False):
     """Resolve all identities and references before touching the document."""
     require(session.dimension == "3d", "请在三维场景中布景。")
     require(args.get("scene", session.doc.scene) == session.doc.scene, "布景目标与当前场景不符。", "wrong_scene")
@@ -296,13 +375,15 @@ def plan(session, args):
         session.doc.origins.keys() | session.doc.instances.members.keys() | session.runtime.get("entities", {}).keys()
     )
     additions, removals, selected = [], [], []
+    details = {}
     if "add" in args:
         additions = placements(args["add"], session, used)
         selected = [row["id"] for row in additions]
         label = f"放置 {len(additions)} 个对象"
     elif "copy" in args:
-        additions, selected = copies(session.doc, args["copy"], used)
-        label = f"复制 {len(additions)} 个对象"
+        additions, selected, details = copies(session.doc, args["copy"], used, preview)
+        action = "网格阵列" if "grid" in args["copy"] else "路线阵列" if "path" in args["copy"] else "复制"
+        label = f"{action} {len(additions)} 个对象"
     else:
         remove = args["remove"]
         require(isinstance(remove, dict) and set(remove) <= {"ids", "subtree"}, "移除参数无效。")
@@ -329,6 +410,7 @@ def plan(session, args):
         for key in children:
             require(key not in used, "预制件子对象 ID 已在使用。请更换实例 ID。", "duplicate_id", id=key)
     return {
+        **details,
         "revision": session.revision,
         "scene": session.doc.scene,
         "label": args.get("label", label),
