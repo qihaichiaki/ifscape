@@ -60,19 +60,21 @@ void loadLayout(NodeLayout& layout, const cgltf_data& data) {
     }
 }
 
-size_t NodeLayout::resolve(std::string_view key, const std::string& model) const {
+std::optional<size_t> NodeLayout::findNode(std::string_view key, const std::string& model) const {
     size_t index = 0;
     const auto number = [&] {
         if (key.size() <= 1 || key.front() != '#')
             return false;
         const auto* end = key.data() + key.size();
         const auto result = std::from_chars(key.data() + 1, end, index);
+        if (result.ptr == end && result.ec == std::errc::result_out_of_range)
+            throw std::invalid_argument(model + ": glTF node index out of range " + std::string(key));
         return result.ec == std::errc() && result.ptr == end;
     };
     if (!number()) {
         const auto found = nodeNames.find(key);
         if (found == nodeNames.end())
-            throw std::invalid_argument(model + ": missing glTF node " + std::string(key));
+            return {};
         index = found->second;
         if (ambiguous.contains(index))
             throw std::invalid_argument(model + ": ambiguous glTF node " + std::string(key) + ". Use #index");
@@ -80,6 +82,13 @@ size_t NodeLayout::resolve(std::string_view key, const std::string& model) const
     if (index >= parents.size() || parents[index] == -2)
         throw std::invalid_argument(model + ": node outside the default glTF scene " + std::string(key));
     return index;
+}
+
+size_t NodeLayout::resolve(std::string_view key, const std::string& model) const {
+    const auto index = findNode(key, model);
+    if (!index)
+        throw std::invalid_argument(model + ": missing glTF node " + std::string(key));
+    return *index;
 }
 
 void NodeLayout::select(const NodeRules3D& rules, std::vector<uint8_t>& mask, const std::string& model) const {

@@ -83,25 +83,25 @@ void reach(Pose& pose,const Hierarchy& tree,const PoseConstraint3D& control,size
     rotate(pose,tree,mid,base*joint*glm::conjugate(base));
     if (control.preserveRotation) rotate(pose,tree,tip,glm::conjugate(base*joint));
 }
-void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const MotionCorrection& plan) {
+void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const MotionCorrection& plan,
+                     const std::string& model) {
     for (size_t side = 0; side < 2; ++side) {
         const auto& path = plan.legs[side];
         if (!plan.transition && glm::dot(path.shift, path.shift) < 1.e-8f)
             continue;
         const auto& leg = plan.profile->legs[side];
-        const auto foot = rig.nodeNames.find(leg.ankle), point = rig.nodeNames.find(leg.point);
+        const auto foot = rig.findNode(leg.ankle, model), point = rig.findNode(leg.point, model);
         // A simplified animated LOD may omit toe joints. The primary rig's
         // bindings were validated when the index was loaded.
-        if (foot == rig.nodeNames.end() || point == rig.nodeNames.end() ||
-            rig.nodes[point->second].parent != int(foot->second))
+        if (!foot || !point || rig.nodes[*point].parent != int(*foot))
             continue;
-        const auto ankle = foot->second;
+        const auto ankle = *foot;
         const auto knee = rig.nodes[ankle].parent;
         if (knee < 0 || rig.nodes[knee].parent < 0)
             continue;
         const auto hip = rig.nodes[knee].parent;
         const auto p = [&](size_t i) { return Vec3(pose.matrices[i][3]); };
-        const auto ball = p(point->second), joint = p(ankle), origin = p(hip);
+        const auto ball = p(*point), joint = p(ankle), origin = p(hip);
         const auto upper = glm::distance(origin, p(knee)), lower = glm::distance(p(knee), joint);
         if (!(upper > 1.e-6f && lower > 1.e-6f))
             continue;
@@ -132,18 +132,10 @@ void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const Mo
 void Rig::constrain(const Mesh& mesh,Pose& pose,const Hierarchy& tree) const {
     if (mesh.constraints.size()>16) throw std::invalid_argument("expected up to 16 pose constraints");
     if (mesh.graph && mesh.graph->correction)
-        correctContacts(*this, pose, tree, *mesh.graph->correction);
+        correctContacts(*this, pose, tree, *mesh.graph->correction, mesh.model);
     for (const auto& control:mesh.constraints) {
         control.validate();
-        size_t i;
-        if (control.node.starts_with("#"))
-            i = resolve(control.node, mesh.model);
-        else {
-            const auto found = nodeNames.find(control.node);
-            if (found == nodeNames.end())
-                throw std::invalid_argument(mesh.model + ": missing constraint node " + control.node);
-            i = found->second;
-        }
+        const auto i = resolve(control.node, mesh.model);
         if (control.type == "rotate") {
             const V vector(control.target);
             const auto degrees = glm::length(vector);

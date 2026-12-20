@@ -8,6 +8,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.cli.test_root_motion import MODEL, variant
 from tests.support.cli import cli
 from tests.support.host import require
 from toolchain.paths import ROOT
@@ -115,6 +116,25 @@ def run(work, reports, jobs):
     require(slide["count"] == 7 and abs(slide["peak"]["metres"] - 0.01) < 0.0001, slide)
     case, _ = inspect(project, script, "missing", "--pose", "absent")
     require(case["pose"]["coverage"] == "neverFound" and case["pose"]["missing"] == {"entity": 8}, case)
+
+    # Two identically named wrists must remain independently addressable.
+    wrists = []
+
+    def rename(doc):
+        for i, node in enumerate(doc["nodes"]):
+            if node.get("name") in ("hand_l", "hand_r"):
+                wrists.append(f"#{i}")
+                node["name"] = "wrist"
+
+    variant(MODEL, project / "assets/models/actor.glb", rename)
+    require(len(wrists) == 2, wrists)
+    write_json(script, {"steps": [{"op": "advance", "frames": 1}]})
+    bad = cli("inspect", project, "--jobs", jobs, "--script", script, "--pose", "actor", "--joint", "wrist", expected=1)
+    require("ambiguous glTF node wrist" in str(bad["errors"]), bad)
+    a, b = wrists
+    case, full = inspect(project, script, "wrists", "--pose", "actor", "--joint", a, "--joint", b)
+    joints = full["trace"]["rows"][0]["pose"]["joints"]
+    require(math.dist(joints[a]["local"], joints[b]["local"]) > 0.2, case)
     print("Measured 9 footfalls, reset and transitions, 2 live samples and a rotating deck", slide)
 
 
