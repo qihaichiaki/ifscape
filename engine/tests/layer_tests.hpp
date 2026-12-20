@@ -3,8 +3,7 @@
 void layerTests() {
     using namespace animation;
     Rig rig;
-    auto library = std::make_shared<ClipLibrary>();
-    rig.library = library;
+    ClipLibrary::Entries entries;
     rig.nodes.resize(5);
     rig.nodeNames={{"tip",0},{"spine",1},{"foot",2},{"hips",3},{"scarf",4}};
     rig.nodes[0].parent=rig.nodes[4].parent=1;
@@ -13,7 +12,7 @@ void layerTests() {
     rig.nodes[1].translation={0,1,0};
     rig.skins.push_back({{0,1},{Mat4(1),Mat4(1)}});
     const auto track = [&](const char* clip, size_t i, Track::Channel channel, Vec4 a, Vec4 b) {
-        auto& c = library->entries[clip];
+        auto& c = entries[clip];
         c.duration=1;
         c.tracks.push_back({channel,Track::Linear,i,{0,1},{a,b}});
     };
@@ -29,6 +28,7 @@ void layerTests() {
     track("aim",0,Track::Translation,{0,0,1,0},{0,0,5,0});
     track("lean",1,Track::Rotation,q,yaw);
     track("lean",1,Track::Scale,Vec4(1),Vec4(3));
+    rig.library = std::make_shared<ClipLibrary>(std::move(entries));
     Mesh mesh;
     mesh.model="assets/person.glb";
     mesh.animation="walk";

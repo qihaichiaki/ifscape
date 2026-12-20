@@ -3,8 +3,7 @@
 void linearKeyTests() {
     using namespace animation;
     Rig plain;
-    auto source = std::make_shared<ClipLibrary>();
-    plain.library = source;
+    ClipLibrary::Entries source;
     plain.nodes.resize(5);
     plain.nodes[0].parent = 3;
     plain.nodes[1].parent = 0;
@@ -15,7 +14,7 @@ void linearKeyTests() {
     plain.nodes[4].translation = {.6f, 0, 0};
     plain.skins.push_back({{0, 1, 2, 3, 4}, std::vector<Mat4>(5, Mat4(1))});
     const std::vector<float> times{.03f, .19f, .56f, 1};
-    auto& move = source->entries["move"];
+    auto& move = source["move"];
     move.duration = 1;
     move.tracks = {
         {Track::Translation, Track::Linear, 3, times, {{0, 0, 0, 0}, {0, 1, 0, 0}, {1, 2, 3, 0}, {0, 0, 0, 0}}},
@@ -23,13 +22,12 @@ void linearKeyTests() {
         {Track::Scale, Track::Linear, 2, times, {{1, 1, 1, 0}, {1, 1, 2, 0}, {1, 2, 3, 0}, {1, 1, 1, 0}}},
         {Track::Rotation, Track::Linear, 3, times, {{0, 0, 0, 1}, {1, 0, 0, 1}, {-1, -1, 0, -1}, {0, 0, 0, 2}}},
     };
-    auto& aim = source->entries["aim"] = move;
+    auto& aim = source["aim"] = move;
     aim.tracks.front().node = 2;
     aim.tracks.back().values[2] = {0, 1, 0, 0};
     auto packed = plain;
-    auto library = std::make_shared<ClipLibrary>(*source);
-    packed.library = library;
-    for (auto& [name, clip] : library->entries) {
+    auto entries = source;
+    for (auto& [name, clip] : entries) {
         clip.pack();
         check(clip.linear.size() == 1 && clip.tracks.empty() && clip.trackCount() == 4 && clip.linear[0].times == times,
               "one full-precision time axis replaces homogeneous linear channels");
@@ -44,7 +42,7 @@ void linearKeyTests() {
                   other.tracks[0].node == 0 && other.tracks[0].curve == mode,
               "a sparse, stepped or cubic channel no longer disables packing for the whole clip");
     }
-    for (auto& [name, clip] : source->entries) {
+    for (auto& [name, clip] : source) {
         clip.tracks.push_back({Track::Scale, Track::Linear, 4, {0, 1}, {{1, 1, 1, 0}, {1, 1, 1, 0}}});
         clip.tracks.push_back({Track::Translation, Track::Linear, 4, {0, 1}, {{0, 0, 0, 0}, {.6f, 0, 0, 0}}});
         clip.tracks.push_back({Track::Translation, Track::Step, 1, {.1f, .55f}, {{0, 1, 0, 0}, {0, 2, .3f, 0}}});
@@ -54,7 +52,7 @@ void linearKeyTests() {
              0,
              {.15f, .85f},
              {{0, 0, 0, 0}, {1, 1, 1, 0}, {.5f, 1, 0, 0}, {0, 0, .1f, 0}, {1, 1.2f, .8f, 0}, {0, 0, 0, 0}}});
-        auto& mixed = library->entries.at(name) = clip;
+        auto& mixed = entries.at(name) = clip;
         mixed.pack();
         mixed.pack();
         check(mixed.linear.size() == 2 && mixed.tracks.size() == 2 && mixed.trackCount() == clip.tracks.size(),
@@ -63,6 +61,8 @@ void linearKeyTests() {
         mixed.eachChannel([&](size_t i, Track::Channel channel) { channels.emplace(i, channel); });
         check(channels.size() == clip.tracks.size(), "masks visit every channel across time groups");
     }
+    plain.library = std::make_shared<ClipLibrary>(std::move(source));
+    packed.library = std::make_shared<ClipLibrary>(std::move(entries));
     Mesh mesh;
     mesh.animation = "move";
     mesh.blendAnimation = "aim";

@@ -37,7 +37,7 @@ return {
 
 
 def models(assets):
-    # One CC0 template actor, two byte-identical headers, two different motions.
+    # Three byte-identical headers, two equal sidecars and one distinct motion.
     data = (ROOT / "templates/locomotion/assets/models/actor.glb").read_bytes()
     size = struct.unpack_from("<I", data, 12)[0]
     doc = json.loads(data[20 : 20 + size])
@@ -55,7 +55,7 @@ def models(assets):
     values.pop("min", None)
     values.pop("max", None)
     view = doc["bufferViews"][values["bufferView"]]
-    for name in ("north", "south"):
+    for name in ("north", "copy", "south"):
         if name == "south":
             for i in range(values["count"]):
                 offset = view.get("byteOffset", 0) + values.get("byteOffset", 0) + i * view.get("byteStride", 12) + 8
@@ -84,38 +84,40 @@ def fixture(root):
     cells = []
     for i, name in enumerate(("north", "south", "copy")):
         path = f"scenes/{name}.json"
-        source = "north" if name == "copy" else name
-        mesh = dict(model=f"assets/{source}/actor.gltf", animation="Walk_Loop", speed=0, time=0.5)
+        mesh = dict(model=f"assets/{name}/actor.gltf", animation="Walk_Loop", speed=0, time=0.5)
         write_json(root / path, dict(name=name, entities=[dict(id="actor", mesh=mesh)]))
         cells.append(dict(id=name, origin=[12 * i, 0, 0], scene=path))
-    write_json(
-        root / "scenes/base.json",
-        dict(
-            name="base",
-            entities=[],
-            camera3d=dict(eye=[4, 1.3, 3], target=[0, 1, 0], height=2.5, ortho=True),
-            environment=dict(ambientOcclusion=0, shadows=False, bloom=0, vignette=0, fxaa=False),
-            partition=dict(loadDistance=6, keepDistance=7, prepareDistance=9, cells=cells),
-        ),
-    )
+    for scene, budget in (("base", 16), ("cold", 0)):
+        write_json(
+            root / f"scenes/{scene}.json",
+            dict(
+                name=scene,
+                entities=[],
+                camera3d=dict(eye=[4, 1.3, 3], target=[0, 1, 0], height=2.5, ortho=True),
+                environment=dict(ambientOcclusion=0, shadows=False, bloom=0, vignette=0, fxaa=False),
+                partition=dict(loadDistance=6, keepDistance=7, prepareDistance=25, prefetchMiB=budget, cells=cells),
+            ),
+        )
     return Project.load(str(root))
 
 
-def verify(project, platform, binary, target, render, cycles):
+def verify(project, platform, binary, target, render, cycles, scene="base"):
     steps = []
     for frame in range(cycles * 6):
         steps.append(dict(op="advance", frames=1))
         if render:
             steps.append(dict(op="capture", name=f"f{frame}", gameOnly=True))
         steps.append(dict(op="snapshot", name=str(frame)))
-    report = execute(project, platform, binary, dict(steps=steps), target, render=render, timeout=180)
+    report = execute(
+        project, platform, binary, dict(steps=steps, scene=f"scenes/{scene}.json"), target, render=render, timeout=180
+    )
     write_json(target / "run.json", report)
     require(report["ok"] and not any(report["released"].values()), report.get("errors"))
     rows = [shot["state"]["resources"] for shot in report["snapshots"]]
     require(len(rows) == cycles * 6, len(rows))
     for frame, row in enumerate(rows):
         phase = frame % 6
-        owners = ("north", "north south", "south", "north", "", "north")[phase].split()
+        owners = ("north", "north south copy", "south", "copy", "", "north")[phase].split()
         expected = {f"assets/{name}/{file}" for name in owners for file in ("actor.gltf", "motion.bin")}
         actual = {file for file in row["files"] if file.endswith(("/actor.gltf", "/motion.bin"))}
         require(actual == expected, (frame, actual, expected))
@@ -132,13 +134,33 @@ def verify(project, platform, binary, target, render, cycles):
             require(models <= n, (frame, models, n))
         expected = dict(indexed=n, live=n, owners=n + models) if n else None
         require(status == expected, (frame, status, expected))
+        tracks = row.get("animationTracks")
+        if n:
+            tables = min(n, 2)
+            size = tracks["logicalBytes"] // n
+            require(
+                size > 0
+                and tracks
+                == dict(sets=tables, logicalBytes=n * size, keyBytes=tables * size, sharedBytes=(n - tables) * size),
+                (frame, tracks),
+            )
+        else:
+            require(tracks is None, (frame, tracks))
+    frames = []
     if render:
         frames = [shot["sha256"] for shot in report["captures"]]
         require(len({frames[0], frames[2], frames[4]}) == 3, "forward, reverse and empty views should differ")
         require(all(sha == frames[i % 6] for i, sha in enumerate(frames)), "poses changed after a reload")
         require(frames[0] == frames[5], "first return mismatch")
     require(rows[-1]["partition"]["retiredFiles"] >= cycles * 6, rows[-1]["partition"])
-    print(platform, "render" if render else "no draw", rows[-1]["partition"], flush=True)
+    cache = rows[-1].get("prefetch")
+    if platform == "windows" and render:
+        if scene == "base":
+            require(cache and cache["reads"] + cache["misses"] > 0 and not cache["failed"], cache)
+        else:
+            require(not cache, cache)
+    print(platform, "render" if render else "no draw", scene, rows[1]["animationTracks"], cache, flush=True)
+    return frames
 
 
 def run(work, reports, jobs, platforms):
@@ -148,7 +170,10 @@ def run(work, reports, jobs, platforms):
     for platform in platforms:
         binary = build(project, platform, work / platform, clean=False, no_build=False, quiet=True, jobs=jobs)
         for render in (False, True):
-            verify(project, platform, binary, reports / platform / ("gpu" if render else "cpu"), render, 3)
+            frames = verify(project, platform, binary, reports / platform / ("gpu" if render else "cpu"), render, 3)
+            if platform == "windows" and render:
+                cold = verify(project, platform, binary, reports / platform / "cold", True, 3, "cold")
+                require(cold == frames, "prefetch changed a pose after cell retirement")
 
 
 if __name__ == "__main__":

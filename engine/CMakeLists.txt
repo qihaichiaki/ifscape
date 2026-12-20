@@ -33,6 +33,7 @@ add_library(ifscape_core STATIC
   src/animation/animation_graph3d.cpp
   src/animation/graph.cpp
   src/animation/linear_keys.cpp
+  src/animation/clip_library.cpp
   src/animation/motion_database.cpp
   src/animation/motion_search.cpp
   src/animation/motion_matching3d.cpp
