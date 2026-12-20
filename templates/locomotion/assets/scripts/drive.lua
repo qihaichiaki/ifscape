@@ -1,11 +1,15 @@
 -- Camera-relative input. The character controller owns the world transform.
+local rig = require("rig")
 local drive = {}
 
 function drive.start(c, s)
-    local clips = c.readJson("assets/gait.motion.json").clips
+    local actor = rig.bind(c)
+    local clips = rig.clips
+    -- The draw VM sees the snapshot, not this module's cached tables.
+    s.bindings = {sprint=#clips>3, jab=rig.config.jab~=nil, fall=rig.config.ragdoll~=nil, left=rig.left}
     s.walkSpeed, s.jogSpeed = clips[2].speed, clips[3].speed
-    s.actor = {feet=c.entity("actor").position}
-    s.yaw, s.speed = 180, 0
+    s.actor = {feet=actor.position}
+    s.yaw, s.speed = actor.rotation[2], 0
 end
 
 function drive.input(c, s, a, pad)
@@ -13,7 +17,7 @@ function drive.input(c, s, a, pad)
     local x = amount(a.right) - amount(a.left) + pad.left[1]
     local z = amount(a.back) - amount(a.forward) + pad.left[2]
     local max = c.config.motion.speed
-    local speed = a.walk.held and s.walkSpeed or (a.sprint.held and max or s.jogSpeed)
+    local speed = a.walk.held and s.walkSpeed or (a.sprint.held and rig.sprint or s.jogSpeed)
     local scale = math.min(1, speed / math.max(0.001,max)) / math.max(1, math.sqrt(x*x+z*z))
     local yaw = math.rad(s.view.yaw)
     local co, sn = math.cos(yaw), math.sin(yaw)
