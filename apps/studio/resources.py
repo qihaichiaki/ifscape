@@ -169,6 +169,7 @@ class Pending:
     def __init__(self, session, args, candidate=None, *, preview=None, reset=()):
         versions = self.versions = identify(preview or session.project)
         self.management = None
+        self.preload = ()
         self.candidate = candidate
         if candidate:
             require(versions == session.versions, "工程已有外部改动，请先检查资源更新。", "source_conflict")

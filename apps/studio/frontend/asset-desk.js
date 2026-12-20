@@ -2,13 +2,20 @@
 // move decisions always come from the SDK against the saved originals.
 import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
 import {destination,moveHistory} from './asset-moves.js';
+import {bindImport,bytes,fileDrop,review} from './asset-import.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
 const basename=file=>file.split('/').at(-1);
 const label={manifest:'工程',scene:'场景',prefab:'预制件',gltf:'模型',data:'数据',
   cell:'分区',literal:'代码',soundBank:'音库',terrain:'地形',scatter:'散布'};
-const sizes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB';
 const listSize=50,detailSize=20;
+
+export function acceptMedia(app,panel){
+  fileDrop(panel,files=>{
+    if(!app.state||$('#modal').open)return;
+    review(openAssets(app),files,'assets');
+  });
+}
 
 export function openAssets(app,file=''){
   if($('#modal').open)$('#modal').close();
@@ -17,7 +24,7 @@ export function openAssets(app,file=''){
   return desk;
 }
 
-export function pages(offset,limit,total){
+function pages(offset,limit,total){
   if(total<=limit)return '';
   return `<div class="asset-pages">
     <button data-page="${offset-limit}" ${offset?'':'disabled'}>上一页</button>
@@ -28,6 +35,7 @@ export function pages(offset,limit,total){
 class Assets{
   constructor(app){
     this.app=app;this.copy=app.state.copy;
+    this.pages=pages;
   }
   open(file){
     this.app.modal('工程资源',`<div id="assetDesk">
@@ -41,7 +49,9 @@ class Assets{
         <div class="scroll" id="assetFiles"></div><div id="assetPages"></div>
       </aside>
       <section class="scroll" id="assetInfo"></section>
-    </div>`,`<button id="assetHistory">${icon('history')}移动记录</button>
+    </div>`,`<button id="assetImport">${icon('plus')}导入…</button>
+      <input hidden multiple type="file" id="assetImportFiles">
+      <button id="assetHistory">${icon('history')}移动记录</button>
       <span class="push"></span>`+btn('dismiss','','关闭资源管理','关闭'));
     this.dialog=$('#modal');this.root=$('#assetDesk');
     this.right=$('#assetInfo');this.files=$('#assetFiles');this.search=$('#assetQuery');
@@ -56,9 +66,11 @@ class Assets{
       else this.inspect(path);
     };
     $('#assetHistory').onclick=()=>moveHistory(this);
+    bindImport(this);
     $('#assetParent').onclick=()=>this.folder(parent(this.path));
     this.folder(file?parent(file):'assets',file);
   }
+  reopen(file){return openAssets(this.app,file);}
   valid(){return this.root.isConnected&&this.dialog.open&&this.copy===this.app.state.copy;}
   paint(html){
     this.right.innerHTML=html;
@@ -99,6 +111,7 @@ class Assets{
     if(file){this.inspect(file);return;}
     if(path==='assets'){
       this.paint(`<h2>选择资源或目录</h2>
+        <p>拖入文件或点「导入」可添加独立 GLB、PNG、JPEG、WAV 和 Ogg Vorbis 副本。</p>
         <p>查看资源在哪些场景、模型和预制件中使用。选择左侧目录可以整批移动，或搜索下级目录中的文件。</p>
         <p class="hint">预演会列出引用的改写位置和需要人工处理的代码。确认后先试载，再写入工程。可用「移动记录」核对并撤销。</p>`);
     }else{
@@ -138,9 +151,13 @@ class Assets{
     };
     const group=(heading,items,total,forward=false)=>items.length?
       `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
+    const media=/\.(png|jpe?g|wav|ogg)$/i.test(file);
+    const model=this.app.panels.catalog.cards.has(file);
     const paths=offset?'':data.paths.filter(path=>path.length>1).map(chain=>[chain[0].from,...chain.map(v=>v.to)]);
-    this.paint(`<h2>${esc(basename(file))}<small>${sizes(data.bytes)}</small></h2>
-      <code class="wrap">${esc(file)}</code><div id="assetIntent"></div>
+    this.paint(`<h2>${esc(basename(file))}<small>${bytes(data.bytes)}</small></h2>
+      <code class="wrap">${esc(file)}</code>
+      ${model||media?`<button id="assetOpenPreview">${icon(model?'cube':'visible',14)}${model?'预览与放置':'预览'}</button>`:''}
+      <div id="assetIntent"></div>
       ${data.draft?'<p class="warning">以下结果来自已保存的工程。请先保存草稿再移动。</p>':''}
       <div class="asset-counts">${data.directCount} 处引用　${data.dependencyCount} 个依赖　${data.sceneCount} 个场景${data.common?'　全局共享':''}</div>
       ${group('引用该文件',data.references,data.directCount)}
@@ -152,6 +169,12 @@ class Assets{
       ${data.issueCount?'<p class="warning">有 '+data.issueCount+' 处输入无法完整分析，请检查资源。</p>':''}
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
+    if(model||media)$('#assetOpenPreview').onclick=()=>{
+      this.dialog.addEventListener('close',()=>{
+        if(this.copy===this.app.state.copy&&!this.dialog.open)this.app.action('asset:'+file);
+      },{once:true});
+      this.dialog.close();
+    };
     for(const b of $$('[data-page]',this.right))b.onclick=()=>this.inspect(file,+b.dataset.page);
     for(const b of $$('[data-jump]',this.right))b.onclick=()=>{
       const target=b.dataset.jump,id=b.dataset.owner;

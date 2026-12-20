@@ -4,9 +4,9 @@ import argparse
 from pathlib import Path
 
 from browser import before_resource_accept, browser, page_for, require, server, shot
-from editing import inspect, press
+from editing import command, inspect, press
 from fixtures import build_player
-from apps.studio.tests.asset_fixture import ART, NEW, SET, SCENE, KIT, fixture
+from apps.studio.tests.asset_fixture import ART, NEW, SET, SCENE, KIT, fixture, imports
 from toolchain.projects.project import read_object
 
 
@@ -17,9 +17,13 @@ def exercise(page, run, game, reports):
     def resource(name):
         return page.locator(f'#assetFiles [data-resource="{name}"]')
 
-    def preview(to):
+    def preview(to, *, reset=False):
         page.fill("#assetDestination", to)
         page.click("#assetPreviewMove")
+        if reset:
+            page.wait_for_selector("#assetReset")
+            require(page.is_disabled("#assetPublish"), "Forgot to ask before discarding the scene undo history")
+            page.check("#assetReset")
         page.wait_for_selector("#assetPublish:enabled")
 
     def publish():
@@ -81,11 +85,66 @@ def exercise(page, run, game, reports):
     publish()
     require(snapshot() == source, "Batch undo failed")
 
+    # Import while a scene edit is still in progress. None of the imported
+    # bytes or temporary preload entries may leak into the source early.
+    press(page, "dismiss")
+    command(page, run, "edit", {"path": "/entities/lamp/position", "value": [-1.8, 0.2, 0.1]})
+    draft = inspect(run)
+    page.locator("#panel-assets").evaluate("""panel=>{
+        const dataTransfer=new DataTransfer();
+        dataTransfer.items.add(new File(['not yet transferred'],'待核对.png'));
+        for(const type of ['dragover','drop'])
+          panel.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+    }""")
+    require(page.input_value("[data-import-name]") == "待核对.png", "Asset panel drop ignored")
+    page.click("#assetCancelImport")
+    require(snapshot() == source and run.state()["stamp"] == draft["stamp"], "A cancelled drop changed the project")
+    selected = imports()
+
+    def choose(files):
+        page.set_input_files(
+            "#assetImportFiles", [dict(name=k, mimeType="application/octet-stream", buffer=v) for k, v in files.items()]
+        )
+
+    choose(selected)
+    folder = "assets/导入 新灯"
+    page.fill("#assetImportFolder", folder)
+    page.locator("[data-import-name]").first.fill("灯座.glb")
+    shot(page, reports / "import.png")
+    before_resource_accept(page, untouched)
+    page.click("#assetApplyImport")
+    page.wait_for_selector("#assetOpenPreview", timeout=30000)
+    active = inspect(run)
+    additions = {folder + "/" + k.replace("灯架", "灯座"): v for k, v in selected.items()}
+    require(verified == [True, True], "Wrote media before the player loaded it")
+    require(snapshot() == {**source, **additions}, "Unreviewed changes during import")
+    require(active["content"] == draft["content"] and active["dirty"], "Lost scene draft on import")
+    require(active["document"]["files"]["game.json"]["preload"] == [ART], "Temporary preload reached the editor")
+    require(active["assetUpdate"]["files"] == list(additions), "Incorrect import receipt")
+    page.click("#assetOpenPreview")
+    page.wait_for_selector('#modelView[aria-busy="false"]')
+    require(not page.inner_text("#placeError"), "Imported model failed to render")
+    shot(page, reports / "model.png")
+    page.click('[data-action="assetDesk:assets/导入 新灯/灯座.glb"]')
+    page.wait_for_selector("#assetOpenPreview")
+    choose({"损坏.wav": b"RIFF\x04\0\0\0WAVE", "不应写入.png": selected["色卡.png"]})
+    page.click("#assetApplyImport")
+    page.wait_for_selector("#assetRetry", timeout=30000)
+    require("损坏.wav" in page.inner_text("#assetInfo"), "Failure did not identify the bad clip")
+    require(snapshot() == {**source, **additions} and inspect(run)["stamp"] == active["stamp"], "Partial media import")
+    shot(page, reports / "bad-audio.png")
+    press(page, "dismiss")
+    command(page, run, "undo")
+    initial = inspect(run)
+    require(not initial["dirty"], "Scene undo history lost on import")
+    source = snapshot()
+    press(page, "assetDesk")
+
     # A file introduced during trial must survive. The old content must
     # remain mounted. Do not use a mock player for this race.
     page.fill("#assetQuery", "信标")
     resource(ART).click()
-    preview(NEW)
+    preview(NEW, reset=True)
     competing = game.path / NEW
 
     def intervene(route):
@@ -127,7 +186,7 @@ def main():
             raise
         require(not errors, errors)
         page.close()
-    print("Studio asset references, move preview, batch undo and concurrent publication passed")
+    print("Studio asset references, move preview, batch undo, native media import and concurrent publication passed")
 
 
 if __name__ == "__main__":

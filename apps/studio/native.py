@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 from toolchain.build.content import ordered_map, sha256
-from toolchain.build.identity import digest
+from toolchain.build.identity import digest, encode
 from toolchain.inspection.replay import validate_replay
 from toolchain.projects.project import Problem, scratch_dir, write_json
 from toolchain.workspace import locations
@@ -494,6 +494,25 @@ class NativeHost:
             self.candidate.close()
             self.candidate = None
 
+    def check_import(self, source):
+        # The ordinary player has already loaded the real manifest and is
+        # paused. A separate, disposable launch asks the same backend to
+        # actually decode all new media, including clips still unused in-game.
+        preview = source.doc.preview()
+        manifest = source.doc.docs["game.json"]
+        preload = list(dict.fromkeys([*manifest.get("preload", []), *source.preload]))
+        self.stage(source, {**preview, "game.json": encode({**manifest, "preload": preload})})
+        try:
+            trial = self.launch()
+            try:
+                checked(trial.session("hold"))
+            finally:
+                trial.close()
+        except Problem as exc:
+            raise Problem("resource_preview_failed", f"原开局通过，新增资源试载未通过。{exc}") from exc
+        finally:
+            self.stage(source, preview)
+
     def preview_candidate(self, request):
         source = self.s.pending_resources
         require(
@@ -510,6 +529,8 @@ class NativeHost:
                 "更新后的试玩未能重播至原步数。",
                 "replay_failed",
             )
+            if source.preload:
+                host.check_import(source)
             if source.candidate:
                 require(
                     result["session"]["scene"] == source.doc.scene, "重播切换了场景，请回到开局再保存。", "wrong_scene"
