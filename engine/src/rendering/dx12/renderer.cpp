@@ -144,6 +144,10 @@ class Renderer final : public FrameRenderer {
         images_.review(before, after);
         upload.finish();
     }
+    void describeField(Json& result) override {
+        if (stage_ && drewStage_)
+            stage_->describeField(result);
+    }
 #endif
     Json stats() const override {
         Json result = {{"renderer", d_.adapter},    {"version", "Direct3D 12 / SM 6.6"},

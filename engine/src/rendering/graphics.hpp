@@ -70,6 +70,8 @@ struct Graphics {
     }
     // False means no frame of the requested dimensions is available.
     virtual bool readPixels(int, int, std::span<uint8_t>) const { return false; }
+    // Explicit authoring readback. Ordinary lighting statistics never wait on the GPU.
+    virtual void describeField(Json&) {}
     virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }
     virtual void reviewImages(const Bytes&,const Bytes&) {}
 #endif

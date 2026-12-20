@@ -33,6 +33,11 @@ std::span<const uint8_t> FieldGrid::read(Assets& assets, const std::string& file
             for (const float coefficient : values)
                 if (!(std::abs(coefficient) <= 65504.f))
                     throw std::invalid_argument("invalid .irradiance coefficient");
+            for (int axis = 0; axis < 3; ++axis)
+                if (std::abs(values[15 + axis * 4]) > .46f * shape.spacing[axis])
+                    throw std::invalid_argument("invalid .irradiance placement");
+            if (values[27] != 0 && values[27] != 1)
+                throw std::invalid_argument("invalid .irradiance rejection flag");
         }
         *this = shape;
         return {records, count * sizeof(FieldSample)};

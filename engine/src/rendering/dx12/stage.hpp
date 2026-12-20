@@ -50,6 +50,7 @@ class Stage {
     Scene scene;
 #ifdef IFSCAPE_DEV
     void analyze(const Context&, Graphics::SurfacePoints, const std::function<void()>&, const Graphics::SurfaceSink&);
+    void describeField(Json& result) const { field_.layout(result); }
 #endif
 #ifndef IFSCAPE_RELEASE
     Bytes probe(const Context&, const Json&, Json&);

@@ -1,6 +1,11 @@
 // FieldSample has nine padded RGB SH coefficients followed by the
 // octahedral 16x16 map of normalized distance moments (RG16 UNORM).
 static const uint FieldStride = 1168, MomentOffset = 144;
+// SH coefficients have spare fourth channels. Rows 3..5 hold a world
+// displacement, and row 6 marks cells too deep inside a solid to sample.
+float4 fieldPlacement(ByteAddressBuffer data, uint base) {
+    return asfloat(uint4(data.Load(base+60),data.Load(base+76),data.Load(base+92),data.Load(base+108)));
+}
 float2 fieldMoment(ByteAddressBuffer data, uint base, int2 p) {
     // The two edges of each octahedron meet in reverse order.
     if (p.x < 0 || p.x > 15) p = int2(clamp(p.x,0,15),15-p.y);
@@ -17,14 +22,17 @@ float2 fieldDepth(ByteAddressBuffer data, uint base, float3 ray) {
     return lerp(lerp(fieldMoment(data,base,p),fieldMoment(data,base,p+int2(1,0)),f.x),
                 lerp(fieldMoment(data,base,p+int2(0,1)),fieldMoment(data,base,p+1),f.x),f.y);
 }
-float3 fieldSH(ByteAddressBuffer data, uint base, float3 n) {
+float3 fieldSH(ByteAddressBuffer data, uint base, float3 n, out float4 placement) {
     float3 rgb = asfloat(data.Load3(base));
     rgb += asfloat(data.Load3(base+16)) * n.y;
     rgb += asfloat(data.Load3(base+32)) * n.z;
-    rgb += asfloat(data.Load3(base+48)) * n.x;
-    rgb += asfloat(data.Load3(base+64)) * (n.x*n.y);
-    rgb += asfloat(data.Load3(base+80)) * (n.y*n.z);
-    rgb += asfloat(data.Load3(base+96)) * (3*n.z*n.z-1);
+    float4 a = asfloat(data.Load4(base+48)), b = asfloat(data.Load4(base+64));
+    float4 c = asfloat(data.Load4(base+80)), d = asfloat(data.Load4(base+96));
+    placement = float4(a.w,b.w,c.w,d.w);
+    rgb += a.rgb * n.x;
+    rgb += b.rgb * (n.x*n.y);
+    rgb += c.rgb * (n.y*n.z);
+    rgb += d.rgb * (3*n.z*n.z-1);
     rgb += asfloat(data.Load3(base+112)) * (n.z*n.x);
     rgb += asfloat(data.Load3(base+128)) * (n.x*n.x-n.y*n.y);
     return max(0, rgb);
@@ -57,7 +65,10 @@ float4 fieldDiffuse(float3 world, float3 n, float3 face) {
         if (w <= 0) continue;
         uint3 q = cell+offset;
         uint base = FieldStride * (q.x+frame.fieldSize.x*(q.y+frame.fieldSize.y*q.z));
-        float3 delta = query - q*spacing;
+        float4 correction;
+        float3 radiance = fieldSH(data,base,n,correction);
+        if (correction.w > 0) continue;
+        float3 delta = query - q*spacing - correction.xyz;
         float d = length(delta);
         float3 direction = delta / max(d,1e-5);
         float2 m = fieldDepth(data,base,direction);
@@ -71,7 +82,7 @@ float4 fieldDiffuse(float3 world, float3 n, float3 face) {
         // bounce. Reject probes beyond a blocker more conservatively.
         w *= 1-smoothstep(.003,.028,beyond);
 #endif
-        rgb += w*fieldSH(data,base,n);
+        rgb += w*radiance;
         sum += w;
     }
     // A small denominator floor limits leaks when every probe is occluded.

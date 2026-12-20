@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 
 from tests.support.host import require
+from tests.support.cli import cli
+from toolchain.assets.irradiance import inspect_field
 from toolchain.paths import TOOLS
 from toolchain.projects.project import build, write_json
 from toolchain.sessions.runner import execute
@@ -18,6 +20,13 @@ SCRIPT = """
 return {
     update = function(c)
         local gi=c.environment().diffuseGI
+        if gi and gi.grid[1]==7 then
+            if c.frame==17 then c.set("partition",{visible=false}) end
+            if c.frame==37 then c.set("partition",{visible=true}) end
+            if c.frame==53 then c.set("partition",{scale={.84,2.8,5.6}}) end
+            if c.frame==69 then c.set("partition",{scale={.04,2.8,5.6}}) end
+            return
+        end
         if gi and gi.grid[1]==12 then
             local f=c.frame
             local x=(f==13 or f==15) and .8 or (f==14 and -.8 or 0)
@@ -55,6 +64,10 @@ def create(root: Path):
     items.append(lamp)
     scene["name"] = "live"
     write_json(root / "scenes/live.json", scene)
+    grid = dict(at=[-2.4, 0.5, -2.4], grid=[7, 3, 7], spacing=[0.8, 0.9, 0.8])
+    write_json(
+        root / "scenes/buried.json", dict(scene, name="buried", environment=dict(scene["environment"], diffuseGI=grid))
+    )
     for mode, period in (("fixed", 1), ("xz", 1), ("xyz", 4)):
         grid = dict(at=[-4.4, 0.5, -3.2], grid=[12, 3, 9], spacing=[0.8, 0.9, 0.8], scroll=mode, period=period)
         write_json(
@@ -74,10 +87,51 @@ def create(root: Path):
 
 def verify_live(project, work, reports, jobs):
     create(project.path)
+    placement = cli(
+        "bake",
+        project.path,
+        "--renderer",
+        "d3d12",
+        "--scene",
+        "pair",
+        "--exclude",
+        "marble",
+        "--at",
+        -2.4,
+        0.5,
+        -2.4,
+        "--grid",
+        7,
+        3,
+        7,
+        "--spacing",
+        0.8,
+        0.9,
+        0.8,
+        "--exposure",
+        -1,
+        "--bounces",
+        2,
+        "--out",
+        "placed.irradiance",
+        "--build-dir",
+        work / "build",
+        "-j",
+        jobs,
+    )
+    field = inspect_field(Path(placement["file"]), detail=True)
+    require(field["relocated"] == 21 and field["inactive"] == 0, [field["relocated"], field["inactive"]])
+    for i, row in enumerate(field["samples"]):
+        x, y, z = row["offset"]
+        require(y == z == 0 and abs(abs(x) - (0.072 if i % 7 == 3 else 0)) < 1e-5, (i, row))
+    room = json.loads((project.path / "scenes/live.json").read_bytes())
+    del room["environment"]["diffuseGI"]
+    room["environment"].update(irradiance="assets/placed.irradiance", irradianceIntensity=2)
+    write_json(project.path / "scenes/placed.json", dict(room, name="placed"))
     binary = build(project, "windows", work / "build", clean=False, no_build=False, quiet=True, jobs=jobs)
 
-    def replay(scene, frames):
-        path = reports / scene
+    def replay(scene, frames, renderer="d3d12"):
+        path = reports / (scene if renderer == "d3d12" else f"{scene}-{renderer}")
         steps = []
         tick = 0
         for f in frames:
@@ -85,7 +139,7 @@ def verify_live(project, work, reports, jobs):
                 steps.append(dict(op="advance", frames=f - tick))
             steps.extend((dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))))
             tick = f
-        spec = dict(steps=steps, scene=f"scenes/{scene}.json", windowsRenderer="d3d12", renderHistory=16)
+        spec = dict(steps=steps, scene=f"scenes/{scene}.json", windowsRenderer=renderer, renderHistory=16)
         result = execute(project, "windows", binary, spec, path, render=True, timeout=120)
         require(result["ok"] and not any(result["released"].values()), result.get("errors"))
         stats = {s["frame"]: s["state"]["resources"]["gpu"]["stage"]["irradiance"] for s in result["snapshots"]}
@@ -126,7 +180,33 @@ def verify_live(project, work, reports, jobs):
         openSpill=spill(62),
         closedSpill=spill(77),
         scroll=verify_scroll(replay),
+        placement=verify_placement(replay),
     )
+
+
+def verify_placement(replay):
+    # A whole grid plane lies INSIDE the partition. Check for indirect
+    # light tunneling across, including when solid geometry moves.
+    frames = (1, 16, 32, 37, 46, 52, 54, 68, 69, 81)
+    images, stats = replay("buried", frames)
+
+    def leak(a):
+        # Tonemapping adds neutral energy to saturated highlights. Only
+        # the red or blue excess over green comes from the opposite wall.
+        left, right = a[55:280, 318:361], a[55:280, 408:451]
+        return max(float((left[:, :, 2] - left[:, :, 1]).mean()), float((right[:, :, 0] - right[:, :, 1]).mean()))
+
+    values = {f: leak(a) for f, a in images.items()}
+    require(values[32] > 100 and values[1] < 12 and max(values[f] for f in (16, 46, 52, 68, 81)) < 2, values)
+    for f in (16, 46, 68, 81):
+        require(images[f][55:280, 215:300, 0].mean() > 175 and images[f][55:280, 468:553, 2].mean() > 175, f)
+    require(stats[81]["history"] > 20, stats[81])
+    baked = {}
+    for renderer in ("d3d12", "gl43"):
+        frame, _ = replay("placed", (0,), renderer)
+        baked[renderer] = leak(frame[0])
+        require(baked[renderer] < 6 and frame[0][55:280, 215:300, 0].mean() > 150, baked)
+    return dict(live=values, baked=baked)
 
 
 def verify_scroll(replay):

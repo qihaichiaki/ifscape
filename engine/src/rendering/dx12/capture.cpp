@@ -71,10 +71,42 @@ Bytes field(Device& d, CommandBatch& batch, const ProbeRequest& request, SceneDa
     readback(d, batch, latest->data, shaderRead, samples.data(), latest->bytes);
     auto result = request.encode(samples, report);
     report["renderer"] = "d3d12";
-    report["rays"] = count * rays * request.bounces;
+    size_t active = 0;
+    for (const auto& sample : samples)
+        active += sample.sh[6].w == 0;
+    report["rays"] = active * rays * request.bounces;
+    report["placementRays"] = bindings.acceleration ? 6 * count * request.bounces : 0;
     return result;
 }
 } // namespace
+#ifdef IFSCAPE_DEV
+void LiveField::layout(Json& field) const {
+    if (!active_)
+        return;
+    CommandBatch batch(d_);
+    const auto& latest = pair_->buffers[slot_];
+    std::vector<FieldSample> samples(count_);
+    // The previous submission has finished recording. Its buffer decays
+    // to COMMON. This optional inspection is isolated from normal play.
+    readback(d_, batch, latest.data, D3D12_RESOURCE_STATE_COMMON, samples.data(), latest.bytes);
+    Json adjustments = Json::array();
+    uint moved = 0, inactive = 0;
+    for (uint i = 0; i < count_; ++i) {
+        const auto& sh = samples[i].sh;
+        const bool rejected = sh[6].w > 0;
+        if (!rejected && sh[3].w == 0 && sh[4].w == 0 && sh[5].w == 0)
+            continue;
+        adjustments.push_back({i, sh[3].w, sh[4].w, sh[5].w, rejected});
+        if (rejected)
+            ++inactive;
+        else
+            ++moved;
+    }
+    field["adjustments"] = std::move(adjustments);
+    field["relocated"] = moved;
+    field["inactive"] = inactive;
+}
+#endif
 Bytes Stage::probe(const Context& source, const Json& settings, Json& report) {
     if (!d_.rays)
         throw std::runtime_error("D3D12 lighting capture requires DXR Tier 1.1");
