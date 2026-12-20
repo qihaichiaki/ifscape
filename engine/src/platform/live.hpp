@@ -1,6 +1,9 @@
 #pragma once
 #include "runtime/runtime.hpp"
 #include "rendering/gl.hpp"
+#ifdef IFSCAPE_DEV
+#include "preview_entities.hpp"
+#endif
 #include <windows.h>
 #include <chrono>
 #include <cstring>
@@ -60,6 +63,7 @@ private:
     Clock::time_point next_{},deadline_{};
 #ifdef IFSCAPE_DEV
     bool show_ = false, preview_ = false;
+    PreviewEntities entities_;
     // Only the owner of this mailbox can opt in, one request at a time.
     // The command carries no file name, pointer, handle or mapping name.
     static bool previewPixels(const std::string& token, int width, int height) {
@@ -114,9 +118,12 @@ private:
                 if (preview_ && request.value("previewFrame", "") == "rgba8")
                     writer = [&](int width, int height) { return previewPixels(base, width, height); };
                 report = runtime.playtest()->session(request, preview_, writer);
+                if (preview_)
+                    entities_.apply(request, base, report);
                 if (show && report.at("ok") == true) {
                     show_ = true;
                     preview_ = false;
+                    entities_.clear();
                 }
             } else
 #endif

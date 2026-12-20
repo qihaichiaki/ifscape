@@ -36,6 +36,14 @@ void mesh3DTests() {
           "triangle ray reports the original material through a UV seam");
     ray = physics.raycast({-1, -5, 0}, up, 10);
     check(ray && ray->triangle == 0 && ray->normal.y < -.99f, "two-sided raycast against bottom");
+    for (const float x : {-5.f, 0.f, 5.f}) {
+        for (const float z : {-5.f, 0.f, 5.f}) {
+            const auto boundary = physics.raycast({x, 3, z}, -up, 5);
+            check(boundary && close(boundary->distance, 3),
+                  "parallel ray on an AABB face, edge or vertex includes the boundary");
+        }
+    }
+    check(!physics.raycast({-5.001f, 3, 0}, -up, 6), "parallel ray outside a slab misses");
     const auto probe = Shape::standing({2, 4, 0}, .25f, 1.6f);
     const auto hit = query.sweep(probe, -up * 2000.f);
     check(hit && hit->triangle == 1 && hit->material == "oak" && close(hit->distance, 4) && hit->normal == up,

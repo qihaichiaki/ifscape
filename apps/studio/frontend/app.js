@@ -136,6 +136,23 @@ class Workbench{
     this.bindings=Object.keys(validateBindings(next)).length?resolveBindings():next;
     if(this.bindings!==next)this.toast('快捷键设置有冲突，暂用默认键位。请在设置中检查。',true);
   }
+  draftBase(){
+    const {document,content,stamp,sceneEpoch,resourceEpoch}=this.state;
+    return document?.content===content?{content,stamp,sceneEpoch,resourceEpoch}:undefined;
+  }
+  mergeEdit(result,copy,revision,base){
+    const current=this.state,doc=current.document,patch=result.editPatch;
+    if(!base||current.copy!==copy||current.revision!==revision||doc.content!==base.content||
+       current.stamp!==base.stamp||current.sceneEpoch!==base.sceneEpoch||current.resourceEpoch!==base.resourceEpoch||
+       result.revision!==revision+1||result.copy!==copy||result.content!==patch.content||
+       result.stamp!==base.stamp||result.sceneEpoch!==base.sceneEpoch||result.resourceEpoch!==base.resourceEpoch)
+      return api('ui',{v:1,session:this.session,copy,op:'state',args:{full:true}});
+    const document={...doc,...patch,world:{...doc.world,...patch.world},
+      values:{...patch.values,entities:{...doc.values.entities,...patch.values.entities}}};
+    const merged={...current,...result,document};
+    delete merged.editPatch;
+    return merged;
+  }
   op(op,args={},base,onError){
     const {copy,editorScene}=this.state,liveScene=this.scenes.live,started=performance.now();
     const edit=op==='edit'&&this.player.native,entry={};
@@ -144,24 +161,13 @@ class Workbench{
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const values=typeof args==='function'?args(this.state):args;
-      const {revision,content,stamp,sceneEpoch,resourceEpoch}=this.state;
-      const draftBase=op==='edit'&&(base??revision)===revision&&this.state.document?.content===content?{content,stamp,sceneEpoch,resourceEpoch}:undefined;
+      const {revision}=this.state;
+      const draftBase=op==='edit'&&(base??revision)===revision?this.draftBase():undefined;
       let result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??revision,args:values,navigation:true,draftBase});
       if(result.editPatch){
-        const current=this.state,doc=current.document,patch=result.editPatch;
         // A sync reply may have arrived first. Never re-submit the edit.
-        if(current.copy!==copy||current.revision>=result.revision)return current;
-        if(current.revision!==revision||doc.content!==content||current.stamp!==stamp||
-           current.sceneEpoch!==sceneEpoch||current.resourceEpoch!==resourceEpoch||
-           result.revision!==revision+1||result.copy!==copy||result.content!==patch.content||
-           result.stamp!==stamp||result.sceneEpoch!==sceneEpoch||result.resourceEpoch!==resourceEpoch){
-          result=await api('ui',{v:1,session:this.session,copy,op:'state',args:{full:true}});
-        }else{
-          const document={...doc,...patch,world:{...doc.world,...patch.world},
-            values:{...patch.values,entities:{...doc.values.entities,...patch.values.entities}}};
-          result={...current,...result,document};
-          delete result.editPatch;
-        }
+        if(this.state.copy!==copy||this.state.revision>=result.revision)return this.state;
+        result=await this.mergeEdit(result,copy,revision,draftBase);
       }
       if(result.document)await this.install(result,'',null,entry.more);
       else if(result.navigation?.copy===this.state.copy&&result.navigation.revision>this.state.revision)
@@ -189,6 +195,7 @@ class Workbench{
     if(this.closed)return;
     const payload={copy:this.state.copy,revision:this.state.revision,done:routeOnly?[]:this.done.slice(),
       route:this.state.scene,epoch:this.state.sceneEpoch,sample:++this.sampleId};
+    if(this.player.native)payload.draftBase=this.draftBase();
     try{
       if(this.player.failure)payload.previewError={content:this.state.content,message:this.player.failure};
       else if(this.player.last&&this.player.copy===this.state.copy){
@@ -222,7 +229,11 @@ class Workbench{
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
       if(result.superseded){this.closed=true;this.shutdown();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}
       if(result.closed){this.closed=true;this.shutdown();this.busy('本机会话已关闭',true);return;}
-      if(result.state&&result.state.revision>this.state.revision)await this.install(result.state);
+      if(result.state&&result.state.revision>this.state.revision){
+        const state=result.state.editPatch?
+          await this.mergeEdit(result.state,payload.copy,payload.revision,payload.draftBase):result.state;
+        if(state.revision>this.state.revision)await this.install(state);
+      }
       const nav=result.navigation;
       if(nav&&nav.copy===this.state.copy&&nav.revision===this.state.revision&&
           nav.scene===this.scenes.live&&nav.scene!==this.state.scene)

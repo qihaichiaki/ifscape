@@ -199,7 +199,11 @@ class WindowsPlayer:
         deadline = time.monotonic() + timeout
         try:
             if self.running() and not (self.folder / "stopped.json").exists():
-                self.request({"op": "quit"}, deadline)
+                # Only a negotiated hidden preview may omit its last world.
+                # The normal stopped.json and process-exit checks still apply.
+                preview = "release" in (self.descriptor or {}).get("ownerPreview", ())
+                if not preview or not self.request({"op": "session", "action": "release"}, deadline).get("ok"):
+                    self.request({"op": "quit"}, deadline)
             if (self.folder / "stopped.json").exists() or self.running():
                 return self.released(deadline)
         finally:

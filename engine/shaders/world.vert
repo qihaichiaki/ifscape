@@ -17,6 +17,7 @@ uniform vec4 placementBand;
 uniform vec3 placementViewer;
 uniform bool placementPick;
 uniform float transition;
+uniform vec2 groundBlend; // current and previous heightfield interpolation
 uniform mat4 model;
 uniform vec4 tint;
 uniform mat4 viewProjection;
@@ -89,11 +90,22 @@ void main() {
                  +palette[j.z]*weights.z+palette[j.w]*weights.w;
         transform=transform*skin;
     }
-    vec4 w=deform(transform*vec4(position,1.0),wind);
+    vec3 point=position;
+    vec3 n=normal;
+    vec4 t=tangent;
+    if (groundBlend.x>0.0) {
+        // Rigid ground uses the spare joint slot for projected Y and normal.
+        // Subtract first so a shared border stays fixed at every LOD.
+        point.y+=(joints.x-position.y)*groundBlend.x;
+        n+=(joints.yzw-normal)*groundBlend.x;
+        t.xyz=normalize(vec3(n.y,-n.x,0));
+    }
+    vec4 w=deform(transform*vec4(point,1.0),wind);
 #ifdef IFSCAPE_MOTION
     priorClip=vec4(0);
     if (writeMotion && (instanced?any(notEqual(priorRow0,vec4(0))):priorModel[3].w>0.0)) {
         vec4 p=vec4(position,1);
+        if (groundBlend.y>0.0) p.y+=(joints.x-position.y)*groundBlend.y;
         if (skinned) {
             ivec4 j=ivec4(joints);
             p=(priorPalette[j.x]*weights.x+priorPalette[j.y]*weights.y
@@ -106,8 +118,8 @@ void main() {
 #endif
     world=w.xyz;
     mat3 basis=mat3(transform);
-    normalWS=normalize(transpose(inverse(basis))*normal);
-    tangentWS=vec4(basis*tangent.xyz,tangent.w*sign(determinant(basis)));
+    normalWS=normalize(transpose(inverse(basis))*n);
+    tangentWS=vec4(basis*t.xyz,t.w*sign(determinant(basis)));
     uv=texcoord*mapping.xy+mapping.zw;
     vertex=color*instanceTint;
     objectColor=instanceTint.rgb;

@@ -161,7 +161,13 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                 {"actions", {"describe", "status", "hold", "seek", "resume", "observe"}},
                 {"observe", {"gameOnly", "camera2d", "camera3d", "point", "onlyMotion", "onlySequence", "inputTrack"}},
                 {"capture", "png"},
-                {"ownerPreview", allowPreview ? Json::array({"primeInput", "remount", "rgba8"}) : Json::array()}};
+                {"ownerPreview", allowPreview
+                                     ? Json::array({"primeInput", "remount", "rgba8", "entityDelta", "release"})
+                                     : Json::array()}};
+        } else if (action == "release" && allowPreview) {
+            // A private preview needs the normal stop receipt but no last
+            // inspection. Visible players and recordings never enter here.
+            rt_.context().quit();
         } else if (action == "primeInput") {
             if (!allowPreview || !rt_.paused_ || open_ || rt_.generation_ != 1 || rt_.context().frame || ticks() ||
                 !previewControls_.is_null() || !rt_.recording().at("steps").empty())

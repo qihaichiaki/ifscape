@@ -53,6 +53,7 @@ private:
         const Mat4* node{};
         int first{}, count{1};
         Vec4 band{};
+        float terrainWeight{};
     };
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
@@ -111,7 +112,7 @@ private:
     void describePlacements(Json& result) const;
     const Target& lightFrame(const Context& ctx, Viewport viewport, bool continuous = false);
     void enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
-                 uint64_t owner = 0);
+                 uint64_t owner = 0, float terrainWeight = 0);
     void gather(const Context& ctx,bool effects);
     void fragments(const Context& ctx);
     void buildQueue(const Mat4& vp, Pass pass);

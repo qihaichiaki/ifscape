@@ -54,9 +54,14 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
     if (reason || c.frame != frame_) {
         if (reason) {
             surfaces_.clear();
+            paletteLookup_.clear();
+            for (auto& view : views_)
+                view.palettes.clear();
             samples_ = 0;
         } else if (!(serial_ % 32)) {
-            std::erase_if(surfaces_, [&](const auto& entry) { return entry.second[write_].stamp != serial_; });
+            const auto stamp = views_[write_].stamp;
+            std::erase_if(surfaces_, [&](const auto& entry) { return entry.second[write_].stamp != stamp; });
+            std::erase_if(paletteLookup_, [&](const auto& entry) { return entry.second.stamp != stamp; });
         }
         reset_ = reason;
         ++serial_;
@@ -75,7 +80,13 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
         for (auto& output : history_)
             output.resize(v.width, v.height, true, false);
     }
-    views_[write_] = {vp, Vec3(c.world.environment.wind, float(c.worldTime)), camera};
+    auto& view = views_[write_];
+    view.vp = vp;
+    view.wind = Vec3(c.world.environment.wind, float(c.worldTime));
+    view.camera = camera;
+    // Repeated captures share a temporal sample, but may visit palettes
+    // in a different order. Only keep references from the latest draw.
+    view.stamp = ++draw_;
     jitter_ = samples_ == 1 ? Vec2(0) : sequence[(samples_ - 2) % std::size(sequence)] / (coverage_ > 1 ? 128.f : 32.f);
     const Vec2 ndc = 2.f * jitter_ / Vec2(v.width, v.height);
     jittered_ = vp;
@@ -84,7 +95,7 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
         jittered_[i].y += vp[i].w * ndc.y;
     }
     tracked_ = invalid_ = skins_ = moving_ = morphChanges_ = 0;
-    paletteSplits_ = paletteUploads_ = 0;
+    paletteSplits_ = paletteUploads_ = paletteCount_ = paletteBytes_ = 0;
 }
 void Temporal::attach(const Target& scene, const Multisample& coverage) {
     if (motion_)
@@ -106,6 +117,23 @@ void Temporal::batch() {
     batch_.clear();
     previous_ = nullptr;
 }
+size_t Temporal::snapshot(const std::vector<Mat4>& bones) {
+    // A single submitted palette may feed many actors and materials. Its
+    // address is only an identity within this draw. History owns the copy.
+    auto& key = paletteLookup_[reinterpret_cast<uintptr_t>(&bones)];
+    auto& view = views_[write_];
+    if (key.stamp != view.stamp) {
+        if (view.palettes.size() == paletteCount_)
+            view.palettes.emplace_back();
+        view.palettes[paletteCount_] = bones;
+        paletteBytes_ += bones.size() * sizeof(Mat4);
+        key = {view.stamp, ++paletteCount_};
+    }
+    return key.index;
+}
+const std::vector<Mat4>& Temporal::historyBones(const Surface& surface) const {
+    return views_[write_ ^ 1].palettes.at(surface.palette - 1);
+}
 bool Temporal::compatibleSkin(uint64_t owner, unsigned primitive) {
     // Skinning uses a single prior palette per draw but an independent
     // transform (or no history) per instance. A synchronized crowd can
@@ -116,13 +144,14 @@ bool Temporal::compatibleSkin(uint64_t owner, unsigned primitive) {
     if (found == surfaces_.end())
         return true;
     const auto& prior = found->second[write_ ^ 1];
-    if (prior.stamp != serial_ - 1 || prior.bones == previous_->bones)
+    if (prior.stamp != views_[write_ ^ 1].stamp || prior.palette == previous_->palette ||
+        (prior.palette && previous_->palette && historyBones(prior) == historyBones(*previous_)))
         return true;
     ++paletteSplits_;
     return false;
 }
 void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                      std::span<const float> morph, float sway, uint64_t stream) {
+                      std::span<const float> morph, float sway, uint64_t stream, float terrainWeight) {
     // Instances may reorder, change draw groups and disappear behind the
     // camera. Draw order alone or an entity name reused after destruction
     // would transfer the previous pose to a different object.
@@ -131,23 +160,24 @@ void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, con
         auto& pair = surfaces_[{owner, primitive, stream}];
         auto& now = pair[write_];
         const auto& old = pair[write_ ^ 1];
-        const bool consecutive = samples_ > 1 && old.stamp == serial_ - 1;
+        const bool consecutive = samples_ > 1 && old.stamp == views_[write_ ^ 1].stamp;
         const bool sameShape = std::ranges::equal(old.morph, morph);
         if (consecutive && !sameShape)
             ++morphChanges_;
-        if (consecutive && sameShape && old.sway == sway && (!bones || bones->size() == old.bones.size())) {
+        if (consecutive && sameShape && old.sway == sway &&
+            (!bones || (old.palette && bones->size() == historyBones(old).size()))) {
             valid = &old;
             if (bones)
                 ++skins_;
-            if (old.model != model)
+            if (old.model != model || old.terrainWeight != terrainWeight)
                 ++moving_;
         }
-        now.stamp = serial_;
+        now.stamp = views_[write_].stamp;
         now.model = model;
         now.sway = sway;
+        now.terrainWeight = terrainWeight;
         now.morph.assign(morph.begin(), morph.end());
-        if (bones)
-            now.bones = *bones;
+        now.palette = bones ? snapshot(*bones) : 0;
     }
     if (valid)
         ++tracked_;
@@ -159,8 +189,8 @@ void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, con
         previous_ = valid;
 }
 void Temporal::bind(GLuint currentBones) {
-    if (previous_ && !previous_->bones.empty()) {
-        const auto& bones = previous_->bones;
+    if (previous_ && previous_->palette) {
+        const auto& bones = historyBones(*previous_);
         glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
         glBufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(bones.size() * sizeof(Mat4)), bones.data());
         glBindBuffer(GL_UNIFORM_BUFFER, currentBones);
@@ -181,6 +211,9 @@ void Temporal::bind(GLuint currentBones) {
     }
 }
 void Temporal::resolve(const Target& scene, const Multisample& coverage) {
+    auto& palettes = views_[write_].palettes;
+    if (palettes.size() > paletteCount_ * 2 + 8)
+        palettes.resize(paletteCount_);
     // Keep glass, water, particles, lens effects and UI out of history.
     // Preserve the original depth attachment for all subsequent passes.
     material.use();
@@ -231,6 +264,8 @@ Json Temporal::describe() const {
             {"skinned", skins_},
             {"paletteSplits", paletteSplits_},
             {"paletteUploads", paletteUploads_},
+            {"paletteSnapshots", paletteCount_},
+            {"paletteBytes", paletteBytes_},
             {"moving", moving_},
             {"morphChanges", morphChanges_}};
 }

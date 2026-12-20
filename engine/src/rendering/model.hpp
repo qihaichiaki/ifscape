@@ -53,6 +53,7 @@ struct Primitive {
     Buffer vertexBuffer, indexBuffer;
     Material material;
     int count{}, node{}, skin=-1;
+    bool terrainTarget{};
 #ifdef IFSCAPE_DEV
     std::string nodeSelector;
 #endif

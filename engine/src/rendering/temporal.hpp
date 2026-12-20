@@ -18,7 +18,8 @@ class Temporal {
     void batch();
     bool compatibleSkin(uint64_t owner, unsigned primitive);
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                std::span<const float> morph, float sway, uint64_t stream);
+                std::span<const float> morph, float sway, uint64_t stream, float terrainWeight);
+    float priorTerrain() const { return previous_ ? previous_->terrainWeight : 0.f; }
     void bind(GLuint currentBones);
     void resolve(const Target& scene, const Multisample& coverage);
     size_t bytes() const;
@@ -30,6 +31,8 @@ class Temporal {
         Mat4 vp{1.f};
         Vec3 wind{};
         Camera3D camera;
+        uint64_t stamp{};
+        std::vector<std::vector<Mat4>> palettes;
     };
     struct Key {
         uint64_t owner;
@@ -45,10 +48,17 @@ class Temporal {
     struct Surface {
         Mat4 model{0};
         float sway{};
+        float terrainWeight{};
         uint64_t stamp{};
         std::vector<float> morph;
-        std::vector<Mat4> bones;
+        size_t palette{}; // 1-based in the corresponding frame, 0 for rigid
     };
+    struct Capture {
+        uint64_t stamp{};
+        size_t index{};
+    };
+    size_t snapshot(const std::vector<Mat4>& bones);
+    const std::vector<Mat4>& historyBones(const Surface& surface) const;
     using Rows = std::array<Vec4, 3>;
     Program filter_;
     Buffer priorBones_, instances_;
@@ -58,14 +68,15 @@ class Temporal {
     std::array<Target, 2> history_;
     std::array<Frame, 2> views_;
     std::unordered_map<Key, std::array<Surface, 2>, Hash> surfaces_;
+    std::unordered_map<uintptr_t, Capture> paletteLookup_;
     std::vector<Rows> batch_;
     const Surface* previous_{};
     const Context* context_{};
     const char* reset_{};
     Mat4 jittered_{1.f};
     Vec2 jitter_{};
-    uint64_t serial_{}, frame_{}, samples_{};
+    uint64_t serial_{}, frame_{}, samples_{}, draw_{};
     size_t write_{}, tracked_{}, invalid_{}, skins_{}, moving_{}, morphChanges_{};
-    size_t paletteSplits_{}, paletteUploads_{};
+    size_t paletteSplits_{}, paletteUploads_{}, paletteCount_{}, paletteBytes_{};
 };
 } // namespace ifscape::render

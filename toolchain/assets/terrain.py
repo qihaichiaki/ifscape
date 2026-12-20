@@ -157,6 +157,7 @@ class Plan:
             span=surface.span,
             resolution=[surface.cols + 1, surface.rows + 1],
             bits=surface.bits,
+            units=[surface.qx, surface.qy, surface.qz],
             tile=surface.tile,
             tiles=[self.nx, self.nz],
             tileCount=len(records),
@@ -248,7 +249,7 @@ class Plan:
         return self.landscape.sample(x, z)
 
     def _files(self):
-        from .terrain_mesh import hierarchy, pack
+        from .terrain_mesh import hierarchy, pack, project
         from .terrain_surface import encode
 
         s = self.landscape
@@ -258,19 +259,27 @@ class Plan:
         for name, data in s.textures():
             yield self.assets + "/" + name, data
         for (x, z, label, region), record in zip(self._tiles(), self.records):
-            heights = s.height[region]
+            original = s.height[region]
+            lo, hi = record["minimum"], record["maximum"]
+            y = round((lo + hi) * 0.5 / s.qy) * s.qy if s.qy else 0.0
+            center = [float(s.x[x * s.tile + s.tile // 2]), y, float(s.z[z * s.tile + s.tile // 2])]
+            axes = s.x[region[1]] - center[0], s.z[region[0]] - center[2]
+            heights = original - y
             normal = s.normal[region]
             weights = encode(s.weights[region])
             material = s.material(x * s.tile, z * s.tile)
             model = self.assets + f"/{x}_{z}.glb"
             mesh = dict(model=model)
-            yield model, pack(heights, normal, hierarchy(s.tile)[-1], s.span, material, weights)
+            coarse = target = None
             if s.lod and record["lodTriangles"] < record["triangles"]:
-                coarse, _ = self._coarse(heights)
+                coarse, _ = self._coarse(original)
+                if s.lod["fade"] > 0:
+                    target = project(heights, normal, coarse)
+            yield model, pack(heights, normal, hierarchy(s.tile)[-1], axes, material, weights, level=target)
+            if coarse is not None:
                 far = self.assets + f"/{x}_{z}_far.glb"
                 mesh.update(lodModel=far, lodDistance=s.lod["distance"], fadeDistance=s.lod["fade"])
-                yield far, pack(heights, normal, coarse, s.span, material, weights)
-            center = [s.origin[0] + (x + 0.5) * s.span[0], 0, s.origin[2] + (z + 0.5) * s.span[1]]
+                yield far, pack(heights, normal, coarse, axes, material, weights)
             entity = dict(id=label, position=center, mesh=mesh)
             if s.collision:
                 entity["body3d"] = dict(shape="mesh", category=s.category)
@@ -278,7 +287,6 @@ class Plan:
                 main["entities"].append(entity)
             else:
                 path = self.out + f"/{x}_{z}.json"
-                lo, hi = record["minimum"], record["maximum"]
                 main["partition"]["cells"].append(
                     dict(
                         id=label,

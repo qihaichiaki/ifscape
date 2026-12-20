@@ -119,6 +119,27 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
     fill(cgltf_attribute_type_tangent,&MeshVertex::tangent,4,4);
     fill(cgltf_attribute_type_color,&MeshVertex::color,3,4);
     fill(cgltf_attribute_type_texcoord,&MeshVertex::uv,2,2);
+    for (size_t k = 0; k < primitive.attributes_count; ++k) {
+        const auto& attribute = primitive.attributes[k];
+        if (!attribute.name || std::string_view(attribute.name) != "_IFSCAPE_LOD")
+            continue;
+        const auto* target = attribute.data;
+        expect(!joints && !primitive.targets_count && !dst.terrainTarget && dst.material.groundScale.x > 0 && target &&
+                   target->count == vertices.size() && target->type == cgltf_type_vec4,
+               "invalid terrain target, expected one height and normal per rigid vertex");
+        std::vector<float> values(4 * vertices.size());
+        animation::unpackFloats(*target, values);
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            // Static terrain reuses the joint slot, preserving the vertex
+            // layout and requiring no additional VAO attributes.
+            auto& lod = vertices[i].joints;
+            lod = glm::make_vec4(values.data() + 4 * i);
+            expect(std::abs(lod.x) <= 100000 && std::abs(lod.y) <= 1.001f && lod.z > 0 && lod.z <= 1.001f &&
+                       std::abs(lod.w) <= 1.001f,
+                   "invalid ground height or normal");
+        }
+        dst.terrainTarget = true;
+    }
     if (joints) {
         expect(attribute(cgltf_attribute_type_joints) && attribute(cgltf_attribute_type_weights),"missing skin attributes");
         fill(cgltf_attribute_type_joints,&MeshVertex::joints,4,4);

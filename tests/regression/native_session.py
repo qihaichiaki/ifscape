@@ -116,6 +116,57 @@ def viewport(player):
         require(result["image"] == ordinary["image"] and outsider[:] == before, "a foreign buffer was overwritten")
 
 
+def entity_frames(session, scene, doc):
+    """One exact baseline. Changing names, large rewrites and bad tokens must never be patched."""
+    nodes = [{"id": f"灯-{i:03}"} for i in range(256)]
+    nodes[1]["parent"] = nodes[0]["id"]
+    nodes[2]["properties"] = {"flag": True}
+    room = {**doc, "entities": [*doc["entities"], *nodes]}
+
+    def mount(base, *, full=False):
+        write_json(scene, room)
+        reply = session(scene="scenes/main.json", entityBase=base)
+        require(reply["ok"], reply["errors"])
+        entities = reply["final"]["entities"]
+        frame = reply["entityFrame"]
+        require(frame["count"] == len(room["entities"]) and 0 < frame["cacheBytes"] <= 64 << 20, frame)
+        if full:
+            require("base" not in frame and len(entities) == frame["count"], frame)
+        else:
+            require(frame["base"] == base, frame)
+        return frame["id"], entities
+
+    try:
+        token, previous = mount("", full=True)
+        token, same = mount(token)
+        require(not same, "unchanged entities were retransmitted")
+        # An unsuccessful remount must not invalidate a committed baseline.
+        scene.write_bytes(b"{")
+        require(not session(scene="scenes/main.json", entityBase=token)["ok"], "corrupt scene was accepted")
+        nodes[0]["position"] = [2, 4, 6]
+        nodes[2]["properties"]["flag"] = 1
+        token, delta = mount(token)
+        require(set(delta) == {node["id"] for node in nodes[:3]}, list(delta))
+        require(type(delta[nodes[2]["id"]]["properties"]["flag"]) is int, "boolean survived numeric edit")
+        complete = session("hold")
+        require("entityFrame" not in complete, "ordinary requests were patched")
+        require({**previous, **delta} == complete["final"]["entities"], "reconstructed world differs from hold")
+        token, _ = mount(uuid.uuid4().hex, full=True)
+        nodes[3]["id"] = "replacement"
+        token, _ = mount(token, full=True)
+        room["entities"].append({"id": "extra"})
+        token, _ = mount(token, full=True)
+        for node in nodes:
+            node["visible"] = False
+        token, _ = mount(token, full=True)
+        malformed = session("hold", entityBase=7)
+        require("entityFrame" not in malformed and malformed["ok"], "malformed opt-in altered a hold")
+    finally:
+        write_json(scene, doc)
+    small = session(scene="scenes/main.json", entityBase="")
+    require(small["ok"] and "entityFrame" not in small, "cached a tiny world")
+
+
 def remount(exe, reports):
     """Only the private test archive is patched, never the built game."""
     data = exe.parent / "data"
@@ -190,6 +241,7 @@ def remount(exe, reports):
         write_json(reports / "remount.json", {"warm": warm, "updated": cold, "again": again})
         (reports / "before.png").write_bytes(red)
         (reports / "after.png").write_bytes(blue)
+        entity_frames(session, scene, doc)
         Driver(player, reports).tap("F8")
         require(not session()["ok"] and session("status")["session"]["opened"], "remount closed F8")
         session("resume")
@@ -213,7 +265,11 @@ def exercise(exe, reports):
         require(description["ok"] and description["session"] == first["session"], description)
         host = description["host"]
         require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
-        require(set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8"} and "point" in host["observe"], host)
+        require(
+            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta", "release"}
+            and "point" in host["observe"],
+            host,
+        )
         require(not {"image", "recording", "final"} & description.keys(), "discovery unexpectedly sampled the game")
         for versions in ([], [True], [0], [2, 3], [1] * 17):
             rejected = session("describe", versions=versions)
@@ -233,6 +289,9 @@ def exercise(exe, reports):
         require(not session("resume")["ok"], "accepted preview takeover")
         fresh = session("seek", recording={"steps": []})
         require(fresh["ok"] and "initial" not in fresh["recording"], "failed to reset after preview")
+        closed = session("release")
+        require(closed["ok"] and "final" not in closed, "release inspected a discarded world")
+        require(preview.proc.wait(timeout=10) == 0, "preview did not exit cleanly")
     with native(exe, record=reports / "recorded.json") as player:
 
         def command(action, *, expect=True, **payload):
@@ -242,6 +301,7 @@ def exercise(exe, reports):
 
         initial = command("status")
         require(command("describe")["host"]["ownerPreview"] == [], "recording host advertised private preview")
+        command("release", expect=False)
         command("remount", expect=False)
         command("primeInput", expect=False, recording=track)
         require(initial["session"]["paused"] and "final" not in initial and "recording" not in initial, initial)

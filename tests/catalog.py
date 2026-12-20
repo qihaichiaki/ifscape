@@ -192,6 +192,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
     )
     yield Check(
+        "terrain",
+        "tests/visual/terrain.py",
+        "windows+art",
+        ("--work", work / "terrain", "--reports", reports / "terrain", *parallel),
+    )
+    yield Check(
         "point_shadows",
         "tests/visual/point_shadows.py",
         "windows+art",
@@ -441,6 +447,8 @@ AREAS = {
     "apps/studio/frontend/player.js": "refresh rooms",
     "apps/studio/frontend/native-player.js": "studio_native",
     "apps/studio/native.py": "studio_native studio_scatter",
+    "apps/studio/preview_entities.py": "studio_native native_session",
+    "apps/studio/tests/hierarchy.py": "studio_native",
     "toolchain/sessions/player.py": "studio_native cli.live native_session",
     "apps/studio/frontend/material": "materials",
     "apps/studio/frontend/scene": "staging rooms collision",
@@ -488,6 +496,7 @@ AREAS = {
     "engine/src/replay/frame_report.hpp": "cli.frame_profile core",
     "toolchain/inspection/frame_profile": "cli.frame_profile",
     "engine/src/platform/live.hpp": "native_session cli.live",
+    "engine/src/platform/preview_entities.hpp": "native_session studio_native",
     "engine/src/playtest/sequence.hpp": "sequence",
     "engine/src/scene/sequence3d.cpp": "sequence",
     "toolchain/build/build.py": "sequence controllers studio_scatter web_bundle cli.staging",
@@ -520,6 +529,11 @@ AREAS = {
     "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
+    "toolchain/assets/lod": "cli.lod skinning",
+    "toolchain/assets/publish.py": "cli.terrain cli.batch",
+    "toolchain/assets/terrain": "cli.terrain terrain studio_terrain",
+    "engine/shaders/terrain.glsl": "terrain",
+    "docs/terrain.md": "cli.terrain terrain",
     "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",
@@ -555,7 +569,7 @@ AREAS = {
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
-        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan"
+        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan cli.lod skinning"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
