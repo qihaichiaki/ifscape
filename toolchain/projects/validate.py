@@ -9,6 +9,7 @@ import struct
 
 from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
+from toolchain.assets.irradiance import inspect_field
 from toolchain.assets.instances import inspect_instances
 from toolchain.assets.look import inspect_look
 from toolchain.assets.materials import MAPS, problems as material_problems
@@ -436,7 +437,8 @@ class Check:
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength",
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength "
+            "irradianceIntensity irradianceBlend irradianceBias",
             flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
         )
         self.ranges(
@@ -446,11 +448,27 @@ class Check:
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness lookStrength",
+            "temporalSharpness lookStrength irradianceBlend",
         )
-        for field, low, high in (("warmth", -1, 1), ("tint", -1, 1), ("contrast", 0.25, 2)):
+        for field, low, high in (
+            ("warmth", -1, 1),
+            ("tint", -1, 1),
+            ("contrast", 0.25, 2),
+            ("irradianceIntensity", 0, 64),
+            ("irradianceBias", 0, 0.5),
+        ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        volume = env.get("irradiance", "")
+        if volume != "":
+            if (
+                not isinstance(volume, str)
+                or not volume.endswith(".irradiance")
+                or len(volume.encode("utf-8", "replace")) > 240
+            ):
+                self.issue("/environment/irradiance", "expected an assets/*.irradiance volume")
+            else:
+                self.reference("/environment/irradiance", volume)
         look = env.get("look", "")
         if look != "":
             if not isinstance(look, str) or not look.endswith(".look") or len(look.encode("utf-8", "replace")) > 240:
@@ -655,9 +673,10 @@ class Check:
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
             return
-        if ext in (".look", ".instances"):
+        readers = {".look": inspect_look, ".instances": inspect_instances, ".irradiance": inspect_field}
+        if ext in readers:
             try:
-                (inspect_look if ext == ".look" else inspect_instances)(file)
+                readers[ext](file)
             except (ValueError, OSError) as exc:
                 self.issue("", str(exc))
             return

@@ -47,6 +47,8 @@ Model& Stage::asset(const std::string& file) {
 }
 void Stage::preload(const std::string& file) {
     if (assetExtension(file)==".ibl") probes_.preload(file);
+    else if (assetExtension(file) == ".irradiance")
+        field(file);
     else if (assetExtension(file) == ".instances")
         placements(file);
     else if (assetExtension(file) == ".look")
@@ -58,6 +60,8 @@ void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced
     queue_.clear();
     poses_.clear();
     probes_.trim(keep);
+    activeField_ = nullptr;
+    std::erase_if(fields_, [&](const auto& row) { return !keep.contains(row.first); });
     pipeline_.color.trim(keep);
     placementLayout_.clear();
     std::erase_if(placements_, [&](const auto& row) { return !keep.contains(row.first); });
@@ -80,6 +84,7 @@ void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced
 void Stage::prepare(const World& world) {
     temporal_.reset();
     probes_.prepare(world);
+    field(world.environment.irradiance);
     if (!world.environment.look.empty())
         pipeline_.color.load(world.environment.look);
     if (world.ocean && !sea_) sea_.emplace(assets_);
@@ -121,6 +126,8 @@ void Stage::prepare(const World& world) {
     }
 }
 void Stage::clearFrame() {
+    activeField_ = nullptr;
+    fieldRequested_ = false;
     horizonActive_ = false;
     surfaceCalls_ = 0;
     temporalActive_ = temporalRequested_ = false;
@@ -480,7 +487,8 @@ void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
     culled_=beforeCull; reduced_=beforeLod;
 }
 #endif
-void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,std::optional<Vec4> clip) {
+void Stage::view(const Context& c, const Target& target, const Mat4& vp, Vec3 eye, std::optional<Vec4> clip,
+                 const BakePass* bake) {
     const bool mirror=clip.has_value();
     const auto& env=c.world.environment;
     const Vec3 dir=glm::normalize(env.direction);
@@ -502,7 +510,8 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     probes_.sky(sky_);
     sky_.set("inverseView",inverse); sky_.set("sky",radiance(Vec3(env.sky)));
     sky_.set("horizon",radiance(Vec3(env.horizon))); sky_.set("ground",radiance(Vec3(env.ground)));
-    sky_.set("sun",radiance(Vec3(env.sun))*env.intensity); sky_.set("toSun",dir);
+    sky_.set("sun", bake ? Vec3(0) : radiance(Vec3(env.sun)) * env.intensity);
+    sky_.set("toSun", dir);
     sky_.set("cloudMap",8); sky_.set("cloudy",int(env.clouds>0));
     sky_.set("sunSize",env.sunSize); sky_.set("stars",env.stars);
     sky_.set("haze",env.haze);
@@ -519,7 +528,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     if (!mirror)
         timer_.mark("lights");
     const bool motion = !mirror && temporalActive_;
-    auto& surfaceShader = motion ? temporal_->material : shader_;
+    auto& surfaceShader = bake ? bake->program : (motion ? temporal_->material : shader_);
     surfaceShader.use();
     probes_.environment(surfaceShader);
     surfaceShader.set("metalRoughMap", 1);
@@ -527,6 +536,13 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     surfaceShader.set("normalMap", 4);
     surfaceShader.set("occlusionMap", 5);
     lights_.apply(surfaceShader);
+    const auto* volume = bake ? bake->previous : activeField_;
+    if (volume)
+        volume->bind(surfaceShader, env);
+    else if (IrradianceField::supported())
+        surfaceShader.set("fieldSettings", Vec4(0));
+    if (bake)
+        surfaceShader.set("fieldRange", bake->range);
     shadows_.apply(surfaceShader);
     surfaceShader.set("noiseVolume", 7);
     if (clouds_)
@@ -568,6 +584,9 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     const auto vp=camera.matrix(float(c.width)/c.height);
     clearFrame();
     gather(c,true); lights_.gather(c.world,textures_);
+    fieldRequested_ = !c.world.environment.irradiance.empty();
+    if (fieldRequested_ && c.world.environment.irradianceBlend > 0)
+        activeField_ = field(c.world.environment.irradiance);
     temporalRequested_ = c.world.environment.temporalAA;
     temporalActive_ = continuous && temporalRequested_ && Temporal::supported();
     horizonActive_ = Horizon::enabled(c.world.environment);
@@ -582,20 +601,7 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
         horizon_.emplace(assets_);
     else if (!horizonActive_ && continuous)
         horizon_.reset();
-    shadows_.prepare(camera,c.world.environment);
-    history_.enable(c.world.environment.shadowCache);
-    timer_.mark("gather");
-    if (shadows_.count() || lights_.shadows()) {
-        glDepthMask(GL_TRUE);
-        glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
-        for (int i = 0; i < shadows_.count(); ++i)
-            drawShadow(shadows_.shadow(i), i);
-        for (int i = 0; i < lights_.shadows(); ++i)
-            drawShadow(lights_.shadow(i), i + 3);
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        checkGL("shadow pass");
-        timer_.mark("shadows");
-    }
+    shadowMaps(c);
     if (pipeline_.reflection) {
         Mat4 mirror(1.f);
         mirror[1].y=-1; mirror[3].y=2*c.world.ocean->height;
@@ -639,6 +645,23 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     renderPass(temporalActive_ ? temporal_->material : shader_, vp, Pass::Transparent);
     timer_.mark("transparent");
     return surface;
+}
+void Stage::shadowMaps(const Context& c) {
+    shadows_.prepare(c.world.camera3d, c.world.environment);
+    history_.enable(c.world.environment.shadowCache);
+    timer_.mark("gather");
+    if (shadows_.count() || lights_.shadows()) {
+        glDepthMask(GL_TRUE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.2f, 1.6f);
+        for (int i = 0; i < shadows_.count(); ++i)
+            drawShadow(shadows_.shadow(i), i);
+        for (int i = 0; i < lights_.shadows(); ++i)
+            drawShadow(lights_.shadow(i), i + 3);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        checkGL("shadow pass");
+        timer_.mark("shadows");
+    }
 }
 int Stage::draw(const Context& c, Viewport viewport, bool continuous) {
     const auto& surface = lightFrame(c, viewport, continuous);
@@ -713,6 +736,7 @@ Json Stage::stats() const {
     lights_.describe(result);
     describePlacements(result);
     result["color"] = pipeline_.color.stats();
+    result["irradiance"] = fieldStats();
     result["shadowCache"] = history_.describe();
     result["horizonOcclusion"] = {{"enabled", horizonActive_},
                                   {"surfaceDraws", surfaceCalls_},

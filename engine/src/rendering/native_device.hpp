@@ -18,7 +18,7 @@ struct NativeDevice {
     static constexpr GLenum computeShader = 0x91B9;
     static constexpr GLenum storage = 0x90D2;
     static constexpr GLbitfield shaderStorageBarrier = 0x2000, bufferUpdateBarrier = 0x0200;
-    bool compute{};
+    bool compute{}, irradiance{};
     int major{}, minor{}, textureSize{}, storageBytes{}, samples{};
     std::string requested;
     Json describe() const;

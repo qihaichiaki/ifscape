@@ -166,6 +166,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "prefetch", "--reports", reports / "prefetch", *parallel),
     )
     yield Check(
+        "irradiance",
+        "tests/visual/irradiance.py",
+        "windows+art",
+        ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
+    )
+    yield Check(
         "horizon",
         "tests/visual/horizon.py",
         "windows+art",
@@ -464,6 +470,11 @@ AREAS = {
     "engine/src/assets/prefetch": "prefetch residency",
     "engine/src/rendering/texture_stream": "prefetch residency",
     "engine/src/rendering/instances": "instances cli.instances",
+    "engine/src/rendering/irradiance": "irradiance cli.irradiance",
+    "engine/src/rendering/bake_field.cpp": "irradiance",
+    "engine/shaders/irradiance.glsl": "irradiance",
+    "toolchain/assets/irradiance": "irradiance cli.irradiance",
+    "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
     "docs/instances.md": "instances cli.instances",

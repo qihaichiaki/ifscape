@@ -7,6 +7,7 @@ namespace ifscape::scene {
 // Only PBR repeat samplers are eligible for cooked DDS uploads.
 template <class F> void mediaIn(const World& world, const F& mark) {
     mark(world.environment.ibl, false);
+    mark(world.environment.irradiance, false);
     mark(world.environment.look, false);
     for (const auto& [id, e] : world.entities()) {
         if (e.light)

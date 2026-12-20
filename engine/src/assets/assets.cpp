@@ -335,7 +335,7 @@ void Assets::trimMedia(const Names& files) {
             return false;
         const auto ext = assetExtension(row.first);
         if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".glb" && ext != ".gltf" && ext != ".bin" &&
-            ext != ".ibl" && ext != ".look" && ext != ".instances")
+            ext != ".ibl" && ext != ".look" && ext != ".instances" && ext != ".irradiance")
             return false;
         release(row.second);
         return true;

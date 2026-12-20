@@ -32,6 +32,7 @@ void loadNativeDevice(GLADloadfunc load, std::string request, bool modern) {
         current.storageBytes = limit(0x90DE); // MAX_SHADER_STORAGE_BLOCK_SIZE
         current.compute = current.dispatch && current.barrier && current.storageBytes >= 16 * 1024 * 1024 &&
                           limit(0x90DA) >= 2 && limit(0x90DB) >= 4 && limit(0x90DD) >= 4;
+        current.irradiance = current.compute && limit(0x90DA) >= 3;
     }
     if (current.requested == "gl43" && !current.compute)
         throw std::runtime_error("The gl43 path requires native OpenGL 4.3 compute and shader storage buffers.");
@@ -39,14 +40,9 @@ void loadNativeDevice(GLADloadfunc load, std::string request, bool modern) {
 }
 
 Json NativeDevice::describe() const {
-    return {{"backend", "OpenGL"},
-            {"path", compute ? "gl43" : "gl33"},
-            {"requested", requested},
-            {"major", major},
-            {"minor", minor},
-            {"maxTextureSize", textureSize},
-            {"maxSamples", samples},
-            {"compute", compute},
-            {"maxStorageBytes", storageBytes}};
+    return {
+        {"backend", "OpenGL"},      {"path", compute ? "gl43" : "gl33"}, {"requested", requested}, {"major", major},
+        {"minor", minor},           {"maxTextureSize", textureSize},     {"maxSamples", samples},  {"compute", compute},
+        {"irradiance", irradiance}, {"maxStorageBytes", storageBytes}};
 }
 } // namespace ifscape::render

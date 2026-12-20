@@ -321,7 +321,7 @@ Json Runtime::observe(const Json& request) {
                 for (const char* key :
                      {"probeVolumes", "localLights", "lightOverflow", "spotShadows", "projectors", "projectorOverflow",
                       "volumeLights", "volumeOverflow", "reflectionDraws", "shadowCache", "clusters", "gridLights",
-                      "lightUploadBytes", "indirectShadows", "indirectOverflow"})
+                      "lightUploadBytes", "indirectShadows", "indirectOverflow", "irradiance"})
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
             }

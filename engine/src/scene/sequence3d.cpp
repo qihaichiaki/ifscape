@@ -138,6 +138,9 @@ Environment blend(const Environment& a,const Environment& b,float t) {
             &E::mistSun,
             &E::iblRotation,
             &E::iblIntensity,
+            &E::irradianceIntensity,
+            &E::irradianceBlend,
+            &E::irradianceBias,
             &E::iblBackground});
     r.direction=direction(a.direction,b.direction,t);
     r.mirrorPoint=glm::mix(a.mirrorPoint,b.mirrorPoint,t);
