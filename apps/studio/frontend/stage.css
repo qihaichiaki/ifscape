@@ -138,6 +138,29 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .field-tabs{margin:12px 0 10px;background:#151a20;padding:3px;border-radius:5px}
 .field-tabs button{flex:1;color:var(--muted);padding-inline:3px;white-space:nowrap}
 .field-tabs button[aria-pressed=true]{background:#294443;color:var(--mint)}
+#lightFrame.caust-pick{cursor:crosshair}
+#lightFrame.caust-active #lightWipe input{top:calc(85% - 19px)}
+#pixelCard [data-pixel-sun]{margin:0 0 4px;width:100%;color:var(--gold)}
+#caustics .caust-tools{display:flex;gap:5px}
+#caustics .caust-tools button{flex:1;min-width:0;white-space:nowrap;padding-inline:4px}
+#caustics button{background:#323b45}
+#caustics #caustAim{width:100%;color:var(--gold);margin:0 0 6px}
+#caustics button:is([aria-pressed=true],.on){background:#29554f;color:var(--mint);border-color:var(--mint2)}
+#caustics .warning{color:var(--gold)}
+#caustHint,#caustStats{color:var(--mint);font-size:12px;line-height:1.55;padding:7px 0}
+#caustStats{padding:6px 10px;border:1px solid #35434d;border-radius:4px;background:#151a20}
+#caustProbe{display:flex;align-items:center;gap:8px;margin:8px 0}
+#caustProbe button{white-space:nowrap}
+#caustProbe output{white-space:pre-line;line-height:1.6;font-size:11px;font-variant-numeric:tabular-nums}
+.caust-at,.caust-value{display:grid;grid-template-columns:61px 1fr 79px;gap:5px;align-items:center;min-height:32px;color:#bcc7d5}
+.caust-at{grid-template-columns:61px repeat(3,minmax(0,1fr))}
+.caust-at label{display:flex;align-items:center;gap:3px;font:11px var(--mono)}
+#caustParams input,#caustParams select{width:100%;height:25px;min-width:0}
+#caustParams input[type=number]{appearance:textfield;padding-inline:4px}
+#caustParams input::-webkit-inner-spin-button{appearance:none}
+#caustics .hint{margin-block:6px}
+#caustDelta canvas{display:block;max-width:100%;margin:9px auto 0;border:1px solid #343a43}
+#caustDelta p{text-align:center}
 .field-controls{justify-content:space-between;margin:7px 0}
 label.field-controls:has(#fieldShow){justify-content:flex-start}
 #fieldFrame{background:#31363e;border-color:var(--hair)}
