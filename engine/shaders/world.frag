@@ -54,6 +54,19 @@ out vec4 frag;
 #include "lighting.glsl"
 #include "atmosphere.glsl"
 #include "lod.glsl"
+#ifdef IFSCAPE_GPU_GRID
+uniform int fadeSamples;
+// Split coverage within a pixel before dithering its fractional remainder.
+// Rotating the first tap decorrelates coverage from foliage alpha-to-coverage.
+int fadeMask(float weight,uvec2 pixel) {
+    if (weight>=1.0) return -1;
+    float fraction=weight*float(fadeSamples);
+    int taken=int(fraction)+int(fract(fraction)>coverageThreshold(pixel));
+    int bits=(1<<taken)-1;
+    int shift=int((pixel.x+3u*pixel.y)%uint(fadeSamples));
+    return (bits<<shift)|(bits>>(fadeSamples-shift));
+}
+#endif
 #include "probes.glsl"
 
 vec3 linearColor(vec3 c) {
@@ -139,8 +152,20 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     return direct+indirect*ao;
 }
 void main() {
-    if (dot(clipPlane,vec4(world,1))<0.0 || !lodVisible()) discard;
-    if (!nearVisible(eye,world,nearFade)) discard;
+    if (dot(clipPlane,vec4(world,1))<0.0) discard;
+#ifdef IFSCAPE_GPU_GRID
+    gl_SampleMask[0]=-1;
+    if (fadeSamples>1) {
+        uvec2 pixel=uvec2(gl_FragCoord.xy);
+        int mask=fadeMask(abs(lodWeight),pixel);
+        if (lodWeight<0.0) mask=~mask;
+        if (nearFade>0.0)
+            mask&=fadeMask(smoothstep(.5,1.0,distance(eye,world)/nearFade),pixel.yx+uvec2(1u,0u));
+        if ((mask&((1<<fadeSamples)-1))==0) discard;
+        gl_SampleMask[0]=mask;
+    } else
+#endif
+    if (!lodVisible() || !nearVisible(eye,world,nearFade)) discard;
     vec4 texel=texture(albedoMap,uv);
     float alpha=texel.a*factor.a*vertex.a;
     if (coverage) {
@@ -156,6 +181,14 @@ void main() {
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
     frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode||coverage?alpha:1.0);
 #ifdef IFSCAPE_MOTION
-    if (writeMotion) motionVector();
+    if (writeMotion) {
+        motionVector();
+        // View depth is positive. Borrow its sign for the resolve only where
+        // a fractional coverage tap still had to be spatially distributed.
+        float leftover=fract(abs(lodWeight)*float(fadeSamples));
+        if (fadeSamples>1 && (min(leftover,1.0-leftover)>.001 ||
+                              (nearFade>0.0 && distance(eye,world)<nearFade)))
+            velocity.w=-velocity.w;
+    }
 #endif
 }
