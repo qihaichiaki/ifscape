@@ -49,6 +49,7 @@ def create(page, run, game, reports):
     page.wait_for_selector("#actorCreate")
     require(not (game.path / ENTRY).exists(), "Fitting wrote to the project")
     require("Walk" in page.locator("#actorReport").inner_text(), "Missing measured gait")
+    require("spine_01" in page.locator("#actorReport").inner_text(), "Missing upper-body root")
     shot(page, reports / "actor-fit.png")
     page.click("#actorCreate")
     page.wait_for_selector("#actorTry", timeout=45000)

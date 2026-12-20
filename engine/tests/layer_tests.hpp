@@ -9,6 +9,7 @@ void layerTests() {
     rig.nodes[0].parent=rig.nodes[4].parent=1;
     rig.nodes[0].translation={0,0,1};
     rig.nodes[1].parent=rig.nodes[2].parent=3;
+    rig.parents = {1, 3, 3, -1, 1};
     rig.nodes[1].translation={0,1,0};
     rig.skins.push_back({{0,1},{Mat4(1),Mat4(1)}});
     const auto track = [&](const char* clip, size_t i, Track::Channel channel, Vec4 a, Vec4 b) {
@@ -42,6 +43,16 @@ void layerTests() {
     const auto close=[](Vec3 a,Vec3 b){return glm::length(a-b)<.00002f;};
     check(close(at(0),{2,2,0}) && close(at(2),{1,0,0}) && close(at(4),{3,2,0}),
           "layer inherits parent rotation, preserves unkeyed translation, legs and excluded branch");
+    rig.ambiguous.insert(1);
+    rejects([&] { rig.evaluate(mesh); }, "a duplicate layer root needs an explicit node index");
+    layer.root = "#1";
+    layer.exclude = {"#4"};
+    check(close(at(0), {2, 2, 0}) && close(at(4), {3, 2, 0}), "indexed root and excluded child");
+    layer.exclude = {"#5"};
+    rejects([&] { rig.evaluate(mesh); }, "mask index outside the default scene");
+    rig.ambiguous.clear();
+    layer.root = "spine";
+    layer.exclude = {"scarf"};
     layer.modelSpaceRotation=true;
     check(close(at(0),{0,2,2}) && close(at(2),{1,0,0}) && close(at(4),{0,2,3}),
           "mask root compensates animated parent without moving foot");

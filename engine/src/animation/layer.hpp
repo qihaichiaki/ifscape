@@ -17,17 +17,12 @@ struct Mask {
         : branches(scratch), root(rig.nodes.size()) {
         branches.assign(root, Unknown);
         layer.validate();
-        const auto find=[&](const std::string& name) {
-            auto found=rig.nodeNames.find(name);
-            if (found==rig.nodeNames.end()) throw std::invalid_argument(file+": missing animation node "+name);
-            return found->second;
-        };
         if (!layer.root.empty()) {
-            root=find(layer.root);
+            root = rig.resolve(layer.root, file);
             branches.at(root)=Inside;
         }
         for (const auto& name:layer.exclude) {
-            auto& branch=branches.at(find(name));
+            auto& branch = branches.at(rig.resolve(name, file));
             if (branch!=Unknown) throw std::invalid_argument(file+": duplicated animation branch "+name);
             branch=Excluded;
         }
