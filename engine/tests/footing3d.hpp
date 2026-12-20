@@ -157,6 +157,24 @@ void footing3DTests() {
     const auto pitched = target();
     fit.solve(Mat4(1), std::span(&swing, 1), risingPlane, moving);
     check(near(target(), pitched), "a continuous slope cannot act as an upcoming riser");
+    {
+        const auto closeRiser = [](Vec2 p) -> std::optional<float> { return p.y > .209f ? .15f : 0.f; };
+        fit.solve(Mat4(1), std::span(&swing, 1), closeRiser, moving);
+        check(target().y > swing.joint.y + .08f, "retain clearance for a riser just beyond the shoe");
+
+        auto returning = boot;
+        returning.align = returning.plant = 1;
+        const auto slope = [](Vec2 p) -> std::optional<float> { return -.02f - .4f * p.y; };
+        const auto uphill = [&](float velocity) {
+            Footing3D stance;
+            FootingTuning3D tuning;
+            tuning.velocity.z = velocity;
+            stance.solve(Mat4(1), std::span(&returning, 1), slope, tuning);
+            check(stance.constraints.size() == 2, "the inclined shoe needs alignment and reach");
+            return stance.constraints.back().target;
+        };
+        check(near(uphill(-.32f), uphill(0)), "a higher heel on the same plane cannot lift the planted ball");
+    }
 
     auto roll = boot;
     roll.heel.y = .17f;
