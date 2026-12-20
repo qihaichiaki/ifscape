@@ -29,6 +29,7 @@ def dispatch(args):
     if len(" ".join(args.words)) > 256 or len(args.detail or "") > 128:
         raise Problem("usage", "Use at most 256 search characters or a 128-character guide id.")
 
+    from apps.cli.app import _parse, parser
     from toolchain.reference.search import answer
 
-    return answer(args)
+    return answer(args, parser_factory=parser, parse_argv=_parse)

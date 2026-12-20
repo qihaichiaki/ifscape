@@ -34,7 +34,7 @@ def encode(doc):
     return (json.dumps(doc, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
-def build():
+def build(parser_factory):
     from .examples import markdown, starter
     from .scene import fields
     from .symbols import commands, lua
@@ -52,7 +52,7 @@ def build():
     for folder in ("apps/cli", "toolchain/reference"):
         for path in _paths(folder, "*.py"):
             read(path)
-    items = dict(commands())
+    items = dict(commands(parser_factory()))
     items.update(lua(read))
     items.update(fields(read))
     excerpts = {}
@@ -73,20 +73,20 @@ def build():
     return {"format": FORMAT, "version": VERSION, "inputs": inputs, "items": items, "excerpts": excerpts}
 
 
-def bundle():
+def bundle(parser_factory):
     """Called only by the packager's isolated, staged Python runtime."""
     if not _safe("Studio.json").is_file():
         raise Problem("guide_drift", "Generate the guide only in a newly extracted workbench.")
-    payload = encode(build())
+    payload = encode(build(parser_factory))
     with _safe(INDEX).open("xb") as output:
         output.write(payload)
 
 
-def load(check=False):
+def load(parser_factory, *, check=False):
     kit = ROOT.parent
     installed = ROOT.name == "Engine" and (kit / "Ifscape.Cli.exe").is_file()
     if not installed:
-        return build(), None
+        return build(parser_factory), None
     try:
         package = read_object(kit / "package.json")
         raw = _safe(INDEX).read_bytes()
@@ -103,7 +103,7 @@ def load(check=False):
     except (KeyError, TypeError, OSError, Problem, ValueError) as exc:
         raise Problem("guide_drift", f"离线参考与工作包不匹配，请在新目录解压完整工作包。{exc}", file=INDEX) from exc
     if check:
-        current = build()
+        current = build(parser_factory)
         if current != data:
             files = sorted(
                 k

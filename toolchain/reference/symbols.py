@@ -14,9 +14,7 @@ import re
 from toolchain.projects.project import ROOT, Problem
 
 
-def commands():
-    from apps.cli.app import parser
-
+def commands(root):
     def visit(node, path, description=""):
         branches = next((a for a in node._actions if isinstance(a, argparse._SubParsersAction)), None)
         if path:
@@ -54,7 +52,7 @@ def commands():
             for name, sub in branches.choices.items():
                 yield from visit(sub, [*path, name], descriptions.get(name))
 
-    yield from visit(parser(), [])
+    yield from visit(root, [])
 
 
 SCRIPT = "engine/src/scripting/script.cpp"

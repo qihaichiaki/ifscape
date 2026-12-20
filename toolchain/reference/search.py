@@ -135,8 +135,8 @@ def rank(items, query, kind):
     return [key for _, key in sorted(scored)]
 
 
-def answer(args):
-    data, package = catalog.load(args.check)
+def answer(args, *, parser_factory, parse_argv):
+    data, package = catalog.load(parser_factory, check=args.check)
     items = data["items"]
     base = {"version": VERSION, "mode": "workshop" if package else "source"}
     if args.check:
@@ -167,7 +167,7 @@ def answer(args):
     if args.project:
         from .context import describe
 
-        base["project"] = describe(args.project, args.target, players, base.get("item"), bool(package))
+        base["project"] = describe(args.project, args.target, players, base.get("item"), bool(package), parse_argv)
         if base["project"]["route"] == "compiler":
             doctor += "-cpp"
     base["checkTarget"] = f"hub doctor --require {doctor}"

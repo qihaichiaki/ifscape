@@ -74,7 +74,7 @@ class StudioComponentTests(unittest.TestCase):
             self.assertEqual(build.assemble()["sha256"], delivery[export.STUDIO + ".zip"])
 
     def test_workbench_startup_guide_matches_sdk_mode(self):
-        from apps.hub.package import startup_guide
+        from apps.hub.package import check_guide_links, startup_guide
 
         for standalone, mode in ((False, "本机共享"), (True, "工作包自带")):
             with self.subTest(standalone=standalone):
@@ -89,13 +89,23 @@ class StudioComponentTests(unittest.TestCase):
                     "paths migrate",
                     "hub export $game",
                     "Runtime\\python.exe",
+                    "](Runtime/LICENSE.txt)",
+                    "](Engine/docs/build.md#",
+                    "](Engine/templates/locomotion/PLAY.md)",
                     "CMake",
                     "Ninja",
                 ):
                     self.assertIn(term, guide)
+                self.assertNotIn("](../../", guide)
         guide = startup_guide(self.commit, standalone=False, lua_only=True, platforms=["web"])
         self.assertIn("Web 工作台", guide)
         self.assertIn("--target web", guide)
+        (self.root / "Engine").mkdir()
+        (self.root / "Engine/help.md").touch()
+        check_guide_links(self.root, "[help](Engine/help.md#intro)")
+        for link in ("../Engine/help.md", "Engine/%2e%2e/Engine/help.md", "Engine/missing.md"):
+            with self.assertRaisesRegex(ValueError, "Missing workbench guide file"):
+                check_guide_links(self.root, f"[bad]({link})")
 
     @unittest.skipUnless(sys.implementation.cache_tag == "cpython-314", "For the Windows workbench runtime")
     def test_launch_bytecode_is_relocatable_and_checks_the_source_even_with_original_timestamp(self):

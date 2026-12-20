@@ -64,10 +64,8 @@ def _calls(project, rules, name):
     return result
 
 
-def _argv(example, project, workshop):
+def _argv(example, project, workshop, parse_argv):
     """Bind one path token in a simple invocation. No shell or script expansion."""
-    from apps.cli.app import _parse
-
     prefix = ".\\Ifscape.Cli.exe " if workshop else "python ifscape.py "
     code = example.get("code", "")
     if not code.startswith(prefix):
@@ -79,7 +77,7 @@ def _argv(example, project, workshop):
         return
     words[indices[0]] = str(project.path)
     try:
-        parsed = _parse(words)
+        parsed = parse_argv(words)
     except (Problem, ValueError):
         return
     if str(project.path) not in (getattr(parsed, "project", None), getattr(parsed, "directory", None)):
@@ -89,7 +87,7 @@ def _argv(example, project, workshop):
         example["argv"] = command + words
 
 
-def describe(path, target, players, item, workshop):
+def describe(path, target, players, item, workshop, parse_argv):
     rules = policy()
     project = Project.load(str(Path(path).absolute()), rules=rules)
     game = project.game
@@ -112,5 +110,5 @@ def describe(path, target, players, item, workshop):
     if item and item["id"].startswith("lua:") and item["id"] != "lua:context" and lua:
         output["directCalls"] = _calls(project, rules, item["id"][4:])
     if item and item["id"] in {"cli:build", "cli:validate", "cli:test", "cli:benchmark", "cli:studio open"}:
-        _argv(item.get("example", {}), project, workshop)
+        _argv(item.get("example", {}), project, workshop, parse_argv)
     return output
