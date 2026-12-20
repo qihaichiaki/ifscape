@@ -19,6 +19,12 @@ W, H = 801, 448
 SCRIPT = """
 return {
     update=function(c)
+        if c.config.slice then
+            local depth=({80,700,1120,1800,3200,6400,15300})[c.frame]
+            if depth then c.set("screen",{position={0,100,-depth-.5}})
+            else c.set("screen",{visible=false}) end
+            return
+        end
         if c.frame==1 then c.environment({clouds=0}) end
         if c.frame==2 then c.environment({clouds=.61,cloudSpeed=0}) end
         if c.frame==120 then
@@ -44,6 +50,7 @@ def fixture(root):
             width=W,
             height=H,
             scene="scenes/horizon.json",
+            config=dict(slice=False),
             script="assets/scripts/main.lua",
         ),
     )
@@ -69,6 +76,18 @@ def fixture(root):
     write_json(
         root / "scenes/horizon.json", dict(name="horizon", camera3d=camera, environment=sky, ocean=ocean, entities=[])
     )
+    # A black unlit screen retreats into and through the cloud bank.
+    # With no other source of light, each pixel records only the part
+    # of the cloud that is actually in front of it.
+    screen = dict(
+        id="screen",
+        position=[0, 100, -80.5],
+        scale=[62000, 62000, 1],
+        mesh=dict(model="@cube", color="#000000", unlit=True),
+    )
+    volume = dict(sky, clouds=0.68, cloudSpeed=0, fogStart=20000, fogEnd=24000)
+    view = dict(eye=[0, 100, 0], target=[0, 100.165, -1], near=0.2, far=26000, fov=55)
+    write_json(root / "scenes/slice.json", dict(name="slice", camera3d=view, environment=volume, entities=[screen]))
     sky.update(ambient="#000000", sun="#ffffff", direction=[0, 1, 0], shadows=True, shadowSoftness=0, intensity=1)
     camera.update(eye=[0, 420, 0], target=[0, 0, 0], up=[0, 0, -1], height=1500, ortho=True)
     land = dict(
@@ -104,7 +123,7 @@ def run(work, reports, jobs):
             info = s["state"]["resources"]["gpu"]["stage"]["clouds"]
             require(info["enabled"] == (f != 1) and (info["bytes"] > 0) == (f != 1), info)
             require((info["shadowSize"] > 0) == (name == "hill" and f != 1), info)
-            require((info["waterSteps"] > 0) == (name == "horizon" and f != 1), info)
+            require((info["waterWidth"] > 0) == (name == "horizon" and f != 1), info)
             with Image.open(folder / f"f{f}.png") as img:
                 shots.append(np.asarray(img.convert("RGB"), dtype=float)[..., 0])
         return shots
@@ -145,6 +164,22 @@ def run(work, reports, jobs):
         "shadow strength",
     )
     require(error(wind, rest) > 0.4, "stationary shadow")
+
+    steps = [dict(op="set", path="/config/slice", value=True)]
+    for frame in range(1, 9):
+        steps.extend([dict(op="advance", frames=1), dict(op="capture", name=f"z{frame}", gameOnly=True)])
+    folder = reports / "slice"
+    script = dict(scene="scenes/slice.json", windowsRenderer="d3d12", steps=steps)
+    report = execute(p, "windows", binary, script, folder, render=True, timeout=120)
+    require(report["ok"] and not any(report["released"].values()), report.get("errors"))
+    layers = []
+    for frame in range(1, 9):
+        with Image.open(folder / f"z{frame}.png") as img:
+            layers.append(np.asarray(img.convert("L"), dtype=float))
+    averages = [image.mean() for image in layers]
+    print("cloud depth", np.round(averages, 2), flush=True)
+    require(not layers[0].any() and min(np.diff(averages[:-1])) > 1, averages)
+    require(averages[-1] > 40 and error(*layers[-2:]) < 0.15, "cloud clipping at distant geometry")
 
 
 if __name__ == "__main__":
