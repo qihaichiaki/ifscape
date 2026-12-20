@@ -210,6 +210,38 @@ void incline(Fit& fit, const FootPose3D& f, const FootingTuning3D& tuning, const
     support = glm::mix(support, centre.y, weight);
 }
 
+// A descending step can leave the ball and toe over empty space while the
+// heel still supports the body. Track the rim on both edges of the boot.
+// Keep the conservative whole-sole bound on holes or uneven treads.
+std::optional<float> heelSupport(const Surface& surface, const FootPose3D& f, const Vec3& shift,
+                                 const std::array<Vec3, 6>& samples, float high, float low, float required) {
+    if (f.plant <= 0 || high - low < .035f || f.heel.y <= f.ball.y)
+        return {};
+    for (size_t i = 0; i < samples.size(); ++i)
+        if (std::abs(samples[i].y - (i < 2 ? high : low)) > .004f)
+            return {};
+    for (float side : {-1.f, 1.f}) {
+        const auto heel = f.heel + shift + f.side * (.65f * side);
+        const auto ball = f.ball + shift + f.side * side;
+        float a = 0, b = 1;
+        for (int i = 0; i < 5; ++i) {
+            const float t = (a + b) * .5f;
+            const auto height = surface.sample(flat(glm::mix(heel, ball, t)));
+            if (!height)
+                return {};
+            if (std::abs(*height - high) < .004f)
+                a = t;
+            else if (std::abs(*height - low) < .004f)
+                b = t;
+            else
+                return {};
+        }
+        // Use the far side of the last bracket to stay clear of the lip.
+        required = std::max(required, high - glm::mix(heel.y, ball.y, b));
+    }
+    return required;
+}
+
 Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, const Mat4& inverse,
               std::span<const FootLock3D> locks) {
     if (f.ankle.empty() || !finite(f.hip) || !finite(f.knee) || !finite(f.joint) ||
@@ -233,7 +265,7 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
             const Vec3 p=centre+fit.shift+f.side*(sign*width);
             if (const auto height=surface.sample(flat(p))) {
                 fit.hit=true;
-                if (f.align > 0)
+                if (f.align > 0 || f.plant > 0)
                     samples[count++] = {p.x, *height, p.z};
                 if (*height>highest || (*height==highest && p.y<high.y)) high=p;
                 if (*height<lowest || (*height==lowest && p.y<low.y)) low=p;
@@ -248,6 +280,7 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
     probe(f.ball,1);
     probe(f.tip,.46f);
     if (!fit.hit) return fit;
+    std::optional<float> rim;
     if (highest-lowest>.015f) {
         // A pitched sole may meet a sharp stair edge anywhere under the shoe.
         // Continuous ramps keep the individual heel and toe clearances.
@@ -255,11 +288,13 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
         if (!middle)
             count = 0;
         else if (std::abs(*middle - .5f * (highest + lowest)) > .008f) {
+            if (count == samples.size())
+                rim = heelSupport(surface, f, fit.shift, samples, highest, lowest, penetration);
             penetration=std::max(penetration,highest-sole);
             count = 0;
         }
     }
-    if (count == samples.size() && highest - lowest > .001f)
+    if (f.align > 0 && count == samples.size() && highest - lowest > .001f)
         incline(fit, f, t, samples, model, inverse, penetration, highest);
     const float swing=f.stride?std::sin(std::numbers::pi_v<float>*f.stride->swing):0;
     if (swing>.04f) {
@@ -276,10 +311,17 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
             if (envelope>highest) penetration=std::max(penetration,envelope-sole);
         }
     }
-    fit.influence=1-glm::smoothstep(.005f,.073f,sole-surface.floor);
+    const float height = sole - surface.floor;
+    fit.influence = 1 - glm::smoothstep(.005f, .073f, height);
     fit.influence*=1-std::max(0.f,swing);
-    // Preserve authored toe roll and clearance on the recovery stroke.
-    const float desired=std::max(penetration,(highest-surface.floor)*fit.influence);
+    // A lifted toe behind a downhill runner can be moving fast enough to
+    // drag across the rising ground. Preserve some authored swing height
+    // above that surface, fading out at stance and on nearly level ground.
+    const float rise = highest - surface.floor;
+    const float clearance = .056f * glm::smoothstep(.034f, .120f, height) * glm::smoothstep(.010f, .080f, rise);
+    float desired = std::max(penetration + clearance, rise * fit.influence);
+    if (rim)
+        desired = glm::mix(desired, *rim, f.plant);
     fit.requested = std::min(t.maxLift, desired + fit.pivot.y);
     fit.pivot.y = 0;
     // Solve intersection with the straight leg's sphere in model space.
