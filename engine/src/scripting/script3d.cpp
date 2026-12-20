@@ -281,8 +281,10 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (!locks.is_object() || locks.size() > 16)
             throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
         for (const auto& [ankle, lock] : locks.items()) {
-            fields(lock, {"position", "shift"});
+            fields(lock, {"position", "shift", "heel"});
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
+            if (lock.contains("heel"))
+                fit.locks.back().heel = xz(lock.at("heel"));
         }
     }
     if (options.contains("support")) {
@@ -294,9 +296,12 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     auto constraints=Json::array();
     for (const auto& control:fit.constraints) constraints.push_back(scene::snapshot(control));
     Json result = {{"drop", fit.drop}, {"placed", fit.placed}, {"constraints", std::move(constraints)}};
-    for (const auto& lock : fit.locks)
-        result["locks"][lock.ankle] = {{"position", {lock.position.x, lock.position.y}},
-                                       {"shift", {lock.shift.x, lock.shift.y}}};
+    for (const auto& lock : fit.locks) {
+        auto& record = result["locks"][lock.ankle];
+        record = {{"position", {lock.position.x, lock.position.y}}, {"shift", {lock.shift.x, lock.shift.y}}};
+        if (lock.heel)
+            record["heel"] = {lock.heel->x, lock.heel->y};
+    }
     return result;
 }
 Json contactFit(const Context& c, const std::string& id, const Json& contacts, const Json& options) {
