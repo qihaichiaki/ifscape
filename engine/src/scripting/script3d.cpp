@@ -47,19 +47,16 @@ Json ray(const Context& c,Vec2 pixel) {
     auto r=cameraRay(c.world.camera3d,pixel,Vec2(c.width,c.height));
     return {{"origin",vec(r.origin)},{"direction",vec(r.direction)}};
 }
-Json raycast(const Context& c,Vec3 origin,Vec3 direction,float range,const std::string& ignore,uint16_t mask) {
-    const auto hit=c.raycast(origin,direction,range,ignore,mask);
-    if (!hit) return nullptr;
-    Json result = {
-        {"id", hit->id}, {"point", vec(hit->point)}, {"normal", vec(hit->normal)}, {"distance", hit->distance}};
-    if (hit->triangle >= 0) {
-        result["triangle"] = hit->triangle;
-        result["material"] = hit->material;
-        layers(result, hit->surface);
+namespace {
+Json raySurface(const Hit& hit) {
+    Json result = {{"id", hit.id}, {"point", vec(hit.point)}, {"normal", vec(hit.normal)}, {"distance", hit.distance}};
+    if (hit.triangle >= 0) {
+        result["triangle"] = hit.triangle;
+        result["material"] = hit.material;
+        layers(result, hit.surface);
     }
     return result;
 }
-namespace {
 void fields(const Json& value,std::initializer_list<std::string_view> names) {
     if (!value.is_object()) throw std::invalid_argument("expected a 3D options table");
     for (const auto& [key,v]:value.items())
@@ -112,6 +109,10 @@ Json surface(const ShapeHit3D& hit) {
 }
 } // namespace
 
+Json raycast(const Context& c, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask) {
+    const auto hit = c.raycast(origin, direction, range, ignore, mask);
+    return hit ? raySurface(*hit) : Json(nullptr);
+}
 Json contact(const Json& a,const Json& a1,const Json& b,const Json& b1) {
     const auto target=capsule(b);
     const auto hit=contact3D(capsule(a),capsule(a1),target,b1.is_null()?target:capsule(b1));
@@ -222,6 +223,41 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     }
     return out;
 }
+namespace {
+Foot3D sole(const Json& data) {
+    fields(data, {"hip", "knee", "ankle", "toe", "heel", "ball", "tip", "halfWidth", "stride", "plant", "align",
+                  "clearance"});
+    Foot3D foot;
+    foot.ankle = data.at("ankle").get<std::string>();
+    foot.toe = data.value("toe", "");
+    if (data.contains("heel"))
+        foot.heel = point(data.at("heel"));
+    if (data.contains("ball"))
+        foot.ball = point(data.at("ball"));
+    if (data.contains("tip"))
+        foot.tip = point(data.at("tip"));
+    return foot;
+}
+} // namespace
+
+Json footContact(const Context& c, const std::string& id, const Json& foot, const Json& options) {
+    fields(options, {"above", "below", "slope", "mask"});
+    FootContactQuery3D query;
+    query.above = number(options, "above", query.above);
+    query.below = number(options, "below", query.below);
+    query.slope = number(options, "slope", query.slope);
+    query.mask = mask(options);
+    const auto contact = sole(foot).contact(c, id, query);
+    if (!contact)
+        return nullptr;
+    auto result = raySurface(contact->hit);
+    result["probe"] = std::string(contact->probe);
+    result["sole"] = vec(contact->sole);
+    result["localPoint"] = vec(contact->localPoint);
+    result["gap"] = contact->gap;
+    return result;
+}
+
 Json footing(const Context& c,const std::string& id,const Json& feet,const Json& options) {
     if (!feet.is_array() || feet.empty() || feet.size()>16)
         throw std::invalid_argument("expected 1..16 foot definitions");
@@ -253,16 +289,10 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     std::array<Foot3D,16> legs;
     size_t n=0;
     for (const auto& data:feet) {
-        fields(data, {"hip", "knee", "ankle", "toe", "heel", "ball", "tip", "halfWidth", "stride", "plant", "align",
-                      "clearance"});
         auto& foot=legs[n++];
+        foot = sole(data);
         foot.hip=data.at("hip").get<std::string>();
         foot.knee=data.at("knee").get<std::string>();
-        foot.ankle=data.at("ankle").get<std::string>();
-        foot.toe=data.value("toe","");
-        if (data.contains("heel")) foot.heel=point(data.at("heel"));
-        if (data.contains("ball")) foot.ball=point(data.at("ball"));
-        if (data.contains("tip")) foot.tip=point(data.at("tip"));
         foot.halfWidth=number(data,"halfWidth",foot.halfWidth);
         foot.clearance = number(data, "clearance", foot.clearance);
         foot.plant = number(data, "plant", 0);

@@ -266,6 +266,7 @@ local function walking(c,s,i)
             r.lift,r.sink=-1000,1000
             r.short,r.left,r.right=0,0,0
             r.flips,r.gap,r.minGap=0,-1000,1000
+            if id=="locked" then r.steps={} end
             s[id]=r
         end
     end
@@ -276,7 +277,17 @@ local function walking(c,s,i)
         c.set(id,{position={x,s.grade*s.z,s.z}})
         q.pose=r.pose
         local f=c.motionMatch3D(id,"assets/moves.match.json",q,{output="full"})
-        if n==3 then ground(c,id,s.feet,f,x,s.z) end
+        if n==3 then
+            ground(c,id,s.feet,f,x,s.z)
+            for _,event in ipairs(f.events) do
+                if event.name=="step" then
+                    local foot=feet[event.tag==feet[1].toe and 1 or 2]
+                    assert(event.tag==foot.toe)
+                    local hit=c.footContact3D(id,foot)
+                    r.steps[#r.steps+1]={tick=c.frame,tag=event.tag,contact=hit}
+                end
+            end
+        end
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
         if slow or reverse or native or (i>=58 and i<100) then

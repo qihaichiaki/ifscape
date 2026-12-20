@@ -5,14 +5,18 @@ import math
 from pathlib import Path
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.cli.test_root_motion import MODEL, variant
 from tests.support.cli import cli
 from tests.support.host import require
+from toolchain.assets.terrain import plan, publish
 from toolchain.paths import ROOT
-from toolchain.projects.project import read_object, write_json
+from toolchain.projects.project import Project, read_object, write_json
+
+from PIL import Image
 
 SAMPLE = ROOT / "templates/locomotion"
 RIDE = """
@@ -26,8 +30,86 @@ return {update=function(c)
     local step=t>4 and .01 or 0
     local a=math.rad(yaw)
     c.set("actor",{position={at+step*math.cos(a),0,-step*math.sin(a)},rotation={0,yaw,0}})
+end,afterPhysics=function(c)
+    local foot=c.entity("actor").properties.locomotion.feet[1]
+    local hit=c.footContact3D("actor",foot,{mask=1})
+    assert(hit and hit.id=="floor" and math.abs(hit.gap)<.035)
+    c.state.deck=c.state.deck or hit.localPoint
+    local carried=c.worldPoint(hit.id,c.state.deck)
+    local x,z=carried[1]-hit.point[1],carried[3]-hit.point[3]
+    local step=c.frame>4 and .01 or 0
+    assert(math.abs(math.sqrt(x*x+z*z)-step)<.0001)
 end}
 """
+SURFACES = """
+local feet
+return {
+start=function(c)
+    feet=c.entity("actor").properties.locomotion.feet
+    c.state.steps={}
+end,
+update=function(c)
+    c.set("actor",{position={0,0,(c.frame-121)*.98172/60},rotation={0,0,0}})
+end,
+afterPhysics=function(c)
+    local events=c.motionMatch3D("actor","assets/forward.match.json",{velocity={0,.98172}},{output="events"})
+    for _,event in ipairs(events) do
+        assert(event.name=="step")
+        local foot=feet[event.tag==feet[1].toe and 1 or 2]
+        local hit=c.footContact3D("actor",foot,{mask=2})
+        assert(hit and hit.triangle>=0 and hit.material=="terrain")
+        assert(hit.normal[2]>.99 and hit.layers[hit.surface]>=.5)
+        assert(c.footContact3D("actor",foot,{mask=1})==nil)
+        table.insert(c.state.steps,hit)
+    end
+end}
+"""
+
+
+def surfaces(root):
+    """Walk over two materials on one collider, querying the shoe only on the event frame."""
+    shutil.copytree(SAMPLE, root, dirs_exist_ok=True)
+    src = root / "art/ground"
+    src.mkdir()
+    Image.new("I;16", (17, 17)).save(src / "height.png")
+    Image.new("RGB", (16, 16), (110, 68, 23)).save(src / "mud.png")
+    Image.new("RGB", (16, 16), (85, 90, 96)).save(src / "rock.png")
+    mask = Image.new("L", (17, 17))
+    mask.paste(255, (0, 8, 17, 17))
+    mask.save(src / "mask.png")
+    value = dict(
+        height="height.png",
+        size=[8, 1, 8],
+        origin=[-4, 0, -4],
+        tile=16,
+        atlas=128,
+        category=2,
+        layers=[
+            dict(name="mud", albedo="mud.png", repeat=1),
+            dict(name="rock", albedo="rock.png", mask="mask.png", repeat=1),
+        ],
+    )
+    scene = read_object(root / "scenes/main.json")
+    scene["entities"] = [e for e in scene["entities"] if e["id"] == "actor"]
+    write_json(root / "scenes/main.json", scene)
+    draft = plan(
+        Project.load(str(root)), "art/ground/surface.json", value, scene="scenes/main.json", out="scenes/ground"
+    )
+    game = read_object(root / "game.json")
+    game["config"]["motion"]["mask"] = value["category"]
+    game["scene"] = publish(draft, write_recipe=True)["entry"]
+    write_json(root / "game.json", game)
+    cli(
+        "asset",
+        "motion-index",
+        root,
+        "--actor",
+        "assets/actor.prefab.json",
+        "--out",
+        root / "assets/forward.match.json",
+    )
+    (root / "assets/scripts/main.lua").write_text(SURFACES, encoding="utf-8")
+    write_json(root / "tests/walk.json", {"steps": [{"op": "advance", "frames": 240}]})
 
 
 def run(work, reports, jobs):
@@ -164,7 +246,17 @@ def run(work, reports, jobs):
     require(gpu["device"]["path"] == "gl43" and gpu["stage"]["indirectShadows"] >= 2, gpu)
     joints = full["trace"]["rows"][0]["pose"]["joints"]
     require(math.dist(joints[a]["local"], joints[b]["local"]) > 0.2, case)
-    print("Measured 9 footfalls, reset and transitions, 2 live samples and a rotating deck", slide)
+    with TemporaryDirectory(dir=work) as trial:
+        surfaces(Path(trial))
+        _, full = inspect(Path(trial), "walk.json", "surfaces", "--pose", "actor")
+        steps = full["final"]["state"]["steps"]
+        require(len(steps) == full["pose"]["markerNear"] == full["pose"]["markerCount"] >= 5, steps)
+        require(len({hit["id"] for hit in steps}) == 1 and {hit["surface"] for hit in steps} == {"mud", "rock"}, steps)
+        for hit in steps:
+            z = hit["point"][2]
+            if abs(z) > 0.6:
+                require(hit["layers"]["mud" if z < 0 else "rock"] > 0.99, hit)
+    print("Measured 9 footfalls, reset and transitions, 2 live samples, a rotating deck and 2 terrain surfaces", slide)
 
 
 if __name__ == "__main__":

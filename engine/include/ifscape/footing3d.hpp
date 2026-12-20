@@ -24,6 +24,20 @@ struct FootPose3D {
     float clearance = 0;     // minimum vertical gap above the sampled surface, world units
 };
 
+// A narrow contact band relative to each point of the solved sole.
+// above allows small penetrations and below tolerates a slightly raised sole.
+struct FootContactQuery3D {
+    float above = .05f, below = .035f, slope = 48;
+    uint16_t mask = 0xffff;
+};
+
+struct FootContact3D {
+    Hit hit;                     // current world-space surface, including triangle and material when available
+    std::string_view probe;      // ball, heel or tip
+    Vec3 sole{0}, localPoint{0}; // world probe and hit point in the support entity's local space
+    float gap = 0;               // signed vertical distance from the surface, in world units
+};
+
 // Model-specific measurements in joint-local coordinates. With no toe
 // node the tip, like the heel and ball, is relative to the ankle.
 struct Foot3D {
@@ -35,6 +49,10 @@ struct Foot3D {
     float align = 0;
     float clearance = 0; // fade in during swing and return to zero before support
     FootPose3D sample(const Context& context,const std::string& id) const;
+    // Call on a marker after applying the current tick's layers, foot
+    // placement and constraints. Only the ankle and optional toe are read.
+    std::optional<FootContact3D> contact(const Context&, const std::string& id,
+                                         const FootContactQuery3D& query = {}) const;
 };
 
 // Per-actor transient state. Use Footing3D::carry with a moving support.

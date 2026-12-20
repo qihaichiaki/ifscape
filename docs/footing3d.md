@@ -54,6 +54,42 @@ end
 - `clearance` 按每只脚指定鞋底与地面的最小竖向间隙，单位为米，默认 0。长靴摆过身体时可渐升至 0.06，再在下次着地前回到 0。已有的离地高度足够时不会叠加抬升。最终位置仍受伸展极限和 `maxLift` 限制。`nearPlant` 会考虑这段间隙，避免意外锁住摆动脚。
 - 镜头先从侧面贴地观察静止、踮脚和急停，再检查上阶与下阶。若鞋底穿入，先检查局部坐标系、鞋尖位置、动作混合和地面碰撞体。实体上的网格约束总数最多 16 条。
 
+## 在脚步事件发生时查询落点
+
+动作图和[运动匹配](motion_matching3d.md)的 `step` 标记负责时机。要在左右脚分别播放地表音效、扬尘或留下脚印，在 `afterPhysics` 里先更新世界位置、混合姿势，应用本步的根节点下沉和所有约束，再按事件查询。无需常驻开启足部 IK。下面使用[第三人称运动模板](../templates/locomotion)的脚部配置，标签与脚趾节点同名。
+
+```lua
+local soles
+local function start(c)
+    local feet = c.entity("actor").properties.locomotion.feet
+    soles = {[feet[1].toe]=feet[1], [feet[2].toe]=feet[2]}
+end
+
+-- 角色完成本步的姿势求解后调用
+local function footsteps(c, frame)
+    for _,event in ipairs(frame.events) do
+        local foot = soles[event.tag]
+        if event.name=="step" and foot then
+            local hit = c.footContact3D("actor", foot, {mask=1})
+            if hit then
+                c.state.lastStep = {support=hit.id, at=hit.localPoint,
+                    ground=hit.surface or hit.material or hit.id}
+                -- hit.point 和 hit.normal 可直接用于世界空间的特效
+            end
+        end
+    end
+end
+```
+
+传入供 `footing3D` 使用的单只脚。这里只需要 `ankle`、可选的 `toe` 和鞋底偏移，省略 `toe` 时 `tip` 也相对脚踝。每次调用从本帧最终姿势的前掌、鞋跟和鞋尖向下各投一条短射线，忽略角色自身，在可站立的表面中取垂直间隙绝对值最小的一处。找不到时返回 `nil`。同一模拟步内有多次标记时，均使用当前步末姿势和支撑物位置，不会按 `event.fraction` 回放物理或插值骨骼。
+
+- `mask` 选择地面碰撞类别，默认 65535。默认允许最大坡度 `slope=48` 度、最多 `above=.05` 世界单位的穿地和 `below=.035` 的离地。按比例调整鞋底探测带，避免脚悬空时落在更低一级的台阶上。
+- `probe` 为 `ball`、`heel` 或 `tip`。`sole` 是对应探点的世界位置，`gap` 是探点高度减去地面高度，负值表示穿入。`point`、`normal` 和 `distance` 分别给出世界命中点、世界法线和从射线起点量得的距离。
+- `id` 和 `localPoint` 可让脚印随支撑物运动。实体仍在时，用 `c.worldPoint(hit.id,hit.localPoint)` 取它现在的世界位置。
+- 三角网格还返回 `triangle`、`material`，带地表分层数据时有主层名 `surface` 和各层权重 `layers`。普通盒体等没有三角面数据，可由游戏按 `id` 查材质。
+
+C++ 使用 `Foot3D::contact(c, id, query)`，返回 `std::optional<FootContact3D>`。命中信息在 `hit` 中，分层数据可读 `hit.surface.dominant()`。没有脚步事件时可以跳过该查询。
+
 ## 锁住支撑脚的落点
 
 走跑混合、变速和转身时，脚掌可能贴着地面滑动。每只脚的 `plant` 默认为 0。在支撑期设为 1，脚掌会尝试保持首次接触时的世界 XZ 位置。接近离地时逐渐减至 0。该权重只影响水平方向，抬脚和根高度仍按地形计算。正常可达的锁定直接使用脚底探测结果。
