@@ -226,6 +226,51 @@ void footing3DTests() {
     solve(f, flat);
     check(fit.locks.empty() && fit.constraints.empty(), "released lock carries no state into the next step");
 
+    // A short leg and a long boot can strand a perfectly valid world-space
+    // lock in mid-air as the body turns. Only release the unreachable part.
+    {
+        auto shortLeg = boot;
+        shortLeg.plant = 1;
+        shortLeg.hip.y = .4f;
+        shortLeg.knee = {0, .225f, .04f};
+        shortLeg.joint.y = .05f;
+        shortLeg.side.x = .018f;
+        FootingTuning3D settings;
+        settings.maxDrop = 0;
+        settings.lockSpeed = 20;
+        const auto turn = [&](const Footing3D::Ground& sample, float scale = 1, float shift = .18f) {
+            fit = {};
+            fit.locks.push_back({"ankle", {shift, shortLeg.ball.z}, {shift, 0}});
+            Mat4 model(1);
+            model[0].x = scale;
+            fit.solve(model, std::span(&shortLeg, 1), sample, settings);
+            check(fit.locks.size() == 1, "preserve the shortened contact");
+            return target();
+        };
+        const float radius = glm::distance(shortLeg.hip, shortLeg.knee) + glm::distance(shortLeg.knee, shortLeg.joint) -
+                             2 * settings.softness;
+        const float side = std::sqrt(radius * radius - .35f * .35f);
+        check(near(turn(flat), Vec3(side, .05f, 0)) && std::abs(fit.locks.front().position.x - side) < .00001f,
+              "keep the farthest grounded lock within reach");
+        check(std::abs(turn(flat, 1, .084f).x - .084f) < .00001f,
+              "a few millimetres of extension error must not cost a centimetre of slide");
+        check(std::abs(turn(lower).x - .18f) < .00001f,
+              "keep the contact if the entire segment lies beyond the extended leg");
+        check(near(turn(flat, .5f), Vec3(side, .05f, 0)) && std::abs(fit.locks.front().shift.x - side * .5f) < .00001f,
+              "measure reach in model space and keep the new anchor in world space");
+        const auto ledge = [](Vec2 p) -> std::optional<float> { return p.x < .12f ? .06f : 0.f; };
+        check(near(turn(ledge), Vec3(side, .11f, 0)), "a relaxed lock samples the new tread height");
+        const auto edge = [](Vec2 p) -> std::optional<float> {
+            if (p.x < .12f)
+                return {};
+            return 0.f;
+        };
+        check(std::abs(turn(edge).x - .18f) < .00001f, "never move an existing contact into empty space");
+        settings.lockSpeed = .6f;
+        check(std::abs(turn(flat).x - .17f) < .00001f, "release a strained leg at the configured lock speed");
+        fit = {};
+    }
+
     FootingTuning3D flight;
     flight.airborne = true;
     flight.nearPlant = 1;
