@@ -1,9 +1,10 @@
 """A small glazed vessel, with a separate gold lip and a brushed, textured undercoat."""
 
 from io import BytesIO
+import json
 import math
 
-from browser import write_json, require, shot
+from browser import cli, write_json, require, shot
 from editing import command, inspect, point
 
 SCENE = "scenes/vessels.json"
@@ -147,7 +148,7 @@ def switch(page, scene):
     page.wait_for_selector("#busy", state="hidden")
 
 
-def exercise(page, run, game, reports):
+def exercise(page, run, game, reports, build):
     switch(page, SCENE)
     base = inspect(run)
     stage = base["runtime"]["resources"]["gpu"]["stage"]
@@ -191,8 +192,83 @@ def exercise(page, run, game, reports):
     require(record["maps"]["anisotropyMap"]["current"]["file"] == MODEL, record)
     command(page, run, "undo")
     require(not inspect(run)["dirty"], "coating undo failed")
+    compare(page, run, game, reports, build)
     shared(page, run, game, reports)
     switch(page, game.game["scene"])
+
+
+def compare(page, run, game, reports, build):
+    initial = inspect(run)
+    page.click('[data-action="materials"]')
+    page.click('[data-light-tab="library"]')
+    page.fill("#matSearch", "釉料")
+    page.wait_for_selector('[data-bind$="赤铜.material.json"] img')
+    page.click('[data-bind$="赤铜.material.json"]')
+    # Switching the tab immediately must not drop the new reference.
+    page.click('[data-light-tab="surface"]')
+    page.fill("[data-mat=roughness]", "0.185")
+    page.wait_for_selector("#lightApply:not(:disabled)")
+    page.wait_for_selector("#lightFrame[aria-busy=false]")
+    page.click("#matDelta")
+    page.wait_for_selector("#matDeltaLayer:visible")
+    shot(page, reports / "material-difference.png")
+    with page.expect_download() as event:
+        page.click("#matPair")
+    pair = reports / "material-pair.png"
+    event.value.save_as(pair)
+    page.fill("[data-mat=roughness]", "0.2")
+    page.wait_for_selector("#matDeltaLayer[hidden]", state="attached")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#modal", state="hidden")
+    args = dict(view="game", point=[640, 360], material=dict(source="assets/釉料/赤铜.material.json", roughness=0.185))
+    compare = ["--op", "material.compare", "--args", json.dumps(args, ensure_ascii=False)]
+    agent = reports / "material-agent.png"
+    reply = run.cli("op", *compare, "--out", str(agent))
+    require(
+        reply["pick"]["surface"]["material"] == "glaze"
+        and reply["changes"] == [{"path": "/entities/main/mesh/materials/glaze", "value": args["material"]}],
+        reply,
+    )
+    require(reply["difference"]["pixels"] > 1000 and pair.read_bytes() == agent.read_bytes(), "Studio/CLI mismatch")
+    conflict = run.cli("op", *compare, "--out", str(agent), code=1)
+    require(conflict["error"]["code"] == "bad_output", "overwrote an existing capture")
+    same = run.op("material.compare", dict(changes=reply["changes"], view="game"))
+    require(
+        same["beforeSha256"] == reply["beforeSha256"] and same["afterSha256"] == reply["afterSha256"], "batch mismatch"
+    )
+    control = run.op("material.compare", dict(id="main", slot="glaze", patch={"color": "#64c3ae"}))
+    require(not control["difference"]["pixels"] and "png" not in control, "spurious material difference")
+    patch = run.op("material.compare", dict(point=[640, 360], patch={"roughness": 0.4}))
+    require(patch["changes"][0]["value"] == {"color": "#64c3ae", "roughness": 0.4}, "patch lost existing tint")
+    stale = run.op("material.compare", {**args, "ticks": 1}, code=1)
+    require(stale["error"]["code"] == "stale_frame", stale)
+    unchanged = inspect(run)
+    for field in ("revision", "ticks", "frame", "content", "stamp", "dirty", "selection"):
+        require(unchanged[field] == initial[field], ("trial mutated scene", field))
+    require(unchanged["runtime"]["entities"] == initial["runtime"]["entities"], "trial altered live entities")
+    # No Studio tab, no browser process or collaboration grant for the second player.
+    target = reports / "material-headless.png"
+    record = dict(**args, scene=SCENE, ticks=19, recording={"steps": [{"op": "advance", "frames": 19}]})
+    offline = cli(
+        "studio",
+        "project",
+        game.path,
+        "--op",
+        "material.compare",
+        "--args",
+        json.dumps(record, ensure_ascii=False),
+        "--out",
+        target,
+        "--no-build",
+        "--build-dir",
+        build,
+        env=run.env,
+        entry=run.entry,
+    )
+    require(
+        offline["ticks"] == 19 and target.read_bytes() == pair.read_bytes(),
+        "headless compare changed the same static scene",
+    )
 
 
 def shared(page, run, game, reports):
