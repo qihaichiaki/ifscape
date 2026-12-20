@@ -128,7 +128,8 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // A blended support marker can decay before the toe rolls off. Use
     // the uncorrected sole relative to the reference floor so traversing
     // a slope cannot itself trigger the lock. A missed cast drops it.
-    const float close = t.nearPlant * (1 - glm::smoothstep(.004f, .032f, f.ball.y - surface.floor));
+    const float height = std::max(f.clearance, f.ball.y - surface.floor);
+    const float close = t.nearPlant * (1 - glm::smoothstep(.004f, .032f, height));
     const float weight = std::max(f.plant, close);
     fit.planted = weight > 0;
     const auto prior =
@@ -247,6 +248,8 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
     if (f.ankle.empty() || !finite(f.hip) || !finite(f.knee) || !finite(f.joint) ||
         !finite(f.heel) || !finite(f.ball) || !finite(f.tip) || !finite(f.side))
         throw std::invalid_argument("invalid footing joint or sole point");
+    if (!(f.clearance >= 0 && std::isfinite(f.clearance)))
+        throw std::invalid_argument(f.ankle + ": clearance must be finite and nonnegative");
     Fit fit;
     fit.shift=surface.horizontal(f);
     const auto& t=surface.tuning;
@@ -322,6 +325,11 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
     float desired = std::max(penetration + clearance, rise * fit.influence);
     if (rim)
         desired = glm::mix(desired, *rim, f.plant);
+    // A long boot can skim the floor even with the ankle well above it.
+    // Satisfy the requested gap at the lowest point without adding lift to
+    // a swing or slope correction that already clears the surface.
+    if (f.clearance > 0)
+        desired = std::max(desired, penetration + f.clearance);
     fit.requested = std::min(t.maxLift, desired + fit.pivot.y);
     fit.pivot.y = 0;
     // Solve intersection with the straight leg's sphere in model space.
@@ -421,7 +429,8 @@ FootPose3D Foot3D::sample(const Context& c,const std::string& id) const {
             stride,
             plant,
             align,
-            align > 0 ? glm::inverse(glm::mat3(m)) * up : up};
+            align > 0 ? glm::inverse(glm::mat3(m)) * up : up,
+            clearance};
 }
 
 void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {

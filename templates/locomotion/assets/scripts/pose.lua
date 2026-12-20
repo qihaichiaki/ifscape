@@ -30,8 +30,8 @@ local function smooth(t)
 end
 
 local function support(s, frame, side)
-    if frame.state == "rest" then return 0,1 end
-    if frame.state ~= "move" then return 0,0 end
+    if frame.state == "rest" then return 0,1,0 end
+    if frame.state ~= "move" and frame.state ~= "approach" then return 0,0,0 end
     -- Pick this foot's contact in synchronized phase. When mixing two
     -- cycles the one that lifts earlier can break support before mid-blend.
     local windows = rig.config.support
@@ -46,12 +46,33 @@ local function support(s, frame, side)
     end
     local blend = (s.blendSpeed-s.walkSpeed)/(s.jogSpeed-s.walkSpeed)
     local phase = (frame.phase-(side-1)*0.5)%1
+    -- Leave room for a swinging toe to pass under the hip, including
+    -- the last airborne steps blending into a run. Keep support at zero gap.
+    local swing = smooth((phase-span)/0.15)*smooth((1-phase)/0.17)
+    swing = swing*smooth(s.speed/s.walkSpeed)*frame.fadeWeight
+    if frame.state == "approach" then return 0,0,swing end
     local lock = s.speed >= 0.24 and (1-smooth((phase-span)/0.055)) or 0
     -- Start tilting before touchdown. At rest both feet follow the slope.
     local tail = 0.08 + 0.08*smooth(blend)
     local contact = math.max(1-smooth((phase-span)/tail),smooth((phase-1+tail)/tail))
     local align = 1-smooth(s.speed/s.walkSpeed)*(1-contact)
-    return frame.fadeWeight*lock,frame.fadeWeight*align
+    return frame.fadeWeight*lock,frame.fadeWeight*align,swing
+end
+
+-- A short shin cannot always clear a long boot by flexing the knee.
+-- Rotate toward the instep before sampling and solving the raised sole.
+local function swingFoot(c, s, foot, weight)
+    local lift = rig.config.swing
+    foot.clearance = 0
+    if not lift or weight<=0 then return end
+    foot.clearance = weight*lift.clearance
+    local function bend(node, degrees)
+        if not node or degrees==0 then return end
+        s.constraints = s.constraints+1
+        c.constraint3D("actor",s.constraints,{type="rotate",node=node,target={-degrees*weight,0,0}})
+    end
+    bend(foot.toe,lift.toe)
+    bend(foot.ankle,lift.ankle)
 end
 
 -- Crossing a sharp lip can change the requested foot height by a whole
@@ -86,9 +107,10 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         return
     end
     for i,foot in ipairs(feet) do
-        local lock,align = support(s,frame,i)
+        local lock,align,swing = support(s,frame,i)
         foot.plant = c.config.footLocks and lock or 0
         foot.align = c.config.footAlignment and align or 0
+        swingFoot(c,s,foot,swing)
     end
     local fit = c.footing3D("actor", feet, {
         drop=s.drop, locks=s.locks, support=platform, maxLift=0.26,
@@ -100,12 +122,13 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
     if feetAt then cushion(c,s.fall,fit.constraints) end
-    s.drop, s.constraints, s.locks = fit.drop, #fit.constraints, fit.locks
+    local offset = s.constraints
+    s.drop, s.constraints, s.locks = fit.drop, offset+#fit.constraints, fit.locks
     local p = feetAt or s.actor.feet
     if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop*(weight or 1)-dip,p[3]}}) end
     for i, rule in ipairs(fit.constraints) do
         if weight then rule.weight = weight end
-        c.constraint3D("actor", i, rule)
+        c.constraint3D("actor", offset+i, rule)
     end
 end
 
@@ -114,7 +137,7 @@ end
 function pose.clearance(c, s, weight)
     -- An imported rig with separate hand proxies can use fifteen slots.
     if not feet or not c.config.footIK or s.constraints+2>16 then return end
-    for _,foot in ipairs(feet) do foot.plant,foot.align = 0,0 end
+    for _,foot in ipairs(feet) do foot.plant,foot.align,foot.clearance = 0,0,0 end
     local fit = c.footing3D("actor", feet, {
         maxLift=.23, maxDrop=0, floorOffset=-.6, above=1.4, below=.2,
         mask=c.config.motion.mask, slope=c.config.motion.slope
