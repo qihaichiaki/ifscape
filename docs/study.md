@@ -26,6 +26,24 @@ if ($b.ok) { Start-Process -FilePath $b.page }
 - 「标点」后点击想讨论的位置，再用「交给 AI」写下感受。复制内容，附上工程和研读目录路径。标点和输入的备注只留在当前页面，关页前请自行保留。页面离线运行，不会发送内容。
 - 研读目录包含操作、截图、状态与备注，分享前请核对。要在游戏内保存带完整原始上下文的反馈，仍可在 Studio 按 **F8**。
 
+## 从像素追到模型和布光
+
+Windows 版可加 `--pixel X Y`，左上角为 (0, 0)，最多选 16 点。若要在图上随意取样，加 `--surfaces`。这两个选项会使用 D3D12 开发播放器。常规游戏与发行包无需准备额外的图层。
+
+```powershell
+$p = .\Ifscape.Cli.exe study .\Engine\templates\basic3d --at 30 --pixel 640 360 --json | ConvertFrom-Json
+$p.pixels[0].samples
+$sample = (Get-Content -Raw -Encoding utf8 $p.report | ConvertFrom-Json).moments[0].surfaces.samples[0]
+$sample.surface
+$r = .\Ifscape.Cli.exe study .\Engine\templates\basic3d --at 30 --surfaces --entity cube --pixel 640 360 --json | ConvertFrom-Json
+if ($r.ok) { Start-Process -FilePath $r.surfaces[0] }
+```
+
+- 单独用 `--pixel` 时，每点绘制一个 2×2 像素块以保留贴图导数，整帧附加回读至多 4 KiB。JSON 中的 `finalRGB` 是最终成片的 8 位颜色。`position` 为世界坐标，`uv` 已应用材质变换，`normal` 为世界空间着色法线。`instance` 是实例文件内从零起算的位置。内嵌图用 `模型路径#图像序号` 标识。
+- `--surfaces` 生成离线「表面与布光」页。选一层，点「对照成片」拖动分界，点击锁定，方向键微调，Esc 解锁。可复制当前点的 JSON。每个时刻的 `surfaces.entities` 给出所选实体及大面积实体的可见像素、覆盖比例、边界框和平均亮度。`catalog.json` 记录全部可见绘制段。分层 PNG 可直接查看，保留 `tiles` 才能任意取样。每帧上限约 900 万像素，每次共 1,600 万像素。复杂画面可占数十至数百 MB。
+- `direct` 包含太阳和局部灯照明，`indirect` 包含环境光、反射和漫反射光场，已乘环境可见度，`emission` 包含自发光与无光照材质的底色。三者相加得到雾效前的线性 RGB。`sunVisibility` 为空表示该点未查询日影。诊断全图中的光照预览按通道压缩亮度后转 sRGB。
+- 观察的是当前帧经过抖动的像素中心处的不透明与镂空网格。水面、半透明、天空、特效或界面可能覆盖它。抗锯齿、景深、调色等会进一步改变成片。边缘与镜面高光处，单点与全图也可能因插值精度不同而产生差异。需要精确比较边界时，选全图并保持 `--history` 一致。诊断增加绘制和临时显存，测性能请用常规 `benchmark`。
+
 ## 选取时刻
 
 比较不同图形路径时，保留相同工程、脚本和采样位置。`index.json` 的 `host` 区分 `opengl`、`d3d12` 与 `webgl2`，Windows 上用 `device.path` 核对实际使用的路径。`--against` 会保留参照版的设备信息。对两份 `inspect` 报告使用 `compare` 时，默认只把设备列入 `devices` 供核对。要把渲染路径变化本身作为失败条件，可加 `--select /resources/gpu/device/path`。

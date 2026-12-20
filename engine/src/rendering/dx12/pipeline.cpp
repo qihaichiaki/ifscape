@@ -1,7 +1,7 @@
 #include "pipeline.hpp"
 
 namespace ifscape::render::dx12 {
-Pipeline Pass::build(Device& d) const {
+Pipeline Pass::build(Device& d, std::span<const DXGI_FORMAT> targets) const {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
     p.pRootSignature = d.root.Get();
     p.VS = vertex;
@@ -54,6 +54,13 @@ Pipeline Pass::build(Device& d) const {
     p.NumRenderTargets = format == DXGI_FORMAT_UNKNOWN ? 0 : second == DXGI_FORMAT_UNKNOWN ? 1 : 2;
     p.RTVFormats[0] = format;
     p.RTVFormats[1] = second;
+    if (!targets.empty()) {
+        if (targets.size() > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT)
+            throw std::invalid_argument("D3D12 render target count");
+        p.NumRenderTargets = UINT(targets.size());
+        for (UINT slot = 0; slot < p.NumRenderTargets; ++slot)
+            p.RTVFormats[slot] = targets[slot];
+    }
     p.DSVFormat = depth == Depth::Off ? DXGI_FORMAT_UNKNOWN : depthFormat;
     p.SampleDesc.Count = samples;
     Pipeline result;

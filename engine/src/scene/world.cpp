@@ -40,7 +40,8 @@ template<int N> void decode(const Json& value, glm::vec<N,float>& v) {
     if constexpr (N == 4) {
         if (value.is_string()) { v = hex(value.get<std::string>()); return; }
     }
-    require(value.is_array() && value.size() == N, "expected " + std::to_string(N) + " coordinates");
+    if (!value.is_array() || value.size() != N)
+        throw std::invalid_argument("expected " + std::to_string(N) + " coordinates");
     for (int i=0; i<N; ++i) {
         v[i] = value.at(i).get<float>();
         require(std::isfinite(v[i]), "non-finite vector element");
@@ -156,9 +157,14 @@ struct Reader {
     const Json& object;
     template<class T> void operator()(const char* name, T& value) const {
         if (!object.is_object()) throw std::invalid_argument("expected object");
-        if (!object.contains(name)) return;
-        try { decode(object.at(name), value); }
-        catch (const std::exception& e) { throw std::invalid_argument(std::string(name) + ": " + e.what()); }
+        const auto it = object.find(name);
+        if (it == object.end())
+            return;
+        try {
+            decode(*it, value);
+        } catch (const std::exception& e) {
+            throw std::invalid_argument(std::string(name) + ": " + e.what());
+        }
     }
 };
 struct Writer {
@@ -535,9 +541,10 @@ Entity& World::create(std::string id, std::string prefab) {
     if (!prefab.empty())
         return create(std::move(id), prefab, Json::object());
     require(!id.empty(),"entity id cannot be empty");
-    Entity e; e.id = id;
-    auto [it,added] = objects_.emplace(id,std::move(e));
-    require(added,"duplicate entity '" + id + "'");
+    auto [it, added] = objects_.try_emplace(id);
+    if (!added)
+        throw std::invalid_argument("duplicate entity '" + id + "'");
+    it->second.id = std::move(id);
     it->second.instance=nextInstance_++;
     return it->second;
 }
@@ -851,32 +858,39 @@ void World::validate() const {
         validateEntity(id, e);
 }
 void World::validateEntity(const std::string& id, const Entity& e) const {
-    require(id == e.id && !id.empty(), "invalid entity id: " + id);
-    require(e.properties.is_object(), id + ": properties must be an object");
+    if (id != e.id || id.empty())
+        throw std::invalid_argument("invalid entity id: " + id);
+    // Construct per-entity diagnostics only on failure. Large scenes are
+    // validated once on decode and again after the game start hook.
+    const auto check = [&](bool ok, const char* reason) {
+        if (!ok)
+            throw std::invalid_argument(id + ": " + reason);
+    };
+    check(e.properties.is_object(), "properties must be an object");
     if (!e.parent.empty() || !e.parentNode.empty())
         spatial(e, sockets_.expired());
     if (e.mesh) {
         const auto& m = *e.mesh;
-        require(!m.model.empty(), id + ": mesh has no model");
+        check(!m.model.empty(), "mesh has no model");
         m.nodes.validate(m.model, m.lodModel);
         if (!m.instances.empty()) {
-            require(assetPath(m.instances) && m.instances.ends_with(".instances"),
-                    id + ": expected an assets/*.instances placement file");
-            require(m.animation.empty() && m.blendAnimation.empty() && m.layers.empty() && m.constraints.empty() &&
-                        m.morphs.empty() && m.occluders.empty(),
-                    id + ": placements require a static mesh without animation or occluder capsules");
-            require(m.color.a == 1, id + ": placements require an opaque mesh tint");
+            check(assetPath(m.instances) && m.instances.ends_with(".instances"),
+                  "expected an assets/*.instances placement file");
+            check(m.animation.empty() && m.blendAnimation.empty() && m.layers.empty() && m.constraints.empty() &&
+                      m.morphs.empty() && m.occluders.empty(),
+                  "placements require a static mesh without animation or occluder capsules");
+            check(m.color.a == 1, "placements require an opaque mesh tint");
         }
         if (!m.morphs.empty()) {
-            require(!m.model.starts_with("@"), id + ": morphs need a glTF model");
+            check(!m.model.starts_with("@"), "morphs need a glTF model");
             std::set<std::pair<std::string, std::string>> used;
             for (const auto& v : m.morphs) {
                 v.validate();
-                require(used.emplace(v.node, v.target).second, id + ": duplicate morph override");
+                check(used.emplace(v.node, v.target).second, "duplicate morph override");
             }
         }
-        require(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
-                id + ": expected up to 8 animation layers on a glTF model");
+        check(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
+              "expected up to 8 animation layers on a glTF model");
         for (const auto& layer : m.layers) {
             try {
                 layer.validate();
@@ -884,8 +898,8 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 throw std::invalid_argument(id + ": " + err.what());
             }
         }
-        require(m.constraints.size() <= 16 && (m.constraints.empty() || !m.model.starts_with("@")),
-                id + ": expected up to 16 pose constraints on a glTF model");
+        check(m.constraints.size() <= 16 && (m.constraints.empty() || !m.model.starts_with("@")),
+              "expected up to 16 pose constraints on a glTF model");
         for (const auto& control : m.constraints) {
             try {
                 control.validate();
@@ -893,22 +907,22 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 throw std::invalid_argument(id + ": " + err.what());
             }
         }
-        require(m.nearFade >= 0 && std::isfinite(m.nearFade), id + ": invalid mesh nearFade");
-        require(m.occluders.size() <= 64, id + ": too many indirect shadow capsules");
+        check(m.nearFade >= 0 && std::isfinite(m.nearFade), "invalid mesh nearFade");
+        check(m.occluders.size() <= 64, "too many indirect shadow capsules");
         for (const auto& v : m.occluders)
-            require(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&
-                        v.strength >= 0 && v.strength <= 1,
-                    id + ": invalid indirect shadow capsule");
-        require(m.blendWeight >= 0 && m.blendWeight <= 1 && m.fadeSeconds >= 0 &&
-                    (!m.blendAnimation.empty() || (m.blendWeight == 0 && m.fadeSeconds == 0)),
-                id + ": invalid clip blend");
-        require(m.cullDistance >= 0 && m.lodDistance >= 0 && m.fadeDistance >= 0 &&
-                    (m.lodModel.empty() == (m.lodDistance == 0)) &&
-                    (m.cullDistance == 0 || m.cullDistance > m.lodDistance),
-                id + ": invalid mesh LOD distances");
+            check(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&
+                      v.strength >= 0 && v.strength <= 1,
+                  "invalid indirect shadow capsule");
+        check(m.blendWeight >= 0 && m.blendWeight <= 1 && m.fadeSeconds >= 0 &&
+                  (!m.blendAnimation.empty() || (m.blendWeight == 0 && m.fadeSeconds == 0)),
+              "invalid clip blend");
+        check(m.cullDistance >= 0 && m.lodDistance >= 0 && m.fadeDistance >= 0 &&
+                  (m.lodModel.empty() == (m.lodDistance == 0)) &&
+                  (m.cullDistance == 0 || m.cullDistance > m.lodDistance),
+              "invalid mesh LOD distances");
         for (const auto& [slot, surface] : m.materials) {
-            require(!slot.empty(), id + ": missing material name");
-            require(m.instances.empty() || surface.color.a == 1, id + ": placements require opaque material tints");
+            check(!slot.empty(), "missing material name");
+            check(m.instances.empty() || surface.color.a == 1, "placements require opaque material tints");
             try {
                 validateComponent(surface);
             } catch (const std::exception& err) {
@@ -932,11 +946,11 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
     }
     if (e.sprite) {
         const auto& s = *e.sprite;
-        require(s.flash >= 0 && s.flash <= 1, id + ": sprite flash must be in [0,1]");
-        require(s.size.x > 0 && s.size.y > 0 && s.columns > 0 && s.rows > 0 && s.first >= 0 && s.frames > 0 &&
-                    int64_t(s.frames) + s.first <= int64_t(s.columns) * s.rows && s.frame >= 0 && s.frame < s.frames &&
-                    s.fps >= 0,
-                id + ": invalid sprite/atlas");
+        check(s.flash >= 0 && s.flash <= 1, "sprite flash must be in [0,1]");
+        check(s.size.x > 0 && s.size.y > 0 && s.columns > 0 && s.rows > 0 && s.first >= 0 && s.frames > 0 &&
+                  int64_t(s.frames) + s.first <= int64_t(s.columns) * s.rows && s.frame >= 0 && s.frame < s.frames &&
+                  s.fps >= 0,
+              "invalid sprite/atlas");
     }
 }
 World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
@@ -972,29 +986,113 @@ World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
     w.validate();
     return w;
 }
-Json World::toJson() const {
-    Json j = write(*this);
-    j["camera2d"] = write(camera2d); j["camera3d"] = write(camera3d); j["environment"] = write(environment);
-    if (ocean) j["ocean"]=write(*ocean);
-    j["solver3d"] = write(solver3d);
-    for (const auto& [id, joint] : joints_) {
+Json scene::worldHeader(const World& world) {
+    Json j = write(world);
+    j["camera2d"] = write(world.camera2d);
+    j["camera3d"] = write(world.camera3d);
+    j["environment"] = write(world.environment);
+    if (world.ocean)
+        j["ocean"] = write(*world.ocean);
+    j["solver3d"] = write(world.solver3d);
+    for (const auto& [id, joint] : world.joints3D()) {
         auto item = joint.toJson();
         item["id"] = id;
         j["joints3d"].push_back(std::move(item));
     }
-    auto& entities = j["entities"] = Json::array();
-    for (const auto& [id,e] : objects_) {
-        auto object = write(e);
-        if (e.sprite) object["sprite"] = write(*e.sprite);
-        if (e.mesh) object["mesh"] = write(*e.mesh);
-        if (e.light) object["light"] = write(*e.light);
-        if (e.probe) object["probe"] = write(*e.probe);
-        if (const auto it=emitters_.find(id);it!=emitters_.end()) object["emitter3d"]=write(it->second);
-        if (const auto it=zones_.find(id);it!=zones_.end()) object["acousticZone"]=write(it->second);
-        if (e.body2d) object["body2d"] = write(*e.body2d);
-        if (e.body3d) object["body3d"] = write(*e.body3d);
-        entities.push_back(std::move(object));
+    return j;
+}
+
+namespace {
+// The scene writer, full runtime inspection and private frame comparisons
+// must see the same components, including optional sparse components.
+template <class Emit> void components(const World& world, const Entity& e, Emit emit) {
+    emit("", e);
+    if (e.sprite)
+        emit("sprite", *e.sprite);
+    if (e.mesh)
+        emit("mesh", *e.mesh);
+    if (e.light)
+        emit("light", *e.light);
+    if (e.probe)
+        emit("probe", *e.probe);
+    if (auto it = world.emitters3D().find(e.id); it != world.emitters3D().end())
+        emit("emitter3d", it->second);
+    if (auto it = world.acousticZones().find(e.id); it != world.acousticZones().end())
+        emit("acousticZone", it->second);
+    if (e.body2d)
+        emit("body2d", *e.body2d);
+    if (e.body3d)
+        emit("body3d", *e.body3d);
+}
+template <class Archive> void observed(Archive emit, const Vec3& origin, const Mat4* node) {
+    emit("worldPosition", origin);
+    if (node) {
+        auto columns = Json::array();
+        for (int i = 0; i < 4; ++i)
+            columns.push_back(encode(Vec3((*node)[i])));
+        emit("parentNodeFrame", columns);
     }
+}
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+// Deterministic for this executable only. The schema fixes the type of each
+// named field. Scalars keep their bits (including signed zero), strings have
+// lengths, and compound values reuse the ordinary codec and self-delimiting
+// CBOR. Never compare struct padding, object addresses or author-side IDs.
+struct Record {
+    std::string& bytes;
+    template <class T> void scalar(const T& value) const {
+        static_assert(std::is_arithmetic_v<T>);
+        bytes.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    template <class T> void operator()(const char* key, const T& value) const {
+        bytes.append(key).push_back('\0');
+        if constexpr (std::is_arithmetic_v<T>)
+            scalar(value);
+        else if constexpr (std::is_same_v<T, std::string>) {
+            scalar(value.size());
+            bytes.append(value);
+        } else if constexpr (std::is_same_v<T, Vec2> || std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4>) {
+            for (int i = 0; i < value.length(); ++i)
+                scalar(value[i]);
+        } else if constexpr (std::is_same_v<T, Json>)
+            Json::to_cbor(value, bytes);
+        else
+            Json::to_cbor(encode(value), bytes);
+    }
+};
+#endif
+} // namespace
+Json scene::entityRow(const World& world, const Entity& entity, const Vec3* origin, const Mat4* node) {
+    Json object;
+    components(world, entity, [&](const char* name, const auto& part) {
+        if (*name)
+            object[name] = write(part);
+        else
+            object = write(part);
+    });
+    if (origin)
+        observed(Writer{object}, *origin, node);
+    return object;
+}
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+void scene::recordRow(const World& world, const Entity& entity, const Vec3& origin, const Mat4* node,
+                      std::string& bytes) {
+    bytes.clear();
+    Record record{bytes};
+    components(world, entity, [&](const char* name, const auto& part) {
+        bytes.push_back('\0'); // component separator, distinct from a field
+        bytes.append(name).push_back('\0');
+        fields(record, part);
+    });
+    bytes.push_back('\0');
+    observed(record, origin, node);
+}
+#endif
+Json World::toJson() const {
+    auto j = scene::worldHeader(*this);
+    auto& entities = j["entities"] = Json::array();
+    for (const auto& [id, e] : objects_)
+        entities.push_back(scene::entityRow(*this, e));
     return j;
 }
 } // namespace ifscape

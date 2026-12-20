@@ -30,6 +30,12 @@ class Stage {
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};
     int passes_{};
+#ifdef IFSCAPE_DEV
+    struct SurfaceFrame;
+    SurfaceFrame* analysis_{};
+    Pipeline layers_[2];
+    void recordSurfaces(int w, int h);
+#endif
 
   public:
     Stage(Device&, Assets&, Images&);
@@ -40,6 +46,9 @@ class Stage {
             rays_->collect();
     }
     Scene scene;
+#ifdef IFSCAPE_DEV
+    void analyze(const Context&, Graphics::SurfacePoints, const std::function<void()>&, const Graphics::SurfaceSink&);
+#endif
 #ifndef IFSCAPE_RELEASE
     Bytes probe(const Context&, const Json&, Json&);
 #endif

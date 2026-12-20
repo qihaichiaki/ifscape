@@ -118,9 +118,12 @@ private:
                     writer = [&](const Graphics& graphics, int width, int height) {
                         return previewPixels(base, graphics, width, height);
                     };
-                report = runtime.playtest()->session(request, preview_, writer);
-                if (preview_)
-                    entities_.apply(request, base, report);
+                Playtest::Inspector inspect;
+                if (preview_ && request.contains("entityBase"))
+                    inspect = [&](const Runtime& rt, Json& result) {
+                        return entities_.capture(rt, request, base, result);
+                    };
+                report = runtime.playtest()->session(request, preview_, writer, inspect);
                 if (show && report.at("ok") == true) {
                     show_ = true;
                     preview_ = false;

@@ -24,6 +24,9 @@ struct RawBuffer {
     void finish(Device&);
 };
 struct Section : MeshPart {
+#ifdef IFSCAPE_DEV
+    std::array<std::string, 5> sources;
+#endif
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
@@ -50,6 +53,8 @@ struct Instances {
 struct SurfaceInfo {
     std::string_view file, material, node;
     uint nodeIndex{};
+    const Section* part{};
+    Json maps(const Mesh*) const;
 };
 #endif
 struct Scene {

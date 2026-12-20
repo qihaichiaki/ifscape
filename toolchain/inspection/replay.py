@@ -103,6 +103,10 @@ def register_trace(parser):
     group.add_argument("--trace-every", type=int, help="sample every N ticks, starting at --trace-start")
     group.add_argument("--trace-all", action="store_true", help="include identical samples")
     group.add_argument("--trace-limit", type=int, help="row limit (default 2048, maximum 8192)")
+    group.add_argument("--pose", metavar="ENTITY", help="trace final glTF poses, transitions and locomotion contacts")
+    group.add_argument(
+        "--joint", action="append", metavar="NODE", help="choose a joint for --pose (name or #index, repeatable)"
+    )
     group.add_argument("--track-audio", action="store_true", help="include sound requests and their ticks")
 
 
@@ -114,9 +118,15 @@ def diagnostics(args, script):
         changes["changes"] = False
     if getattr(args, "trace", None):
         changes["paths"] = args.trace
+    if getattr(args, "pose", None) is not None:
+        changes["pose"] = {"entity": args.pose}
+        if getattr(args, "joint", None):
+            changes["pose"]["joints"] = args.joint
+    elif getattr(args, "joint", None):
+        raise Problem("usage", "Use --joint with --pose ENTITY.")
     if changes:
         spec = result.get("trace", {})
-        if not isinstance(spec, dict) or not ("paths" in changes or "paths" in spec):
+        if not isinstance(spec, dict) or not ({"paths", "pose"} & (changes.keys() | spec.keys())):
             raise Problem("usage", "Specify at least one --trace POINTER with these options.")
         result["trace"] = {**spec, **changes}
     if getattr(args, "track_audio", False):
@@ -174,12 +184,25 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
     require(isinstance(script.get("trackAudio",False),bool), "expected a boolean", "/trackAudio")
     if "trace" in script:
         trace = script["trace"]
-        require(isinstance(trace,dict) and set(trace) <= {"paths","start","end","every","limit","changes"},
-                "expected an object with trace options", "/trace")
-        paths = trace.get("paths")
-        require(isinstance(paths,list) and 1<=len(paths)<=32 and
-                all(pointer(p) and len(p.encode("utf-8"))<=1024 for p in paths) and len(set(paths))==len(paths),
-                "expected 1 to 32 distinct JSON Pointers (1024 bytes each)", "/trace/paths")
+        require(
+            isinstance(trace, dict) and set(trace) <= {"paths", "start", "end", "every", "limit", "changes", "pose"},
+            "expected an object with trace options",
+            "/trace",
+        )
+        if "pose" in trace:
+            from .pose import validate
+
+            validate(trace["pose"], require)
+        paths = trace.get("paths", [])
+        require(
+            isinstance(paths, list)
+            and (paths or "pose" in trace)
+            and len(paths) <= 32
+            and all(pointer(p) and len(p.encode("utf-8")) <= 1024 for p in paths)
+            and len(set(paths)) == len(paths),
+            "expected 1 to 32 distinct JSON Pointers (1024 bytes each)",
+            "/trace/paths",
+        )
         for key in ("start","end","every","limit"):
             require(_count(trace.get(key,1),1,8192 if key=="limit" else 2**31-1),
                     "invalid positive trace count", "/trace/"+key)
@@ -246,6 +269,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op in ("snapshot", "capture") and "atTick" in step:
             require(_count(step["atTick"]), "expected a replay tick", here + "/atTick")
         if op == "capture":
+            require("_surfaces" not in step, "request surface planes with study --surfaces", here + "/_surfaces")
             name = step.get("name")
             require(capture_name(name), "expected a portable capture name", here + "/name")
             require(name.casefold() not in names, "duplicate capture name", here + "/name")

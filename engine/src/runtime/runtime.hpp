@@ -89,7 +89,8 @@ public:
     Context& context();
     const Context& context() const;
 #ifndef IFSCAPE_RELEASE
-    Json inspect() const;
+    using UnchangedRow = std::function<bool(const World&, const Entity&, const Vec3&, const Mat4*)>;
+    Json inspect(const UnchangedRow& unchanged = {}) const;
     void renderStats(Json& frame) const;
     void beginRecording();
 #ifdef IFSCAPE_DEV

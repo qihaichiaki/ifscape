@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "audio/soundbank.hpp"
+#include "scene/components.hpp"
 #include <ifscape/collision3d.hpp>
 #include <algorithm>
 #include <chrono>
@@ -627,23 +628,20 @@ void Runtime::renderStats(Json& frame) const {
     if (live_->graphics)
         frame["resources"]["gpu"] = live_->graphics->stats();
 }
-Json Runtime::inspect() const {
+Json Runtime::inspect(const UnchangedRow& unchanged) const {
     const auto& c=context();
-    Json j=c.world.toJson();
-    auto list=std::move(j["entities"]);
-    auto& objects=j["entities"]=Json::object();
-    for (auto& e : list) {
-        const std::string id=e.at("id");
-        const Mat4 m=c.world.matrix(id);
-        e["worldPosition"]={m[3].x,m[3].y,m[3].z};
-        if (e.contains("parentNode")) {
-            const auto& child = c.world.get(id);
-            const auto node = c.world.nodeFrame(child, c.world.get(child.parent));
-            auto& columns = e["parentNodeFrame"] = Json::array();
-            for (int i = 0; i < 4; ++i)
-                columns.push_back({node[i].x, node[i].y, node[i].z});
-        }
-        objects[id]=std::move(e);
+    Json j = scene::worldHeader(c.world);
+    auto& rows = (j["entities"] = Json::object()).get_ref<Json::object_t&>();
+    for (const auto& [id, entity] : c.world.entities()) {
+        const Vec3 position(c.world.spatial(entity, false)[3]);
+        std::optional<Mat4> node;
+        if (!entity.parentNode.empty())
+            node = c.world.nodeFrame(entity, c.world.get(entity.parent));
+        // Streaming decorates rows with source metadata later in this pass.
+        // Only an ordinary scene's row is complete at this point.
+        if (unchanged && !live_->cells && unchanged(c.world, entity, position, node ? &*node : nullptr))
+            continue;
+        rows.emplace_hint(rows.end(), id, scene::entityRow(c.world, entity, &position, node ? &*node : nullptr));
     }
     j.erase("prefabs");
     for (const auto& [id,region] : c.regions()) {

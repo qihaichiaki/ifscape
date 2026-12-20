@@ -164,7 +164,7 @@ def _selection(values, fallback, limit, check, message):
     return list(items)
 
 
-def _budget(project, ticks, end):
+def _budget(project, ticks, end, surfaces=False):
     _require(
         len(ticks) <= MAX_MOMENTS and max(ticks, default=0) <= end,
         f"Choose up to 16 moments within ticks 0..{end}. Use --frames to extend the replay.",
@@ -173,6 +173,10 @@ def _budget(project, ticks, end):
     width, height = (project.game.get(k) for k in ("width", "height"))
     _require(all(type(x) is int and 1 <= x <= 16384 for x in (width, height)), "Invalid game resolution.")
     capacity = MAX_PIXELS // (width * height)
+    if surfaces:
+        _require(width * height <= 9 * 1024 * 1024, "Use a surface view of up to 9 megapixels.", "study_limit")
+        capacity = min(capacity, 16_000_000 // (width * height))
+        _require(len(ticks) <= capacity, "Choose fewer moments (16 megapixels with surfaces).", "study_limit")
     _require(
         max(1, len(ticks)) <= capacity,
         "Choose fewer moments for this resolution (40 megapixels per study).",
@@ -183,6 +187,23 @@ def _budget(project, ticks, end):
 
 def plan(args, project):
     ticks, notes = _moments(args)
+    pixels = getattr(args, "pixel", None) or []
+    layers = getattr(args, "surfaces", False)
+    surfaces = bool(layers or pixels)
+    if surfaces:
+        _require(
+            args.platform == "windows" and args.renderer in (None, "auto", "d3d12"),
+            "Use --surfaces on Windows with --renderer d3d12.",
+            "bad_surfaces",
+        )
+        args.dev = True
+        args.renderer = "d3d12"
+        _require(
+            len(pixels) <= 16
+            and all(0 <= x < project.game["width"] and 0 <= y < project.game["height"] for x, y in pixels),
+            "Choose up to 16 pixels inside the image, from (0, 0) at top left.",
+            "bad_pixel",
+        )
     if args.event is None:
         _require(
             args.occurrence is None and args.around is None, "Use --occurrence and --around with --event.", "usage"
@@ -237,12 +258,14 @@ def plan(args, project):
             if previous.get(at):
                 notes.setdefault(at, previous[at])
     if not ticks and not args.event:
-        samples = min(6, _budget(project, ticks, end))
+        samples = min(6, _budget(project, ticks, end, layers))
         ticks = {end} if samples == 1 else {round(i * end / (samples - 1)) for i in range(samples)}
     if args.until is not None:
         ticks.add(end)
     ticks = sorted(ticks)
-    _budget(project, ticks, end)
+    _budget(project, ticks, end, layers)
+    if surfaces:
+        route["surfaces"] = {"pixels": pixels, "layers": layers}
     if reference:
         _require(set(ticks) <= previous.keys(), "A selected tick is missing in the reference.", "bad_reference")
     fields = _selection(
@@ -342,7 +365,7 @@ def _focus(args, project, binary, prepared, out):
     radius = 12 if args.around is None else args.around
     end = prepared.route["ticks"]
     prepared.ticks = sorted({*prepared.ticks, max(0, tick - radius), tick, min(end, tick + radius)})
-    _budget(project, prepared.ticks, end)
+    _budget(project, prepared.ticks, end, prepared.route.get("surfaces", {}).get("layers"))
     if prepared.reference:
         _require(
             set(prepared.ticks) <= {r["tick"] for r in prepared.reference[1]["moments"]},
@@ -790,6 +813,8 @@ def _index(args, project, result, prepared, versions, sources):
         if scene not in declarations:
             declarations[scene] = _declarations(project, scene, versions, prepared.entities, guard)
         moments.append(_moment(prepared, shot, image, declarations[scene], size))
+        if "surfaces" in image:
+            moments[-1]["surfaces"] = image["surfaces"]
     missing = {
         key: [v for v in values if not any(v in m[key] for m in moments)]
         for key, values in (("entities", prepared.entities), ("selected", prepared.fields))
@@ -875,8 +900,25 @@ def measure(args, project, binary, prepared):
         run = dict(replay)
         if args.platform == "windows":
             run["mixAudio"] = True
-        result = execute(project, args.platform, binary, run, out / "frames", timeout=args.timeout, render=True,
-                         wav=out / "mix.wav" if args.wav else None)
+        extra = {}
+        if "surfaces" in prepared.route:
+            from toolchain.inspection.surfaces import recorder
+
+            request = prepared.route["surfaces"]
+            extra["surface_sink"] = recorder(out, request, prepared.entities)
+            if not request["layers"]:
+                extra["surface_pixels"] = request["pixels"]
+        result = execute(
+            project,
+            args.platform,
+            binary,
+            run,
+            out / "frames",
+            timeout=args.timeout,
+            render=True,
+            wav=out / "mix.wav" if args.wav else None,
+            **extra,
+        )
         _require(read_object(receipt) == record, "Build changed while studying. Retry.", "stale_build")
         index = _index(args, project, result, prepared, versions, sources)
         if args.wav and (out / "mix.wav").is_file():
@@ -917,6 +959,27 @@ def measure(args, project, binary, prepared):
     }
     if "wave" in index.get("audioMix", {}):
         response["wave"] = str(folder / "mix.wav")
+    if prepared.route.get("surfaces", {}).get("layers"):
+        response["surfaces"] = [str(folder / row["surfaces"]["page"]) for row in index["moments"]]
+    if prepared.route.get("surfaces", {}).get("pixels"):
+        response["pixels"] = [
+            dict(
+                tick=row["tick"],
+                samples=[
+                    dict(
+                        pixel=v["pixel"],
+                        entity=v.get("surface", {}).get("entity"),
+                        hit=v["hit"],
+                        material=v.get("surface", {}).get("material"),
+                        position=v.get("position"),
+                        beforeFog=v.get("beforeFog"),
+                        finalRGB=v["finalRGB"],
+                    )
+                    for v in row["surfaces"]["samples"]
+                ],
+            )
+            for row in index["moments"]
+        ]
     if prepared.reference:
         response["meanRGB"] = [m["reference"]["meanRGB"] for m in index["moments"]]
         if "event" in index["against"]:

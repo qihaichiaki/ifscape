@@ -9,11 +9,22 @@
 #endif
 
 struct SurfaceOutput {
+#ifdef IFSCAPE_SURFACES
+    uint2 source : SV_Target0;
+    float depth : SV_Target1;
+    float4 baseMetal : SV_Target2;
+    float4 normalRough : SV_Target3;
+    float4 directVisibility : SV_Target4;
+    float4 ambientVisibility : SV_Target5;
+    float4 emissiveVisibility : SV_Target6;
+    float2 uv : SV_Target7;
+#else
     float4 color : SV_Target0;
-    uint mask : SV_Coverage;
 #ifdef IFSCAPE_MOTION
     float4 motion : SV_Target1;
 #endif
+#endif
+    uint mask : SV_Coverage;
 };
 // Give whole samples to each LOD first. Dither only the fractional
 // remainder. The far surface receives the complement of the same mask,
@@ -87,6 +98,9 @@ float FocusPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     return i.clip.z;
 }
 SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
+#ifdef IFSCAPE_SURFACES
+    i.clip.xy += float2(sampleOrigin);
+#endif
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
@@ -108,14 +122,18 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         float forward = pow(saturate(dot(v, -sun)), 4);
         direct += diffuse * item.properties.z * side * (.23 + .52 * forward);
     }
-    direct *= frame.sunLight.rgb * cloudShadow(i.world);
+    float cloud = cloudShadow(i.world);
+    direct *= frame.sunLight.rgb * cloud;
     float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
+    float visibility = -1;
 #ifdef IFSCAPE_RAYS
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
     float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
-    if (receive && frame.sunLight.w > 0 && any(direct > 0))
-        direct *= diskVisibility(origin, sun, frame.traceSettings.y,
-                                 .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0);
+    if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
+        visibility = diskVisibility(origin, sun, frame.traceSettings.y,
+                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0);
+        direct *= visibility;
+    }
 #endif
     float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)
                                     : dot(frame.vp[3], float4(i.world, 1));
@@ -158,14 +176,27 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         float obscured = ambientMask[uint2(i.clip.xy)] * frame.mistTint.w;
         occlusion *= 1 - saturate(obscured);
     }
+    float3 emission = (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
+#ifdef IFSCAPE_SURFACES
+    bool unlit = (item.flags.y & Unlit) != 0;
+    result.source = uint2(drawId + 1, i.placementId);
+    result.depth = i.clip.z;
+    result.baseMetal = float4(base, metal);
+    result.normalRough = float4(n, rough);
+    result.directVisibility = float4(unlit ? 0 : direct, visibility);
+    result.ambientVisibility = float4(unlit ? 0 : indirect * occlusion, occlusion);
+    result.emissiveVisibility = float4(emission + (unlit ? base : 0), cloud);
+    result.uv = i.uv;
+#else
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
-    color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
+    color += emission;
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
     result.color = float4(color, (item.flags.y & Transparent) ? surface.alpha : 1.0);
 #ifdef IFSCAPE_MOTION
     result.motion = velocity(i, eyeDepth);
     // Only the resolve reads this depth, which is strictly positive.
     if (fractional) result.motion.w = -result.motion.w;
+#endif
 #endif
     return result;
 }

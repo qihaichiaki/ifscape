@@ -295,10 +295,33 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
         if (step.contains("atTick")) report["snapshots"].back()["tick"]=step["atTick"];
     } else if (op == "capture") {
         const auto name=step.at("name").get<std::string>();
-        if (step.value("gameOnly", false))
-            drawGameOnly(history != nullptr || pending != nullptr);
-        else
+        if (!step.value("gameOnly", false))
             present(true, nullptr, history != nullptr || pending != nullptr);
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+        else if (step.contains("_surfaces")) {
+            if (!live_->graphics || pending)
+                throw std::invalid_argument("surface capture requires an offline game view");
+            captureKey(step);
+            const auto& points = step.at("_surfaces");
+            if (!points.is_array() || points.size() > 16)
+                throw std::invalid_argument("expected up to 16 surface pixels");
+            std::vector<std::array<int, 2>> pixels;
+            for (const auto& p : points) {
+                if (!p.is_array() || p.size() != 2 || !p[0].is_number_integer() || !p[1].is_number_integer() ||
+                    p[0] < 0 || p[0] >= width_ || p[1] < 0 || p[1] >= height_)
+                    throw std::invalid_argument("surface pixel outside render target");
+                pixels.push_back({p[0].get<int>(), p[1].get<int>()});
+            }
+            live_->graphics->surfaceCapture(
+                c, pixels, [&] { drawGameOnly(history != nullptr, true); },
+                [&](const Json& layout, std::span<const uint8_t> bytes) {
+                    writeJsonFile(output / (name + ".surface.json"), layout);
+                    writeBytes(output / (name + ".surface"), bytes);
+                });
+        }
+#endif
+        else
+            drawGameOnly(history != nullptr || pending != nullptr);
         Json item={{"frame",c.frame},{"name",name}};
         if (step.contains("atTick")) item["tick"]=step["atTick"];
         const uint64_t bytes=uint64_t(width_)*height_*4;
