@@ -127,7 +127,8 @@ void Scene::prepare(const World& world) {
                     images_.get(*path, true);
     }
 }
-void Scene::trim(const Assets::Names& keep) {
+std::vector<GpuAddress> Scene::trim(const Assets::Names& keep) {
+    std::vector<GpuAddress> dropped;
 #ifdef IFSCAPE_DEV
     surfaces.clear();
     alpha_.clear();
@@ -151,7 +152,8 @@ void Scene::trim(const Assets::Names& keep) {
         if (!row.first.starts_with("assets/") || keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->bytes();
-        ++residency;
+        for (auto& part : row.second->sections)
+            dropped.push_back((uint64_t(part.indexView.y) << 32) | part.indexView.x);
         d_.retire(row.second);
         return true;
     });
@@ -159,9 +161,9 @@ void Scene::trim(const Assets::Names& keep) {
         if (keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->buffer.capacity;
-        ++residency;
         d_.retire(row.second);
         return true;
     });
+    return dropped;
 }
 } // namespace ifscape::render::dx12

@@ -7,6 +7,11 @@ Stage::Stage(Device& d, Assets& a, Images& images)
     : d_(d), indirect_(d), temporal_(d), coverage_(d), grid_(d), post_(d), ambient_(d), reflections_(d),
       effects_(d, images), clouds_(d), scene(d, a, images) {
 }
+void Stage::trim(const Assets::Names& keep) {
+    const auto dropped = scene.trim(keep);
+    if (rays_)
+        rays_->release(dropped);
+}
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
         auto next = std::make_shared<Targets>(d_, w, h);
