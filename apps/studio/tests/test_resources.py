@@ -106,6 +106,16 @@ class Resources(unittest.TestCase):
         self.assertEqual(self.s.doc.raw[self.s.doc.scene], original)
         self.assertEqual(len(self.s.doc.redo), 1)
 
+    def test_checked_names_are_only_used_for_the_current_refresh(self):
+        self.edit("assets/灯.ibl")
+        self.script.write_bytes(b"return {}")
+        self.pending()
+        self.map.unlink()
+        with self.assertRaises(Problem) as error:
+            self.s.doc.check(self.s.doc.docs)
+        self.assertEqual(error.exception.code, "invalid_scene")
+        self.reject("invalid_scene")
+
     def test_direct_reload_matches_the_exact_written_bytes_and_base(self):
         name = self.project.game["script"]
         self.script.write_bytes(b"return {}\r\n")

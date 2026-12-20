@@ -51,6 +51,7 @@ class Check:
         self.instance_selections = {}
         self._scene_references = None
         self._scene_meshes = None
+        self.asset_names = None
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -74,6 +75,11 @@ class Check:
             return f"expected a project-relative {prefix} path"
         if any(part.startswith(".") or part == "__pycache__" for part in name.split("/")):
             return f"missing, non-canonical or out-of-project path {name!r}"
+        # Studio already scanned the exact spelling of every mounted asset.
+        # validate() checks that set against a separate guarded disk walk.
+        # Readers still guard each actual read (audio, partitions, models).
+        if prefix == "assets/" and self.asset_names is not None and name in self.asset_names:
+            return
         try:
             target = self.rules.guard(self.project.path / name).resolve()
         except (OSError, Problem):
@@ -793,8 +799,10 @@ class Check:
                 self.issue("", "expected mono or stereo Vorbis at 8–48 kHz")
 
 
-def validate(project: Project) -> dict:
+def validate(project: Project, *, mounted_assets=None) -> dict:
     check = Check(project)
+    check.asset_names = mounted_assets
+    remaining = set(mounted_assets) if mounted_assets is not None else None
     check.manifest()
     dependencies = DependencySizes()
     counts = {"scenes": 0, "tests": 0, "assets": 0}
@@ -811,10 +819,20 @@ def validate(project: Project) -> dict:
                 # The directory walk precedes sorting. A link may have been
                 # substituted since then, including to another local file.
                 info = file.lstat()
-                if redirected(info) or file.resolve() != file:
+                if redirected(info) or (resolved := file.resolve()) != file:
                     check.issue("", "file outside project or redirected project input")
                     continue
                 if folder == "assets":
+                    if remaining is not None:
+                        # Windows Path equality ignores case. The player data
+                        # map and scene references use exact portable names.
+                        if resolved.relative_to(project.path).as_posix() != name:
+                            check.issue("", "non-canonical asset path during validation")
+                            continue
+                        if name not in remaining:
+                            check.issue("", "new asset during validation, scan the project again")
+                        else:
+                            remaining.remove(name)
                     check.asset(file, size=info.st_size, dependencies=dependencies)
                 elif folder == "scenes":
                     check.scene(read_object(file))
@@ -824,6 +842,9 @@ def validate(project: Project) -> dict:
                 check.issue(exc.details.get("path", ""), str(exc))
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
+    if remaining:
+        check.file = min(remaining)
+        check.issue("", "missing or inaccessible asset during validation, scan the project again")
     for file in dependencies.changed(project.path / "assets"):
         check.file = file.relative_to(project.path).as_posix()
         check.issue("", "shared model dependency changed or became inaccessible during validation")
