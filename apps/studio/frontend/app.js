@@ -8,6 +8,7 @@ import {Docks} from './docks.js';
 import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
+import {readOverhead} from './overhead-data.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {readMotion} from './motion-replay.js';
@@ -83,10 +84,20 @@ class Workbench{
     if(prev&&s.revision<prev.revision)return;
     if(prev&&prev.revision!==s.revision)this.player.observer.cancelPlace();
     this.state=s;
+    if(navigation==='view'&&prev.view.topMap!==s.view.topMap&&
+       JSON.stringify({...prev.view,topMap:s.view.topMap})===JSON.stringify(s.view)){
+      // No player frame, camera or visibility changed. A plan view only
+      // needs the local paused snapshot, even with a very large hierarchy.
+      $('.revision').textContent='r'+s.revision;
+      this.player.observer.labels();
+      this.trial?.guard();
+      return;
+    }
     if(navigation==='select'){
       $('.revision').textContent='r'+s.revision;
       this.panels.refresh(prev);
       this.player.observer.guides.draw();
+      this.player.observer.labels();
       this.trial?.guard();
       return;
     }
@@ -265,6 +276,7 @@ class Workbench{
     if(op==='motion')return readMotion(this,args);
     if(op==='focus')return readFocus(this,args);
     if(op==='moveInView')return this.player.observer.moveInView(args);
+    if(op==='overhead')return readOverhead(this.player.observer,args);
     if(op==='input.extract')return extractInput(this,args);
     if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
@@ -549,7 +561,7 @@ class Workbench{
     }
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
-    else if(['grid','snap','lightIcons'].includes(action))this.op('view',{[action]:!s.view[action]});
+    else if(['grid','snap','lightIcons','topMap'].includes(action))this.op('view',{[action]:!s.view[action]});
     else if(action==='find')this.panels.tree.focus();
     else if(action==='sceneOptions')this.player.observer.options(a);
     else if(action==='bookmarks')this.player.observer.bookmarks();

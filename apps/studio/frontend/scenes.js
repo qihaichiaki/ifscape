@@ -84,7 +84,7 @@ export class Scenes{
       <div class="scene-track"></div></div>`,
       btn('dismiss','','取消','取消')+'<button id="switchScene" class="primary">打开场景</button>');
     const input=$('#sceneSearch'),list=$('.scene-list'),info=$('.scene-info'),track=$('.scene-track'),go=$('#switchScene');
-    let selected=path||this.live,rows,sequence=0;
+    let selected=path||this.live,rows,sequence=0,detail;
     const entry=$('#arrivalJson'),use=$('#useArrival'),issue=$('#arrivalError'),drafts=new Map();
     if(s.editorArrival)drafts.set(s.editorScene,JSON.stringify(s.editorArrival,null,2));
     if(app.player.failure&&s.editorArrival)$('.scene-arrival').open=true;
@@ -115,13 +115,21 @@ export class Scenes{
         if(on)row.scrollIntoView({block:'nearest'});
       }
       go.disabled=!name;
+      info.classList.remove('error');
       info.textContent=name?'正在读取场景…':'没有匹配的场景';
       if(!name)return;
-      this.source(name).then(r=>{
+      detail=this.source(name).then(r=>{
         if(n!==sequence)return;
         info.innerHTML=`<b>${esc(r.name)}</b> · ${r.dimension.toUpperCase()} · ${r.entities} 对象 · ${r.prefabs} 预制体
           <small class="clip">${esc(name)}</small>`;
-      }).catch(e=>{if(n===sequence){info.textContent=errorLabel(e);go.disabled=true;}});
+        return true;
+      }).catch(e=>{
+        if(n!==sequence)return;
+        const issue=e.info?.issues?.[0];
+        info.classList.add('error');
+        info.textContent=[errorLabel(e),issue?.file||name,issue?.path,issue?.message].filter(Boolean).join(' ');
+        go.disabled=true;
+      });
     };
     const render=()=>{
       const terms=input.value.toLowerCase().trim().split(/\s+/);
@@ -142,10 +150,16 @@ export class Scenes{
     };
     list.onclick=e=>{const b=e.target.closest('.scene-item');if(b)choose(b.dataset.path);};
     list.ondblclick=e=>{if(e.target.closest('.scene-item'))go.click();};
-    go.onclick=()=>{
+    go.onclick=async()=>{
       const arrival=read();
-      if(arrival)this.open(selected,false,arrival);
-      else{$('.scene-arrival').open=true;entry.focus();}
+      if(!arrival){$('.scene-arrival').open=true;entry.focus();return;}
+      // Opening can overtake validation of a large scene. Keep errors at
+      // the selected row and ignore requests superseded by a newer choice.
+      const n=sequence;
+      go.disabled=true;
+      if(!await detail||n!==sequence||!go.isConnected||!$('#modal').open)return;
+      go.disabled=false;
+      this.open(selected,false,arrival);
     };
     render();input.focus();
     const r=app.review,history=(r.active?r.clip?.history:app.player.timeline)||[];

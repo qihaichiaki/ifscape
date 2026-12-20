@@ -4,6 +4,7 @@ import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,d
         lens,round,bodyFrame} from './geometry.js';
 import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {beginMove,grips,shift,sampleMove} from './move-in-view.js';
+import {updateOverhead} from './overhead.js';
 import {Guides} from './guides.js';
 import {selectedJoints} from './joint-guides.js';
 import {MeshWires} from './collision-mesh.js';
@@ -13,6 +14,7 @@ import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
 const property={move:'position',rotate:'rotation',scale:'scale',moveXZ:'position'};
 const names={move:'移动',rotate:'旋转',scale:'缩放',moveXZ:'等高拖动'};
+const unitBox=[[-.5,-.5,-.5],[.5,.5,.5]];
 const inside=([x,y],canvas)=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height;
 const locked=(e)=>e.isComposing||e.target.closest?.('input,textarea,select,[contenteditable=true]');
 
@@ -30,6 +32,7 @@ export class Scene{
     this.bind();
   }
   reset(){
+    this.overhead?.hide();
     clearTimeout(this.wheelTimer);
     this.clearFlight();
     this.draft=this.preview=this.drag=this.hit=this.pendingPick=null;
@@ -48,8 +51,14 @@ export class Scene{
       const s=e.probe.size||[10,10,10];
       return [mul(s,-.5),mul(s,.5)];
     }
-    if(['@cube','@sphere'].includes(e.mesh?.model))return [[-.5,-.5,-.5],[.5,.5,.5]];
-    return e.mesh&&this.app.state.assets.find(f=>f.path===e.mesh.model)?.box;
+    if(e.mesh?.model==='@cube'||e.mesh?.model==='@sphere')return unitBox;
+    if(!e.mesh)return;
+    const {assets}=this.app.state;
+    if(this.indexed!==assets){
+      this.indexed=assets;
+      this.meshBounds=new Map(assets.filter(f=>f.box).map(f=>[f.path,f.box]));
+    }
+    return this.meshBounds.get(e.mesh.model);
   }
   anchor(e,tr){
     const box=this.box(e);
@@ -92,6 +101,7 @@ export class Scene{
     $('#sceneLabel').textContent=mode+(level?'　·　等高拖动':'');
     $('#soloHint').hidden=!solo.length;
     $('#soloHint').textContent='隔离 '+solo.length+' 项　×';
+    updateOverhead(this);
   }
   request(game=false,excluded=[]){
     return game?{op:'observe'}:{op:'observe',['camera'+this.app.state.dimension]:this.camera(),
@@ -99,6 +109,7 @@ export class Scene{
   }
   render(force=false){
     if(!this.player.api||!this.player.last||!force&&this.app.state.view.mode==='game')return;
+    if(this.overhead&&!this.overhead.panel.hidden)this.overhead.draw();
     const request=this.request(),rows=this.placement.rows;
     if(rows)request.additions=rows;
     if(this.player.native)return this.player.sceneFrame(request);
@@ -175,6 +186,7 @@ export class Scene{
   async focus(){
     const s=this.app.state;
     if(!this.player.last||!await this.instances.ready(this.player.last.entities,s.selectedIds))return;
+    if(this.overhead)this.overhead.fitted=false;
     return this.setCamera(this.framedCamera(s.selection,this.camera(),s.selectedIds)||{});
   }
   framedCamera(id,cam,ids){
@@ -315,7 +327,7 @@ export class Scene{
   }
   wheel(e){
     if(this.placement.active)return this.placement.wheel(e);
-    if(!this.player.api||this.drag||this.placing||this.app.review?.marking)return;
+    if(!this.player.api||this.drag||this.pendingPick||this.overhead?.drag||this.placing||this.app.review?.marking)return;
     e.preventDefault();
     const cam=this.camera(),k=Math.exp(-clamp(e.deltaY*(e.deltaMode?20:1),-360,360)*.0018);
     if(cam.center){
@@ -388,6 +400,7 @@ export class Scene{
     this.update({...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
   }
   async begin(e){
+    if(this.overhead?.drag||this.overhead?.finishing)return;
     if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking||e.target.closest('button'))return;
     this.pendingPick=null;
     if(this.placement.active)return this.placement.click(e);
@@ -417,6 +430,9 @@ export class Scene{
       const guides=this.guides;
       handle=guides.hit(p);
       if(!handle){
+        // Wheel or flight navigation may have queued a newer camera than
+        // the overlay. Use the same camera as the pick request.
+        const gripLens=s.tool==='moveXZ'?lens(this.camera(),this.canvas.width,this.canvas.height):null;
         let hit=this.selectAt(p);
         if(hit?.then){
           // A native hit test crosses a process boundary. Preserve the
@@ -437,7 +453,7 @@ export class Scene{
           const group=grips(doc,s.selectedIds,hit.id);
           const ids=group?s.selectedIds:[hit.id];
           try{
-            this.drag={...beginMove(this,hit,ids,p,l),kind:s.tool,p,id:hit.id,revision:s.revision,
+            this.drag={...beginMove(this,hit,ids,p,gripLens),kind:s.tool,p,id:hit.id,revision:s.revision,
               selectAfter:!group,foot:bounds(this,doc,ids)?.lo[1]};
           }catch(error){this.app.error(error);return;}
         }else if(s.tool==='moveXZ'||this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!doc[hit.id]||this.app.review.active){
@@ -603,6 +619,7 @@ export class Scene{
   bind(){
     const root=this.root;
     const interrupt=()=>{
+      this.overhead?.cancel();
       this.cancelPlace();
       if(this.flying||this.drag?.kind==='fly')this.exitFlight();
       else this.end(true);
@@ -630,6 +647,7 @@ export class Scene{
       toggle('axes','参考轴'),toggle('grid','网格',hint('grid')),toggle('frustum',flat?'玩家画面边界':'玩家相机视锥'),
       toggle('colliders','碰撞体'),toggle('snap','吸附','Ctrl')];
     if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')],
+      toggle('topMap','俯视小图'),
       ['正视图 · XY',()=>this.standard('front'),'axis'],['俯视图 · XZ',()=>this.standard('top'),'axis'],
       ['右视图 · YZ',()=>this.standard('right'),'axis'],toggle('lightIcons','显示未选中的灯光与探针图标'),
       [v.solo.length?'退出隔离':'隔离所选对象',()=>this.solo(),'layers']);

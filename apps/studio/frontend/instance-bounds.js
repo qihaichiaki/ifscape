@@ -41,6 +41,7 @@ export class InstanceBounds{
       const {app}=this.scene;
       if(app.closed)return;
       this.scene.guides.draw();
+      if(this.scene.overhead?.frame)this.scene.overhead.update(true);
       app.panels.updateBounds();
     });
   }
