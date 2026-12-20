@@ -9,7 +9,7 @@ end
 
 local directions={{0,1},{1,0},{0,-1},{-1,0},{0,1},{-1,0},{0,-1},{1,0}}
 local angles={0,90,180,270,360,270,180,90}
-local routes={"walk","jog","starts","brake","turn","redirect","strafe"}
+local routes={"walk","jog","starts","brake","turn","redirect","spin","strafe"}
 local function drive(s,i)
     local stage=1+math.floor(i/60)
     local x,z,yaw,turn=0,0.98172,0,240
@@ -26,6 +26,7 @@ local function drive(s,i)
         if cycle==3 and z==0 then s.vx,s.vz=0,0 end
     end
     if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
+    if s.route=="spin" then z,yaw,turn=0,s.yaw+(i>=30 and i<430 and 115 or 0),115 end
     if s.route=="redirect" or s.route=="strafe" then
         local d=directions[stage]
         local speed=d[1]==0 and 5 or 2.25
@@ -56,7 +57,8 @@ local function drive(s,i)
 end
 
 local function stats()
-    return {contacts=0,slide=0,peak=0,root=0,turn=0,knee=0,angle=0,samples={},low=1,near=0}
+    return {contacts=0,slide=0,peak=0,root=0,turn=0,knee=0,angle=0,samples={},low=1,near=0,
+            turning=0,stalled=0,hold=0,longest=0}
 end
 local function leg(c,id,r,side)
     local foot=c.socket(id,"ball_"..side).position
@@ -88,6 +90,13 @@ local function measure(c,id,r,frame,query)
     local v=query.velocity
     r.root=r.root+length(frame.rootDelta[1]*60-v[1],frame.rootDelta[3]*60-v[2])
     r.turn=r.turn+math.abs(frame.yawDelta*60-query.turnRate)
+    if math.abs(query.turnRate)>1 and length(v[1],v[2])<.001 then
+        r.turning=r.turning+1
+        if frame.yawDelta*query.turnRate<=0 or math.abs(frame.yawDelta*60)<1 then
+            r.stalled,r.hold=r.stalled+1,r.hold+1
+            r.longest=math.max(r.longest,r.hold)
+        else r.hold=0 end
+    else r.hold=0 end
     leg(c,id,r,"l")
     leg(c,id,r,"r")
 end

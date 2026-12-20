@@ -95,6 +95,54 @@ void matchStartTests(animation::MotionDatabase db) {
     check(!db.choose(query, 0, .1).change, "an intentional pose-only search leaves travel unrestricted");
 }
 
+void matchTurnTests(animation::Rig rig, Json index) {
+    // Two turning steps with a short planted pause between them. Only
+    // the final stationary suffix may start another copy of the turn.
+    auto& clip = index["clips"][3];
+    clip.erase("velocity");
+    clip["next"] = "Idle_Loop";
+    const auto root = std::make_shared<animation::RootCurve>();
+    root->keys = {{0, {}}, {.25, {0, 0, 45}}, {.375, {0, 0, 45}}, {.625, {0, 0, 90}}, {1, {0, 0, 90}}};
+    animation::ClipLibrary::Entries entries;
+    for (auto& item : index["clips"])
+        entries[item["clip"].get<std::string>()].duration = item["duration"].get<float>();
+    entries["Sprint"].root = root;
+    rig.library = std::make_shared<animation::ClipLibrary>(std::move(entries));
+    const auto duration = clip["duration"].get<double>();
+    auto& samples = clip["rows"];
+    for (size_t j = 0; j < samples.size(); ++j) {
+        const auto phase = double(j) / (samples.size() - 1);
+        auto& row = samples[j];
+        row[19] = row[22] = row[24] = row[26] = 0;
+        row[33] = row[34] = 1;
+        if (phase < .25 || (phase > .375 && phase < .625)) {
+            row[20] = 90;
+            for (size_t h = 0; h < 3; ++h) {
+                const auto angle = glm::radians(90 * index["horizons"][h].get<double>());
+                row[27 + 2 * h] = std::sin(angle);
+                row[28 + 2 * h] = std::cos(angle);
+            }
+        }
+    }
+    const animation::MotionDatabase db(rig, "turn", index);
+    MotionQuery3D q;
+    q.turnRate = 90;
+    const auto repeated = db.choose(q, 3, .8 * duration);
+    check(repeated.change && repeated.track == 3 && repeated.time < .625 * duration &&
+              repeated.evidence.reason == "repeat",
+          "a new same-direction turn steps out of the completed hold");
+    check(db.choose(q, 3, .3125 * duration).evidence.reason != "repeat",
+          "a planted pause inside a turn still belongs to the active step");
+    samples.back()[33] = 0;
+    const animation::MotionDatabase single(rig, "turn", index);
+    check(single.choose(q, 3, .8 * duration).evidence.reason != "repeat", "single support is not a stable turn exit");
+    q.goal = MotionGoal3D{};
+    check(db.choose(q, 3, .8 * duration).evidence.reason != "repeat", "no extra step at the requested heading");
+    q.goal.reset();
+    q.turnRate = -90;
+    check(db.choose(q, 3, .8 * duration).evidence.reason != "repeat", "opposite input does not restart a left turn");
+}
+
 void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
     constexpr auto file = "assets/scripts/matching.lua";
     const std::string source = R"lua(
@@ -295,6 +343,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
           "index carries its authored sample schedule");
     matchSearchTests(db);
     matchStartTests(db);
+    matchTurnTests(rig, index);
     matchedContactTests(c, rig, index);
     MotionQuery3D corner;
     corner.velocity = {1, 0};

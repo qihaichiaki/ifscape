@@ -15,6 +15,7 @@ struct MotionTrack {
     size_t first = 0, intervals = 0;
     std::optional<size_t> next;
     Planar travel;
+    std::optional<double> turnHold;
     bool moves() const { return travel.x * travel.x + travel.z * travel.z >= 1.e-6; }
     Planar at(double time) const;
 };

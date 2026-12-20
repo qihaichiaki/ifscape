@@ -23,7 +23,7 @@ from toolchain.sessions.runner import execute
 
 SAMPLE = ROOT / "templates/locomotion"
 ORIGINAL = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
-ROUTES = ("walk", "jog", "starts", "brake", "turn", "redirect", "strafe")
+ROUTES = ("walk", "jog", "starts", "brake", "turn", "redirect", "spin", "strafe")
 
 
 def read(path):
@@ -117,6 +117,9 @@ def metrics(stats):
         peakSide=stats["side"],
         velocityError=round(stats["root"] / 480, 4),
         turnError=round(stats["turn"] / 480, 3),
+        turnFrames=stats["turning"],
+        stalled=stats["stalled"],
+        longestHold=stats["longest"],
         shinRms=round(math.sqrt(stats["knee"] / 958), 3),
         shinPeak=round(stats["angle"], 3),
     )
@@ -280,6 +283,11 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         )
     require("Turn90_L" in rows["turn"]["clips"], rows["turn"])
     require(rows["turn"]["match"]["turnError"] < rows["turn"]["graph"]["turnError"], rows["turn"])
+    spin = rows["spin"]
+    repeats = [change for change in spin["changes"] if change["reason"] == "repeat"]
+    require(7 <= len(repeats) <= 9 and all(30 < item["tick"] < 430 for item in repeats), spin)
+    require(spin["match"]["turnFrames"] == 400 and spin["match"]["stalled"] < 5, spin)
+    require(spin["match"]["turnError"] < 2 and spin["locked"]["peakMm"] < 17, spin)
     require(rows["brake"]["switches"] >= 6, rows["brake"])
     require(rows["walk"]["switches"] <= 3 and rows["jog"]["switches"] <= 4, rows)
     # The small fixture has no lateral or backward footage. Checking its
@@ -296,6 +304,9 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         if scenario in ("brake", "redirect"):
             require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
+        turn = rows["turn"]["match"]
+        require(turn["turnFrames"] == 329 and turn["stalled"] <= 5 and turn["longestHold"] <= 2, turn)
+        require(turn["turnError"] < 2 and rows["turn"]["locked"]["peakMm"] < 17, rows["turn"])
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)

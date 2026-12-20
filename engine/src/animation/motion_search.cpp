@@ -66,12 +66,10 @@ MotionCost3D score(const MotionFeatures& row, const MotionFeatures& target, cons
 // freezes at speed zero. Only restrict the search when the library has a
 // suitable alternative. Preserve ordinary scoring for unsupported directions.
 enum class Travel { any, rest, moving };
-Travel intent(const MotionDatabase& db, const MotionTrack& current, Vec2 velocity, Vec2 future,
-              const std::array<Vec3, 3>& desired) {
+Travel intent(const MotionDatabase& db, const MotionTrack& current, Vec2 velocity, Vec2 future, bool rest) {
     if (db.factors[2] == 0 && db.factors[4] == 0)
         return Travel::any;
-    if (glm::length(velocity) < .001f &&
-        std::all_of(desired.begin(), desired.end(), [](Vec3 v) { return glm::length(Vec2(v)) < .001f; })) {
+    if (rest) {
         for (const auto& clip : db.clips)
             if (!clip.next && !clip.moves() && std::abs(clip.travel.yaw) < 1)
                 return Travel::rest;
@@ -129,7 +127,10 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     weights[5] *= heading;
     // A blocked moving loop has zero playback rate. Neither pose bias nor
     // inertia can be allowed to hold that exact same pose indefinitely.
-    const auto travel = active ? intent(*this, clips[*active], query.velocity, future, info.desired) : Travel::any;
+    const bool rest =
+        glm::length(query.velocity) < .001f &&
+        std::all_of(info.desired.begin(), info.desired.end(), [](Vec3 v) { return glm::length(Vec2(v)) < .001f; });
+    const auto travel = active ? intent(*this, clips[*active], query.velocity, future, rest) : Travel::any;
     const bool turning = std::abs(query.turnRate) >= 1 || std::any_of(info.desired.begin(), info.desired.end(),
                                                                       [](Vec3 v) { return std::abs(v.z) >= 1; });
     const auto allowed = [&](size_t index) {
@@ -145,9 +146,12 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         return true;
     };
     const bool usePose = active.has_value() || info.observed;
+    bool repeatTurn = false;
     double best = std::numeric_limits<double>::infinity();
     if (active) {
         const auto& clip = clips[*active];
+        repeatTurn = clip.turnHold && time >= *clip.turnHold && rest && std::abs(query.turnRate) > 1 &&
+                     clip.travel.yaw * query.turnRate > 0 && info.desired.front().z * query.turnRate > 0;
         choice.track = *active;
         choice.time = time;
         info.row = clip.first + std::min(clip.intervals, size_t(time / clip.duration * clip.intervals));
@@ -164,9 +168,10 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         if (best <= 0)
             break;
         const auto& clip = clips[block.track];
-        // A one-shot cannot jump back into itself. Ordinary loops play forward
-        // unless a fresh observed pose explicitly asks to recover a new phase.
-        if (!allowed(block.track) || finished == block.track || (active == block.track && (clip.next || !query.pose)))
+        // A fresh observation can recover a loop phase. Only a completed
+        // in-place turn can re-enter the same one-shot, never a moving step.
+        const bool same = active == block.track;
+        if (!allowed(block.track) || finished == block.track || (same && (clip.next ? !repeatTurn : !query.pose)))
             continue;
         // The nearest point of the trajectory box is a lower bound. Pose
         // terms are nonnegative so this culling cannot alter the winner.
@@ -176,7 +181,11 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         if (score(nearest, target, weights, false).total() >= best)
             continue;
         for (size_t row = block.begin; row < block.end; ++row) {
+            if (same && clip.next && rows[row][20] * query.turnRate <= 0)
+                continue;
             const auto at = double(row - clip.first) * clip.duration / clip.intervals;
+            if (clip.turnHold && at >= *clip.turnHold)
+                break;
             // Do not choose a one-shot that would immediately transition out.
             if (clip.next && (at + seconds * maxRate > clip.duration || (at > 0 && at + fade > clip.duration)))
                 continue;
@@ -187,7 +196,7 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
             best = cost.total();
             info.selected = cost;
             info.row = row;
-            info.reason = active ? "match" : "initial";
+            info.reason = same && clip.next ? "repeat" : active ? "match" : "initial";
             choice.track = block.track;
             choice.time = at;
             choice.change = true;
