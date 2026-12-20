@@ -195,6 +195,98 @@ class Plan(unittest.TestCase):
         self.fails("invalid_retarget", "--omit", "root")
         self.fails("retarget_incompatible", "--omit", "calf_l")
 
+    def test_arm_clearance_respects_grips_helpers_and_planted_feet(self):
+        variant(MODEL, self.target, split_pivots)
+        selected = ("Walk_Loop", "Punch_Jab", "Jump_Loop")
+        options = [v for k in selected for v in ("--clip", k, "--arm-clearance", k)]
+        plan = self.plan(*options, "--clip", "Idle_Loop", "--plant", "Walk_Loop", target=self.target)
+        spec = plan["profile"]
+        cfg = spec.pop("armClearance")
+        self.assertEqual(cfg["clips"], list(selected))
+        self.assertEqual([a["chain"] for a in cfg["arms"]], [hand["chain"] for hand in plan["hands"]])
+        self.assertTrue(all(p["radius"] > 0 for p in cfg["body"]))
+        spec["clips"]["Punch_Jab"]["grips"] = [
+            dict(
+                chain=plan["hands"][1]["chain"],
+                anchor="spine_03",
+                socket="middle_01_r",
+                follow="middle_01_r",
+                followScale=0.92,
+            )
+        ]
+
+        def bake(file):
+            write_json(self.profile, spec)
+            result = self.run_cli("retarget", MODEL, self.target, "--profile", self.profile, "--out", file)
+            return {clip["source"]: clip for clip in result["transfer"]["clips"]}
+
+        plain = self.folder / "plain.glb"
+        baseline = bake(plain)
+        # Simulate bulkier armour with the authored local shapes, keeping the
+        # actual source character and motion unchanged for the control pass.
+        spec["armClearance"] = cfg
+        for sphere in cfg["body"]:
+            sphere["radius"] += 0.14
+        cfg.update(maxSwing=25, maxExtension=18)
+        result = bake(self.out)
+        self.assertNotIn("armClearance", result["Idle_Loop"])
+        self.assertEqual(result["Walk_Loop"]["legs"], baseline["Walk_Loop"]["legs"])
+        for arm in result["Walk_Loop"]["armClearance"]:
+            self.assertGreater(arm["before"], 0.05)
+            self.assertLess(arm["after"], 0.001)
+            self.assertGreater(arm["handShift"], 0.03)
+        self.assertTrue(all(a["handShift"] == 0 for a in result["Jump_Loop"]["armClearance"]))
+        jab = result["Punch_Jab"]
+        left, right = jab["armClearance"]
+        self.assertGreater(left["extension"], 2)
+        self.assertLessEqual(left["extension"], 18)
+        self.assertLessEqual(left["swing"], 25)
+        self.assertLess(left["after"], left["before"])
+        self.assertEqual(right["preserved"], "grip")
+        self.assertEqual(right["handShift"], 0)
+        self.assertEqual(jab["grips"], baseline["Punch_Jab"]["grips"])
+        with library(plain) as original, library(self.out) as actual:
+            for key, row in result.items():
+                clip = row["name"]
+                times = np.linspace(0, actual.length(clip), 97)
+                before, after = original.sample(clip, times), actual.sample(clip, times)
+                self.assertEqual(set(before), set(after))
+                changed = {
+                    actual.label(i)
+                    for (i, path), values in after.items()
+                    if not np.array_equal(values, before[i, path])
+                }
+                expected = (
+                    {"upperarm_l", "lowerarm_l", "upperarm_r", "lowerarm_r"}
+                    if key == "Walk_Loop"
+                    else ({"upperarm_l", "lowerarm_l"} if key == "Punch_Jab" else set())
+                )
+                self.assertEqual(changed, expected)
+
+    def test_clearance_rejects_missing_anatomy_and_unsafe_authored_shapes(self):
+        flags = ("--clip", "Walk_Loop", "--arm-clearance", "Walk_Loop")
+        self.fails("invalid_retarget", *flags, "--arm-clearance", "Walk_Loop")
+        self.fails("invalid_retarget", "--clip", "Walk_Loop", "--arm-clearance", "Sprint_Loop")
+        self.assertIn("head", self.fails("retarget_clearance", *flags, "--omit", "Head")["missing"])
+
+        def change(field, value, expected):
+            spec = self.plan(*flags)["profile"]
+            where = spec["armClearance"]
+            for key in field[:-1]:
+                where = where[key]
+            where[field[-1]] = value
+            write_json(self.profile, spec)
+            with self.assertRaises(Problem) as exc:
+                self.run_cli("retarget", MODEL, MODEL, "--profile", self.profile, "--out", self.out)
+            self.assertEqual(exc.exception.code, "invalid_retarget")
+            self.assertEqual(exc.exception.details["path"], "/armClearance/" + expected)
+            self.assertFalse(self.out.exists())
+
+        change(["maxSwing"], 110, "maxSwing")
+        change(["body", 0, "radius"], -0.01, "body/0/radius")
+        change(["body", 0, "node"], "hand_l", "body")
+        change(["arms", 0, "probes", 0, "node"], "foot_r", "arms/0/probes/0/node")
+
     def test_bake_ambiguous_wrists_ankles_and_toes_through_plant_and_gait(self):
         ids = {}
 

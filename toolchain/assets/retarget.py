@@ -121,6 +121,46 @@ def chains(items, path, grips=False):
                     valid(0 <= point[3] <= 1, key + "/3", "Expected a toe weight in 0..1")
 
 
+def arm_clearance(spec, clips):
+    path = "/armClearance"
+    fields(spec, path, {"clips", "body", "arms", "padding", "maxSwing", "maxExtension"})
+    keys = spec.get("clips")
+    valid(
+        isinstance(keys, list) and keys and all(name(k) and k in clips for k in keys) and len(keys) == len(set(keys)),
+        path + "/clips",
+        "Select distinct source clips for arm clearance",
+    )
+    for key in ("maxSwing", "maxExtension"):
+        value = spec.get(key, 42)
+        valid(scalar(value) and 0 <= value <= 90, path + "/" + key, "Choose a limit in degrees from 0 to 90")
+    pad = spec.get("padding", 0)
+    valid(scalar(pad) and pad >= 0, path + "/padding", "Choose a non-negative distance in metres")
+
+    def spheres(items, loc):
+        valid(isinstance(items, list) and 1 <= len(items) <= 12, loc, "Expected 1 to 12 fitted spheres")
+        for index, sphere in enumerate(items):
+            prefix = f"{loc}/{index}"
+            fields(sphere, prefix, {"node", "offset", "radius"})
+            valid(name(sphere.get("node")), prefix + "/node", "Choose a target joint")
+            vector(sphere.get("offset"), prefix + "/offset")
+            r = sphere.get("radius")
+            valid(scalar(r) and r > 0, prefix + "/radius", "Choose a positive radius in metres")
+
+    spheres(spec.get("body"), path + "/body")
+    arms = spec.get("arms")
+    valid(isinstance(arms, list) and 1 <= len(arms) <= 2, path + "/arms", "Choose one or both arms")
+    for index, arm in enumerate(arms):
+        loc = f"{path}/arms/{index}"
+        fields(arm, loc, {"chain", "probes"})
+        chain = arm.get("chain")
+        valid(
+            isinstance(chain, list) and len(chain) == 3 and all(map(name, chain)) and len(set(chain)) == 3,
+            loc + "/chain",
+            "Choose the source shoulder, elbow and hand",
+        )
+        spheres(arm.get("probes"), loc + "/probes")
+
+
 def profile(file):
     cfg = read_object(file)
     fields(
@@ -132,6 +172,7 @@ def profile(file):
             "map",
             "legs",
             "legClips",
+            "armClearance",
             "clips",
             "fps",
             "yaw",
@@ -170,6 +211,8 @@ def profile(file):
     feet = {item["chain"][-1] for item in cfg.get("legs", [])}
     clips = cfg.get("clips")
     valid(isinstance(clips, dict) and clips, "/clips", "Select at least one source clip")
+    if "armClearance" in cfg:
+        arm_clearance(cfg["armClearance"], clips)
     active = cfg.get("legClips")
     if "legClips" in cfg:
         valid(

@@ -34,6 +34,12 @@ def register(actions):
     parser.add_argument(
         "--plant", metavar="CLIP", action="append", help="Fit foot contacts on a selected straight stride, repeatable"
     )
+    parser.add_argument(
+        "--arm-clearance",
+        metavar="CLIP",
+        action="append",
+        help="Fit forearm and palm clearance to the skinned target on a selected clip, repeatable",
+    )
     parser.add_argument("--clearance", type=float, help="Low-foot tolerance for --plant in meters (default 0.011)")
     parser.add_argument(
         "--pace",
@@ -76,7 +82,17 @@ def dispatch(args):
 
     digests = [sha256(source), sha256(target)]
     result = analyze(
-        source, target, args.clip, args.prefix, args.root, overrides, args.plant, args.clearance, args.pace, args.soles
+        source,
+        target,
+        args.clip,
+        args.prefix,
+        args.root,
+        overrides,
+        args.plant,
+        args.clearance,
+        args.pace,
+        args.soles,
+        args.arm_clearance,
     )
     if [sha256(guard(p)) for p in (source, target)] != digests:
         raise Problem("changed", "A retarget input changed during analysis. Run again.")

@@ -92,6 +92,30 @@ python ifscape.py asset root-motion boots.glb --root root --yaw --clip UAL_Jog_B
 
 在上述骑士上，每段均匀取 96 帧，按实际蒙皮权重检查鞋底。后撤最深穿插由约 127 毫米降至约 3 毫米，左移由约 83 毫米降至约 2 毫米。实机还要检查前掌离地时机、转动速度和落脚过渡。可用 [inspect --pose](pose_trace.md) 比较各探针的近地移动，用 [Footing3D](footing3d.md) 适配地形。
 
+## 宽胸甲、大头盔与手臂摆动
+
+角色身材差异很大时，肩肘角度看起来正确，拳头却可能穿进头盔。对需要调整的片段重复指定 `--arm-clearance`。例如从[第三人称模板](../templates/locomotion)的动作库中挑出走路和刺拳，一起烘焙到[上述骑士](#跨角色复现)。
+
+```powershell
+$source = "templates/locomotion/assets/models/actor.glb"
+python ifscape.py asset retarget-plan $source Knight.glb --prefix QA_ --clip Walk_Loop --clip Punch_Jab --plant Walk_Loop --soles mesh --arm-clearance Walk_Loop --arm-clearance Punch_Jab --out armour.json --json
+python ifscape.py asset retarget $source Knight.glb --profile armour.json --out armour.glb --json
+```
+
+工具从目标蒙皮估算头部、躯干、前臂和掌心的球形范围。烘焙时只调整肩关节摆动与肘部伸展，沿原来的屈伸平面打开肘关节，保留辅助骨、手腕与手指的局部姿势。结果直接写入动画轨道。源骨架、目标骨架和其他动作不变。
+
+查看配对表的 `armClearance`，在原件更新或换装后重新提取。
+
+- `clips` 列出**源**片段名。抱胸、抚脸、触碰服装等有意接触不宜自动校正。已有 `grips` 的手臂以及承载该握持支点的手臂在整段中保持原约束。
+- `body` 保存头和躯干上的球。每个球用目标 `node`、该节点的局部 `offset` 和以米计的 `radius` 表示。躯干按骨盆到头部的连续关节合计蒙皮权重，头部按子树合计。各组要求至少六个权重达到 55% 的采样点。
+- `arms` 中每项的 `chain` 是[握持](#双手握持)所用的三个源关节。每侧 `probes` 使用肘关节或其后代上的球，格式与 `body` 相同。可以只保留单侧手臂。每组允许 1 至 12 个球。
+- 手穿过胸甲时，可稍增相应球的 `radius` 或以米计的 `padding`。若摆臂过大，先核对头饰和配件是否混入采样，再缩小球或限制 `maxSwing`（肩）和 `maxExtension`（肘）。两项以度计，默认 42，范围 0 到 90。
+- 刚性剑盾、衣摆物理、手指细节与两臂之间的互碰不在求解范围内。独立刚性附件不参与蒙皮采样。必要时为头盔或袖口手工添加球。使用[节点选择](model_nodes.md)隐藏不需要的武器，再确认动作本身。
+
+设计时参考了 [Contact-Aware Retargeting of Skinned Motion](https://openaccess.thecvf.com/content/ICCV2021/papers/Villegas_Contact-Aware_Retargeting_of_Skinned_Motion_ICCV_2021_paper.pdf) 对有意接触和穿插的区分。若境用关节局部球估计深度，按转轴求受限修正。报告中的球重叠不等于实际网格穿插深度。
+
+源码版可执行 `python -B tests/regression/arm_clearance.py --knight Knight.glb` 独立检查烘焙后的蒙皮三角形。该脚本对 12 段动作各采样 97 帧。上述版本的骑士双掌边穿过躯干或头部三角形的姿态从 793 帧降为 0 帧。计入前臂和袖口后，穿过三角形的边累计从 130,173 减至 61,328，袖口与身体仍常有交叠。此检查不统计完全包在内部且没有穿越表面的网格，也不能代替连续播放。
+
 ## 跑通一个样例
 
 在若境源码根目录运行下列 PowerShell 命令。需要若境美术工具所用的 NumPy。示例在新目录生成两份微型 GLB 和一份配对表，不需要 Blender。
@@ -222,6 +246,8 @@ python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile drink.json --o
 | `legs[].shoe` | `penetrationBefore` 记录原鞋底相对初始脚掌目标的下探深度，`lift` 是所需最大补高。以度为单位比较原弯曲 `bendBefore`、修正后弯曲 `bendAfter` 和最大修正角 `tiltCorrection`。 |
 | `grips[].before`、`after` | 当前握持强度对应的目标点距手掌的最大距离。 |
 | `grips[].heldError`、`peakPhase`、`helpers` | 全权重阶段的最大偏差、整段最大偏差所在相位、跨过的辅助骨。若全权重时准确但过渡误差大，检查接近和松开的时刻。 |
+| `armClearance[].before`、`after`、`peakPhase` | 身体球与前臂或掌心球的峰值重叠量，含留白及相邻键中点检查，以及校正后峰值相位。未保留握持时超过一厘米会提示。它不参与 `maxError` 的硬性判断。 |
+| `armClearance[].handShift`、`swing`、`extension` | 采样键上手部关节位移峰值（米）、肩摆角和肘伸展角峰值（度）。`"preserved": "grip"` 表示保留原握持。 |
 | `drop`、`travel`、`velocity` | 最大骨盆下沉、目标每周期平移和每秒速度。 |
 
 校正后的滑移、承重误差、穿地和完全握稳后的偏差还会抽查相邻键的中点。超过 1 厘米会产生 `warnings`。顶层加入 `"maxError": 0.003` 可令超过 3 毫米的结果以 `retarget_reach` 失败。应结合实际控制器和相机检查连续播放，尤其是鞋尖、肘部、道具与衣摆。抽样不会检测所有时刻，也不处理关节限位、手指包覆或场景避碰。
