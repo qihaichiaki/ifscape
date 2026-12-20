@@ -26,6 +26,9 @@ def register(actions):
     parser.add_argument(
         "--map", metavar="SOURCE=TARGET", action="append", default=[], help="Pair by name or #index, repeatable"
     )
+    parser.add_argument(
+        "--omit", metavar="SOURCE", action="append", default=[], help="Leave a source helper unpaired, repeatable"
+    )
     parser.add_argument("--clip", action="append", help="Source clip name, repeatable. Defaults to the entire library")
     parser.add_argument("--prefix", default="", help="Prefix for added clips to avoid name conflicts")
     parser.add_argument(
@@ -61,6 +64,9 @@ def dispatch(args):
         key, _, joint = value.partition("=")
         valid(name(key) and name(joint) and key not in overrides, "/map", "Use --map SOURCE=TARGET once per joint")
         overrides[key] = joint
+    for key in args.omit:
+        valid(name(key) and key not in overrides, "/map", "Use either --map or --omit once per source joint")
+        overrides[key] = None
     if str(TOOLS / "python") not in sys.path:
         sys.path.insert(0, str(TOOLS / "python"))
     try:

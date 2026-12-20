@@ -164,6 +164,7 @@ def choose_roots(src, dst, explicit, overrides):
     def pair(key):
         i = unique(src, a, key)
         if i in overrides:
+            valid(overrides[i][1] is not None, "/map/" + src.label(i), "Do not omit the motion root or pelvis")
             return i, dst.node(overrides[i][1])
         return i, unique(dst, b, key)
 
@@ -182,8 +183,8 @@ def choose_roots(src, dst, explicit, overrides):
     )
 
 
-def spine(rig, roles):
-    items = sorted(roles.get("spine", []), key=lambda i: len(list(rig.ancestors(i))))
+def spine(rig, roles, omitted=()):
+    items = sorted((i for i in roles.get("spine", []) if i not in omitted), key=lambda i: len(list(rig.ancestors(i))))
     if any(not rig.under(child, parent) for parent, child in zip(items, items[1:])):
         raise Problem(
             "retarget_ambiguous",
@@ -205,6 +206,7 @@ def suggest(src, dst, explicit, overrides):
     overrides = bindings(src, overrides)
     root, target = choose_roots(src, dst, explicit, overrides)
     a, b = candidates(src, root), candidates(dst, target)
+    omitted = {i for i, (_, value) in overrides.items() if value is None}
     pairs, methods, used = {}, {}, set()
 
     def add(i, j, method):
@@ -226,6 +228,9 @@ def suggest(src, dst, explicit, overrides):
     known = {i for items in a.values() for i in items}
     target_roles = {items[0]: key for key, items in b.items() if len(items) == 1 and key != "spine"}
     for i, (key, value) in overrides.items():
+        if i in omitted:
+            valid(src.under(i, root), "/map/" + key, "Omit only descendants of the selected source root")
+            continue
         j = dst.node(value)
         valid(src.under(i, root) and dst.under(j, target), "/map/" + key, "Map only descendants of the selected roots")
         add(i, j, "explicit")
@@ -237,7 +242,7 @@ def suggest(src, dst, explicit, overrides):
     for key in sorted(a):
         if key == "spine":
             continue
-        open_src = [i for i in a[key] if i not in pairs]
+        open_src = [i for i in a[key] if i not in pairs and i not in omitted]
         open_dst = [i for i in b.get(key, []) if i not in used]
         if open_src and open_dst:
             i = unique(src, {key: open_src}, key)
@@ -247,7 +252,7 @@ def suggest(src, dst, explicit, overrides):
         if len(mapped) == 1:
             roles[key] = mapped[0]
 
-    x, y = spine(src, a), spine(dst, b)
+    x, y = spine(src, a, omitted), spine(dst, b)
     count = min(len(x), len(y))
     for i, j in zip(sample_chain(x, count), sample_chain(y, count)):
         add(i, j, "spine")
@@ -256,9 +261,18 @@ def suggest(src, dst, explicit, overrides):
         for i, j in pairs.items()
         if i in overrides or indexed(src.label(i)) or src.label(i) != dst.label(j)
     }
+    aliases.update({src.label(i): None for i in sorted(omitted)})
     for i, node in enumerate(src.nodes):
         key = node.get("name")
-        if not key or indexed(key) or "mesh" in node or i in pairs or key not in dst.names or not src.under(i, root):
+        if (
+            not key
+            or indexed(key)
+            or "mesh" in node
+            or i in pairs
+            or i in omitted
+            or key not in dst.names
+            or not src.under(i, root)
+        ):
             continue
         j = dst.node(key)
         if i in x or j in used or "mesh" in dst.nodes[j] or not dst.under(j, target):

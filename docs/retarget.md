@@ -19,12 +19,14 @@ python ifscape.py asset retarget $actor $actor --profile "$case/profile.json" --
 
 默认选择全部片段，用 `--clip Jog_Fwd_Loop --clip Turn90_L` 可先试两段。`--prefix` 给新增片段加前缀。源和目标都存在独立运动根时，配对表会单独保留骨盆位移。缺少独立运动根时优先配对骨盆。非人形模型或有多个骨架时用 `--root hinge --map hinge=pivot` 指明源、目标根节点。`--map 源名=目标名` 可重复，适合手动确定有歧义的关节。
 
+当两套模型都有同名的辅助骨，先检查它是否需要独立的旋转轨道。希望它保持目标局部姿势时，用 `--omit 前臂辅助骨` 排除对应的源节点，可重复指定，也可写 `--omit "#17"`。生成的 `map` 会把该项记为 `null`。源骨对子关节整体朝向的贡献仍然保留。根关节和人形移动所需的骨盆、双腿需要完整配对。
+
 遇到重名或无名关节，用 `asset model 文件.glb --nodes --json` 查看[节点清单](model_nodes.md)中的 `selector`。例如源文件的 `#17` 是左脚踝，目标节点名是 `foot_l`，可写 `--map "#17=foot_l"`。若源骨架缺少这个角色标签，显式配对可借用目标骨架中唯一的对应关节，供 `--plant` 和腕部检查使用。两边的编号分别从各自的 `nodes[0]` 算起。无名根节点需同时指定 `--root "#4" --map "#4=#9"`，两边编号恰好相同也要明确配对。重新导出后需核对编号。
 
 - `status` 为 `ready` 表示未发现预检问题。`review` 会生成可编辑配对表，先读 `warnings` 再决定如何烘焙。不能确定唯一映射、双足链缺失、祖先冲突、选中动作完全丢失或目标已有同名片段时，会报错并保留输出路径。
 - `pairs` 列出实际配对依据。工具识别同名骨骼、左右侧命名、常用关节别名和不同节数的脊柱。省去的辅助骨仍可能通过已配对的后代传递旋转。每段 `clips[].moving` 统计有明显变化的变换节点数，`contributing` 统计其中能传递某种运动的节点数。两项相等也要检查姿势、比例和接触点。
 - `hands` 按左右列出识别出的手臂。`chain` 是可供下文 `grips` 使用的源节点，`target` 是对应目标骨骼。`helpers` 表示中间辅助骨，`sourcePoints`、`targetPoints` 各取最多八个直接子挂点，重名或无名节点用编号表示。这里只列建议，不会自动添加握持约束。
-- `hands[].contactFit` 是[运行时多点接触](contact_fit3d.md)的节点建议。它选择肘部以下的第一个关节，确保由肩和肘参与求解。如果手下只有一个直接承载装备网格的槽，建议用该槽作为 `point`。使用前按实际道具确认接触位置。出现 `gripIssue` 或 `contactIssue` 时检查中间配对、父链和骨长。
+- `hands[].contactFit` 是[运行时多点接触](contact_fit3d.md)的节点建议。`node` 使用配对的手骨。如果中间有辅助骨，会补全 `root` 和 `joint`，明确由肩和肘参与求解。如果手下只有一个直接承载装备网格的槽，建议用该槽作为 `point`。使用前按实际道具确认接触位置。出现 `gripIssue` 或 `contactIssue` 时检查中间配对、父链和骨长。
 - 双腿完整时，工具用两侧大腿根的水平连线估算朝向，并按双腿总长度之比设置平移比例。`segments` 记录中立姿势中骨段长度、扣除统一缩放后的比例和方向角。方向差超过 12 度或相对比例偏差超过 8% 会提示复核。检查转向、鞋底和握持点后，可手动增加下文的参考帧、腿链和握持约束。
 - 自写配对表直接运行 `asset retarget` 也会检查常见双足骨架。当腿部动画漏配或骨盆平移被忽略时，查看 `transfer.warnings` 中的 `retarget_legs`、`retarget_pelvis`。明确用 `null` 跳过的节点不提示。
 
@@ -84,7 +86,7 @@ python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile boots.json --o
 python ifscape.py asset root-motion boots.glb --root root --yaw --clip UAL_Jog_Bwd_Loop --clip UAL_Jog_Left_Loop --out boots-in-place.glb --json
 ```
 
-- 检查 `legs[].shoe.toe` 是否为目标脚踝的直接子关节，`targetSole` 必须落在该转轴。每个 `points` 样本为 `[x, y, z, w]`，前三项是中立姿势下的脚踝局部坐标，最后一项是脚趾占脚踝和脚趾合计权重的比例。自动生成至多 51 点，手工可保留 2 至 64 点。应同时包含前掌和后跟。
+- 检查 `legs[].shoe.toe` 是否为目标脚踝下的关节。中间可有未配对的辅助骨，各帧的脚趾转轴都必须落在脚踝局部 `targetSole` 上。每个 `points` 样本为 `[x, y, z, w]`，前三项是中立姿势下的脚踝局部坐标，最后一项是脚趾占脚踝和脚趾合计权重的比例。自动生成至多 51 点，手工可保留 2 至 64 点。应同时包含前掌和后跟。
 - `maxBend` 默认 55 度。原动作相对中立姿势已用掉的弯曲角会从额度中扣除，原角度超限时保留原动作。设为 0 只用腿部补高度。删掉 `shoe` 后若仍要检查鞋跟，请手动加上刚性 `probes`。
 - 两关节至少共同驱动采样顶点权重的 65%。脚趾没有独立权重、前掌不和鞋跟共面或鞋子是独立刚性附件时，优先采用 `--soles joints` 和手工探针。采样采用默认场景和默认形变权重，多双鞋、裙摆或其他配件共用足部权重时请核对采样。重新导出或更换鞋子后重新采集。
 
@@ -127,7 +129,7 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 
 ## 脚底稳定与实际走速
 
-给配对表增加下列顶层字段，替换原来的 `clips`。坐标按米给出。每条腿用**源骨名**依次列出大腿、膝和脚踝。源链之间可以有辅助节点，映射到目标后须为直接父子。
+给配对表增加下列顶层字段，替换原来的 `clips`。坐标按米给出。每条腿用**源骨名**依次列出大腿、膝和脚踝。源链与目标链中间可以有辅助骨。目标辅助骨保留自己的局部姿势，若它也有独立配对，请把它纳入链条，或在 `map` 中用 `null` 明确跳过对应的源骨。
 
 ```json
 {
@@ -213,6 +215,7 @@ python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile drink.json --o
 
 | 字段 | 使用方式 |
 | --- | --- |
+| `legs[].helpers` | 实际跨过的目标辅助骨。使用蒙皮鞋底时也包含脚踝与脚趾之间的辅助骨。 |
 | `legs[].slideBefore`、`slideAfter` | 比较支撑窗内加入控制器移动后的水平包围盒对角线。没有标承重时为 0。 |
 | `legs[].stanceError`、`reachError` | 分别检查承重点与目标的最大距离、全片脚踝在烘焙键上的最大未达距离。 |
 | `legs[].penetration` | 设置 `floor`、`probes` 或 `shoe` 时检查最低采样点下探深度。 |

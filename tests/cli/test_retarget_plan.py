@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.cli.test_actor import split_pivots
 from tests.cli.test_root_motion import MODEL, variant
 from toolchain.assets import art
 from toolchain.assets.retarget_match import role
@@ -126,13 +127,73 @@ class Plan(unittest.TestCase):
         self.assertEqual(row["chain"], ["upperarm_r", "lowerarm_r", "hand_r"])
         self.assertEqual(row["target"], ["upperarm.r", "lowerarm.r", "hand.r"])
         self.assertEqual(row["helpers"], ["wrist.r"])
-        self.assertEqual(row["contactFit"], {"node": "wrist.r", "point": "handslot.r"})
+        self.assertEqual(
+            row["contactFit"], {"root": "upperarm.r", "joint": "lowerarm.r", "node": "hand.r", "point": "handslot.r"}
+        )
         self.assertNotIn("item", row["targetPoints"])
         self.assertNotIn("hands", report["profile"])
         variant(MODEL, self.target, lambda doc: edit(doc, True))
         right = self.plan("--clip", "Sword_Attack", target=self.target)["hands"][1]
-        self.assertIn("zero length", right["contactIssue"])
-        self.assertNotIn("contactFit", right)
+        self.assertEqual(right["contactFit"], row["contactFit"])
+
+        def collapsed(doc):
+            edit(doc, True)
+            next(n for n in doc["nodes"] if n["name"] == "hand.r")["translation"] = [0, 0, 0]
+
+        variant(MODEL, self.target, collapsed)
+        issue = self.fails("retarget_incompatible", "--clip", "Sword_Attack", target=self.target)
+        self.assertEqual(issue["child"], "right.hand")
+
+    def test_helpers_across_arms_legs_and_toes_preserve_the_baked_motion(self):
+        variant(MODEL, self.target, split_pivots)
+        options = ("--clip", "Walk_Loop", "--plant", "Walk_Loop", "--soles", "mesh")
+
+        def bake(target, dest):
+            plan = self.plan(*options, target=target)
+            hand = plan["hands"][1]
+            if target == self.target:
+                self.assertEqual(hand["contactFit"], {"root": "upperarm_r", "joint": "lowerarm_r", "node": "hand_r"})
+            spec = plan["profile"]
+            spec["clips"]["Walk_Loop"]["grips"] = [
+                dict(
+                    chain=hand["chain"], anchor="spine_03", socket="middle_01_r", follow="middle_01_r", followScale=0.85
+                )
+            ]
+            write_json(self.profile, spec)
+            result = self.run_cli("retarget", MODEL, target, "--profile", self.profile, "--out", dest)
+            clip = result["transfer"]["clips"][0]
+            if target == self.target:
+                self.assertEqual([len(l["helpers"]) for l in clip["legs"]], [3, 3])
+                self.assertEqual(clip["grips"][0]["helpers"], hand["helpers"])
+            with library(dest) as rig:
+                chain = ["lowerarm_r", "hand_r", "middle_01_r"]
+                chain.extend(b + side for b in ("calf_", "foot_", "ball_") for side in "lr")
+                ids = [rig.node(name) for name in chain]
+                body = Body(rig, ids, None)
+                times = np.linspace(0, rig.length("copy_Walk_Loop"), 97)
+                pose = body.fk(rig.sample("copy_Walk_Loop", times), len(times))
+                return np.stack([pose[i].p for i in ids])
+
+        direct = bake(MODEL, self.folder / "direct.glb")
+        wrapped = bake(self.target, self.out)
+        np.testing.assert_allclose(wrapped, direct, rtol=0, atol=1e-6)
+        self.assertGreater(floor_heights(self.out, "copy_Walk_Loop").min(), -0.002)
+
+    def test_explicitly_skip_paired_spacers_before_planning_leg_and_wrist_contacts(self):
+        variant(MODEL, self.target, split_pivots)
+        both = {"source": self.target, "target": self.target}
+        options = ("--clip", "Walk_Loop", "--plant", "Walk_Loop", "--soles", "mesh")
+        self.assertEqual(self.fails("invalid_retarget", *options, **both)["path"], "/chain")
+        with library(self.target) as rig:
+            helpers = [rig.label(i) for i in sorted(rig.active) if rig.label(i).startswith("Wrap_")]
+            first = f"#{rig.node(helpers[0])}"
+        skip = [v for name in [first, *helpers[1:]] for v in ("--omit", name)]
+        report = self.plan(*options, *skip, **both)
+        self.assertEqual(report["profile"]["map"], dict.fromkeys(helpers))
+        self.assertTrue(all(len(hand["helpers"]) == 2 for hand in report["hands"]))
+        self.fails("invalid_retarget", "--omit", first, "--map", f"{helpers[0]}={helpers[0]}", **both)
+        self.fails("invalid_retarget", "--omit", "root")
+        self.fails("retarget_incompatible", "--omit", "calf_l")
 
     def test_bake_ambiguous_wrists_ankles_and_toes_through_plant_and_gait(self):
         ids = {}
