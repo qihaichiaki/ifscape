@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tests.cli.test_root_motion import MODEL, variant
 from toolchain.assets import art
 from toolchain.assets.retarget_match import role
-from toolchain.assets.retarget_io import CONTACTS, library
+from toolchain.assets.retarget_io import CONTACTS, Writer, library
 from toolchain.assets.retarget_pose import Body
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, scratch_dir, write_json
@@ -315,10 +315,74 @@ class Plan(unittest.TestCase):
             self.run_cli("gait", stale, "--left", "toes.l", "--right", "toes.r", "--clip", "copy_Jog")
         self.assertEqual("gait_contact", failure.exception.code)
 
+    def test_fit_pace_preserves_signed_root_compensation_across_bake_and_extraction(self):
+        # Keep the original walk pose and perturb only its root translation.
+        # A nominal speed this far off rejects both support windows.
+        def moving(factor):
+            source = self.folder / f"root-{factor}.glb"
+            with library(MODEL) as rig:
+                out = Writer(rig)
+                clip = rig.clips["Walk_Loop"]
+                target = {"node": rig.node("root"), "path": "translation"}
+                channel = next(c for c in clip["channels"] if c["target"] == target)
+                sampler = clip["samplers"][channel["sampler"]]
+                values = rig._rows(sampler["output"], "VEC3")
+                values[:, 2] *= factor
+                sampler["output"] = out.accessor(values)
+                out.save(source)
+            return source
+
+        flags = ["--clip", "Walk_Loop", "--plant", "Walk_Loop"]
+        source = moving(1.7)
+        self.fails("retarget_plant", *flags, source=source)
+        reason = self.fails("retarget_plant", *flags, "--pace", "support", source=moving(-1))
+        self.assertIn("direction", reason["reason"])
+        for factor, model in ((0.4, moving(0.4)), (1.7, source)):
+            plan = self.plan(*flags, "--pace", "support", source=model)
+            row = plan["plant"]["clips"][0]
+            self.assertEqual(row["speedSource"], "support")
+            self.assertEqual(row["embeddedTravel"], [0, round(1.3 * factor, 6)])
+            self.assertAlmostEqual(row["authoredSpeed"], 0.975 * factor, places=5)
+            self.assertAlmostEqual(row["speed"], 0.98172, places=5)
+            self.assertEqual(row["compensation"], plan["profile"]["clips"]["Walk_Loop"]["travel"])
+            total = np.add(row["embeddedTravel"], row["compensation"])
+            np.testing.assert_allclose(total, [0, 1.30896], atol=0.00001)
+            if model == source:
+                write_json(self.profile, plan["profile"])
+        baked = self.run_cli("retarget", source, MODEL, "--profile", self.profile, "--out", self.out)
+        clip = baked["transfer"]["clips"][0]
+        self.assertTrue(all(leg["slideAfter"] < 0.001 for leg in clip["legs"]))
+        self.assertAlmostEqual(clip["contactTrack"]["travel"][1], -0.90104, places=5)
+        # Further shape changes using the raw retargeted asset should
+        # inherit this correction even in automatic mode.
+        repeated = self.plan("--clip", "copy_Walk_Loop", "--plant", "copy_Walk_Loop", source=self.out)
+        self.assertAlmostEqual(repeated["profile"]["clips"]["copy_Walk_Loop"]["travel"][1], -0.90104, places=5)
+        cooked = self.folder / "adjusted.glb"
+        self.run_cli("root-motion", self.out, "--root", "root", "--clip", "copy_Walk_Loop", "--yaw", "--out", cooked)
+        for pace in ("auto", "support"):
+            gait = self.run_cli(
+                "gait", cooked, "--left", "ball_l", "--right", "ball_r", "--clip", "copy_Walk_Loop", "--pace", pace
+            )
+            step = gait["clips"][0]
+            self.assertEqual(step["contactSource"], "retarget")
+            self.assertAlmostEqual(step["speed"], 0.98172, delta=0.001)
+            self.assertTrue(all(foot["controlledSlide"] < 0.002 for foot in step["contacts"]))
+
+        # An artist may already have extracted a mismatched clip before
+        # finding the issue. Fit the playback speed without a second bake.
+        raw = self.folder / "unfitted.glb"
+        self.run_cli("root-motion", source, "--root", "root", "--clip", "Walk_Loop", "--yaw", "--out", raw)
+        direct = self.run_cli(
+            "gait", raw, "--left", "ball_l", "--right", "ball_r", "--clip", "Walk_Loop", "--pace", "support"
+        )
+        self.assertAlmostEqual(direct["clips"][0]["speed"], 0.98172, places=5)
+
     def test_plant_rejects_ambiguous_clips_and_incomplete_rigs(self):
         for key in ("Turn90_L", "Idle_Loop", "Jump_Loop"):
             info = self.fails("retarget_plant", "--clip", key, "--plant", key)
             self.assertEqual(key, info["clip"])
+            self.fails("retarget_plant", "--clip", key, "--plant", key, "--pace", "support")
+        self.fails("invalid_retarget", "--pace", "support")
         self.fails("retarget_plant", "--clip", "Walk", "--plant", "Jog")
         self.fails("invalid_retarget", "--plant", "Jog", "--plant", "Jog")
         self.fails("invalid_retarget", "--plant", "Walk", "--clearance", "0")

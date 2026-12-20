@@ -128,7 +128,26 @@ def contact_track(body, nodes, clip):
     return travel, windows
 
 
-def cycle(body, nodes, feet, clip, clearance, pace):
+def support_stride(tangent, low, direction, clip, feet):
+    # A long contact can dominate a pooled median. First measure each
+    # foot separately, then fit a common speed along the authored heading.
+    strides = []
+    for i, foot in enumerate(feet):
+        travel = -np.median(tangent[i, low[i]], axis=0)
+        projection = travel @ direction
+        if projection <= 0 or projection < math.cos(math.radians(30)) * np.linalg.norm(travel):
+            raise Problem(
+                "gait_direction",
+                "Low-foot motion disagrees with the authored direction. Check the stride and foot nodes.",
+                clip=clip,
+                foot=foot,
+                travel=[rounded(x) for x in travel],
+            )
+        strides.append(projection)
+    return direction * np.mean(strides)
+
+
+def cycle(body, nodes, feet, clip, clearance, pace, *, compensate=False):
     duration, sample_points, pose, stride, mode, seam = sample(body, nodes, clip)
     n = sample_points.shape[1]
     y = sample_points[:, :, 1]
@@ -143,6 +162,9 @@ def cycle(body, nodes, feet, clip, clearance, pace):
     tangent = (np.roll(xz, -span, axis=1) - np.roll(xz, span, axis=1)) * (0.5 * n / span)
     estimate = -np.median(tangent[low], axis=0)
     warnings = []
+    # A previous retarget can carry a signed controller correction. Keep it
+    # separate from the displacement already present in the raw skeleton.
+    embedded = stride if mode == "source" and compensate else None
     if track:
         travel, windows = track
         if mode == "support" and np.linalg.norm(travel) >= 0.02:
@@ -153,7 +175,7 @@ def cycle(body, nodes, feet, clip, clearance, pace):
         stride = estimate
         warnings.append("estimatedSpeed")
     elif mode == "source":
-        if pace == "support":
+        if pace == "support" and not compensate:
             raise Problem(
                 "gait_pace", "Use asset root-motion to separate travel before fitting playback speed.", clip=clip
             )
@@ -161,9 +183,15 @@ def cycle(body, nodes, feet, clip, clearance, pace):
     distance = np.linalg.norm(stride)
     if distance < 0.02 or not np.isfinite(distance):
         raise Problem("gait", "Unable to determine a stride direction.", clip=clip)
-    slow = np.linalg.norm(tangent + stride, axis=-1) < max(0.36 * duration, 0.35 * distance)
     contacts = []
     direction = stride / distance
+    # A wrong root speed can reject every support sample before the
+    # requested fit gets a chance to measure it. Keep default/root timing
+    # unchanged and only use the new estimate to gate an explicit fit.
+    gate = stride
+    if pace == "support" and not track and mode in {"source", "rootMotion"}:
+        gate = support_stride(tangent, low, direction, clip, feet)
+    slow = np.linalg.norm(tangent + gate, axis=-1) < max(0.36 * duration, 0.35 * np.linalg.norm(gate))
     fits = []
     for i, foot in enumerate(feet):
         heights, points, local = y[i], xz[i], pose[i][:, [0, 2]]
@@ -215,6 +243,11 @@ def cycle(body, nodes, feet, clip, clearance, pace):
             contact["slide"] = contact["controlledSlide"]
     if max(c["slide"] for c in contacts) > 0.04:
         warnings.append("contactSlide")
+    provenance = {}
+    if embedded is not None:
+        provenance["embeddedTravel"] = [rounded(x) for x in embedded]
+        if pace == "support" or (track and np.any(track[0])):
+            provenance["compensation"] = [rounded(x) for x in distance * direction - embedded]
     return {
         "clip": clip,
         "duration": rounded(duration),
@@ -223,6 +256,7 @@ def cycle(body, nodes, feet, clip, clearance, pace):
         "speedSource": mode if pace == "auto" else "support",
         "contactSource": "retarget" if track else "estimated",
         "authoredSpeed": None if mode == "support" else rounded(np.linalg.norm(stride) / duration),
+        **provenance,
         "stride": rounded(distance),
         "directionXZ": [rounded(v) for v in direction],
         "seam": seam,

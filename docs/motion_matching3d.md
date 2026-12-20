@@ -19,6 +19,8 @@ ifscape asset motion-index . --actor assets/actor.prefab.json --out assets/forwa
 
 可以重复 `--loop` 添加同一模型里的后退、横移或斜跑。按双脚交替支撑实测每个循环的局部速度，方向保留 X、Z 两个分量。选择原地单跨步循环，转弯、跳跃、脚部不交替或行程仍在骨架里的片段需单独处理。额外循环的速度不超过最低步速的 1.5 倍时，也给它配上短步。查看 `actor.measured` 下的 `directionXZ`、`contacts` 和 `warnings`，特别留意两脚的 `controlledSlide`。例如 KayKit 骑士的左右斜跑实测约为 `[3.90,2.25]`、`[-3.89,2.25]` 米/秒，直接填成纯横向会滑脚。
 
+从其他骨架引入后撤或斜跑时，如果其根轨迹与脚下速度相差很大，先按[支撑速度校准](retarget.md#根轨迹与脚下速度不一致)，再用 `--loop` 加入。生成器把实测速度写进 `velocity`。手写配方也要给这类循环填入目标骨架的速度向量，直接使用原根轨迹会漏掉控制器补偿。
+
 以下以[另行导入的 CC0 骑士](actor.md#复现风格化角色)为例，路径和名称换成工程内的实际值。`--save-profile` 只写可编辑配方，可修改 `velocity`、`stance` 和骨骼选择后对同一模型运行 `--profile`。`--out` 和 `--save-profile` 分别写新文件，不能同时使用。省略两者时报告中的 `recipe` 也可直接复制。
 
 ```powershell

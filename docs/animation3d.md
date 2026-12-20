@@ -86,7 +86,7 @@ python ifscape.py asset gait assets/actor.glb --left ball_l --right ball_r --idl
 
 - 默认 `--pace auto` 优先使用作者的每周期行程。`speedSource` 为 `rootMotion` 时来自已提取的曲线，`source` 表示模型姿势中还带有位移。见到 `motionInPose` 警告时，先分离根运动再做控制器驱动。纯原地动作通过支撑脚向后运动的速度估算前进速度，报告会给出 `estimatedSpeed`。
 - 用 [`retarget-plan --plant`](retarget.md#让不同身材的角色落脚) 校准过的动作，可直接沿用支撑窗。只有左右挂点在中立姿势下与对应踝部承重点相距不超过 0.1 毫米，报告才会标记 `contactSource: retarget`。其他挂点仍使用 `estimated`。原地动作带有额外控制器行程时，`speedSource: contacts` 表示沿用这段行程。已校准的窗口不受 `--clearance` 影响。
-- `--pace support` 适合用控制器决定行程的角色。它对左右脚各自的支撑期拟合向后速度，取二者均值作为该片段的 `speed` 阈值。`authoredSpeed` 记录可用的原始速度。原片和 `rootDelta` 都保持不变。玩法在这个模式下可以按实速混合，不要再把根增量加到控制器位移上。
+- `--pace support` 适合用控制器决定行程的角色。它对左右脚各自的支撑期拟合向后速度，取二者均值作为该片段的 `speed` 阈值。有根轨迹时，先在各脚最低的一组采样中估计速度，避免原轨迹过快或过慢导致整段承重被剔除。两脚的估计方向与原轨迹偏离超过 30° 时请检查节点和方向。`authoredSpeed` 记录拟合前的行程速度，含已烘焙的[接触行程差](retarget.md#根轨迹与脚下速度不一致)。原片和 `rootDelta` 都保持不变。玩法在这个模式下可以按实速混合，不要再把根增量加到控制器位移上。
 - 相邻片段均为原地动作或已分离根运动时，分析器还会在共同支撑区间对实际混合姿势采样。报告 `midpoint` 给出按线性行程和拟合行程估计的两脚累计滑动。拟合能减少滑动且两脚行进方向一致时，才在配置里写入 `midStride`。这个值只在传入 `distance` 时用于推进相位，不改变原有速度阈值和根运动曲线。
 - `stride` 为当前速度下一整周期的行程，`directionXZ` 为前进方向。`contacts` 列出各脚接触相位区间 `[start, end)`，跨接缝时 `end` 可大于 1。`slide` 是原始轨迹上标记点在该区间累计走过的水平距离。`controlledSlide` 是按所选速度匀速移动时的估算。纯原地片段两项均为估算。单位为米。`contactSlide` 提醒某一侧 `slide` 超过 4 厘米，`unevenTiming` 提醒两次触地间隔偏离半周期超过 0.1。
 - 分析器按每秒约 240 次采样，每段 160 到 4096 个间隔。它结合脚部低位和[脚尖水平速度](https://www.theorangeduck.com/page/inverse-kinematics-foot-locking)寻找稳定区间。`--clearance` 默认 0.011 米，决定从各脚高度第 8 百分位起允许的高度差。接触点偏高时可调小，轨迹噪声造成接触中断时可适当调大。若片段跨多步、双脚同时落地、转弯或脚底滚动很明显，应检查可视姿势并手动选标记。脚掌绕脚趾滚动也会让挂点移动，报告无法单独确定鞋底是否打滑。
