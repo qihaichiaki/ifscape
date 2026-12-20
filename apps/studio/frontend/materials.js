@@ -4,6 +4,7 @@ import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
 import {MaterialLibrary,prepareLibrary} from './material-library.js';
 import {MaterialComparison} from './material-compare.js';
+import {glassLooks,glassColor,glassLinear,glassHint} from './material-glass.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
@@ -15,7 +16,7 @@ const looks=[
   ['萤石',{color:'#64cbc2',roughness:.18,metallic:.12,emission:[.15,1.8,1.5]}]
 ];
 const inherited=['roughness','metallic','normalScale','occlusion','clearcoat','clearcoatRoughness',
-  'clearcoatNormalScale','anisotropy','ior'];
+  'clearcoatNormalScale','anisotropy','ior','refraction','thickness','attenuationDistance'];
 const degrees=radians=>num(radians*180/Math.PI);
 const alpha=color=>typeof color==='string'?
   parseInt(color.replace(/^#/,'').slice(6)||'ff',16)/255:color[3];
@@ -38,14 +39,13 @@ function scalar(key,label,max=1,step=.01,min=0){
 function color(key,label){
   return row(key,label,`<input type="color" data-mat="${key}" aria-label="${label}"><code></code>`);
 }
-function vector(key,label,axes='UV'){
+function vector(key,label,axes='UV',bounds=''){
   return row(key,label,'<div class="material-vector">'+[...axes].map((a,i)=>`<label class="component">
-    <span>${a}</span><input type="number" data-mat="${key}" data-axis="${i}" step="any" required
+    <span>${a}</span><input type="number" data-mat="${key}" data-axis="${i}" step="any" required ${bounds}
       aria-label="${label} ${a}"></label>`).join('')+'</div>');
 }
-function weight(key,label){
-  const high=['normalScale','clearcoatNormalScale','ior'].includes(key)?3:1;
-  return scalar(key,label,high,.01,key==='ior'?1:0).replace('<span>'+label+'</span>',
+function weight(key,label,high=['normalScale','clearcoatNormalScale','ior'].includes(key)?3:1,step=.01){
+  return scalar(key,label,high,step,key==='ior'?1:0).replace('<span>'+label+'</span>',
     `<button class="mat-inherit" data-default="${key}" title="恢复模型或网格原值">${label}</button>`);
 }
 
@@ -54,7 +54,7 @@ class Materials extends Trial{
   beforeName='原材质';
   aimHint='Alt 单击取材质';
   canFrame=true;
-  tabs=[['surface','表面'],['library','共享'],['layers','涂层'],['glow','发光'],['maps','贴图'],['motion','动态']];
+  tabs=[['surface','表面'],['library','共享'],['layers','涂层'],['glass','折射'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
   static prepare=prepareLibrary;
   constructor(app,{tab,library}){
@@ -109,9 +109,16 @@ class Materials extends Trial{
     this.panel.onclick=e=>{
       const button=e.target.closest('button');
       if(!button)return;
-      const {restore,look,default:key}=button.dataset;
+      const {restore,look,glass,default:key}=button.dataset;
       if(restore)m.resetField(this.field(restore));
-      if(look)m.set(looks[Number(look)][1]);
+      if(look)m.set({...looks[Number(look)][1],refraction:0});
+      if(glass)m.set(glassLooks[Number(glass)][2]);
+      if(button.hasAttribute('data-inherit-color'))m.alter((raw,entry,local)=>{
+        if(!('attenuationColor' in raw))return local;
+        const next={...raw};
+        delete next.attenuationColor;
+        return next;
+      });
       if(key)m.set({[key]:-1});
       this.refresh();
     };
@@ -161,9 +168,9 @@ class Materials extends Trial{
       html='<div class="mat-looks">'+looks.map(([name,v],i)=>`<button data-look="${i}">
         <i style="--tone:${v.color}"></i>${name}</button>`).join('')+'</div>'+
         color('color','染色')+scalar('alpha','不透明度')+'<h3>高光与透光</h3>'+
-        weight('roughness','粗糙度')+weight('metallic','金属度')+scalar('transmission','透光度')+
+        weight('roughness','粗糙度')+weight('metallic','金属度')+scalar('transmission','薄片背光')+
         scalar('mirror','倒影比例')+
-        '<p class="hint">点击粗糙度或金属度标签恢复自动取值。</p>'+
+        '<p class="hint">叶片、旗帜用薄片背光。玻璃请用「折射」。点击粗糙度或金属度标签恢复自动取值。</p>'+
         (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
           '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
     }else if(tab==='library'){
@@ -178,7 +185,19 @@ class Materials extends Trial{
         '<p class="hint">清漆覆盖底层纹理。外层法线强度只影响独立清漆法线贴图。</p>'+
         '<h3>拉丝</h3>'+weight('anisotropy','各向异性')+scalar('anisotropyRotation','旋转 °',180,1,-180)+
         '<p class="hint" id="satinHint"></p><h3>非金属反射</h3>'+weight('ior','折射率')+
-        '<p class="hint">折射率改变底层反射，不会令物体透明。点击带 A 的参数名可恢复自动取值。</p>'+
+        '<p class="hint">折射率也影响非金属反射。玻璃的透过率在「折射」中调整。点击参数名可恢复自动取值。</p>'+
+        '<div id="mapDesk"></div>';
+    }else if(tab==='glass'){
+      html='<div class="mat-looks">'+glassLooks.map(([name,tone],i)=>`<button data-glass="${i}">
+        <i style="--tone:${tone}"></i>${name}</button>`).join('')+'</div>'+
+        '<p class="hint" id="glassHint"></p>'+
+        weight('refraction','透过率')+weight('ior','折射率')+weight('roughness','粗糙度')+weight('metallic','金属度')+
+        weight('thickness','模型厚度',2,.001)+
+        '<h3>介质吸收</h3>'+weight('attenuationDistance','距离 m',5)+
+        color('attenuationColor','透射色').replace('<span>透射色</span>',
+          '<button class="mat-inherit" data-inherit-color title="恢复共享材质或模型颜色">透射色</button>')+
+        vector('remaining','线性值','RGB','min="0" max="1"')+
+        '<p class="hint" id="glassDistance"></p><div id="glassSamples"></div>'+
         '<div id="mapDesk"></div>';
     }else if(tab==='glow'){
       html='<h3>附加自发光</h3>'+color('hue','发光色')+scalar('power','亮度',15,.05)+
@@ -247,7 +266,7 @@ class Materials extends Trial{
     hint.textContent=alerts.join(' ');hint.hidden=!alerts.length;
   }
   field(key){
-    return key==='alpha'?'color':['hue','power'].includes(key)?'emission':key;
+    return key==='alpha'?'color':key==='remaining'?'attenuationColor':['hue','power'].includes(key)?'emission':key;
   }
   auto(key){
     const m=this.model,{mesh}=m.primary;
@@ -268,6 +287,7 @@ class Materials extends Trial{
     data.power=Math.max(...data.emission);
     data.hue=hue(data.emission);
     this.headerState();
+    glassHint(this,data);
     const satin=$('#satinHint',this.panel);
     if(satin){
       const angle=m.meta()?.anisotropyRotation||0;
@@ -284,8 +304,10 @@ class Materials extends Trial{
       const key=group.dataset.key,field=this.field(key),changed=!same(data[field],original[field]);
       group.classList.toggle('touched',changed);
       $('[data-restore]',group).disabled=!changed;
-      const auto=inherited.includes(key)&&data[key]===-1;
-      const value=auto?this.auto(key):key==='anisotropyRotation'?degrees(data[key]):data[key];
+      const auto=field==='attenuationColor'?data[field]==null:inherited.includes(key)&&data[key]===-1;
+      const value=auto?this.auto(field):field==='attenuationColor'?data[field]:key==='anisotropyRotation'?degrees(data[key]):data[key];
+      const inheritColor=$('[data-inherit-color]',group);
+      if(inheritColor)inheritColor.classList.toggle('auto',!('attenuationColor' in m.raw()));
       const label=$('[data-default]',group);
       if(label){
         label.classList.toggle('auto',auto);
@@ -293,7 +315,7 @@ class Materials extends Trial{
       }
       for(const el of $$('[data-mat],[data-slider]',group)){
         if(el.type==='color'){
-          const color=rgb(value);
+          const color=key==='attenuationColor'?glassColor(value):rgb(value);
           if(el!==active)el.value=color;
           $('code',group).textContent=color;
         }else if(el.type==='checkbox')el.checked=value;
@@ -316,6 +338,7 @@ class Materials extends Trial{
     let value=el.valueAsNumber;
     if(el.type==='checkbox')value=el.checked;
     else if(key==='color')value=tint(current.color,el.value);
+    else if(key==='attenuationColor')value=glassLinear(el.value);
     else if(key==='hue')value=radiance(el.value,Math.max(...current.emission)||1);
     else if(!Number.isFinite(value)||!el.checkValidity()){this.schedule();return;}
     else if(key==='anisotropyRotation')value=value*Math.PI/180;
@@ -323,7 +346,7 @@ class Materials extends Trial{
     else if(key==='power'){
       const peak=Math.max(...current.emission);
       value=peak?current.emission.map(v=>+(v*value/peak).toFixed(6)):[value,value,value];
-    }else if(el.dataset.axis!==undefined)value=current[field].map((x,i)=>i===Number(el.dataset.axis)?value:x);
+    }else if(el.dataset.axis!==undefined)value=(current[field]??this.auto(field)).map((x,i)=>i===Number(el.dataset.axis)?value:x);
     m.set({[field]:value});
     this.refresh(el);
   }
