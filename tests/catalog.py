@@ -175,6 +175,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "motion_matching", "--reports", reports / "motion_matching", *parallel),
     )
     yield Check(
+        "landing3d",
+        "tests/regression/landing3d.py",
+        "windows",
+        ("--work", work / "landing3d", "--reports", reports / "landing3d", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -535,8 +541,8 @@ AREAS = {
     "engine/include/ifscape/motion_warp3d.hpp": "core animation3d",
     "engine/tests/motion_warp_tests.hpp": "core animation3d",
     "docs/motion_warp3d.md": "core animation3d",
-    "engine/src/animation/footing3d.cpp": "core replay.locomotion motion_matching",
-    "engine/include/ifscape/footing3d.hpp": "core replay.locomotion motion_matching",
+    "engine/src/animation/footing3d.cpp": "core replay.locomotion motion_matching landing3d",
+    "engine/include/ifscape/footing3d.hpp": "core replay.locomotion motion_matching landing3d",
     "engine/src/animation/reaction3d.cpp": "core",
     "engine/include/ifscape/reaction3d.hpp": "core",
     "engine/tests/reaction_tests.hpp": "core animation3d",
@@ -604,6 +610,7 @@ AREAS = {
     "tests/fixtures/motion/matching.lua": "motion_matching",
     "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
     "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
+    "templates/locomotion/assets/": "landing3d",
     "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",

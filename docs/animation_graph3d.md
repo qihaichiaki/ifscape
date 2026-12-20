@@ -6,6 +6,8 @@
 
 打开[第三人称运动模板](../templates/locomotion/README.md)，按 Tab 查看起跳和落地时的过渡权重。可直接改[角色动作图](../templates/locomotion/assets/actor.graph.json)，在[姿势脚本](../templates/locomotion/assets/scripts/pose.lua)查看输入和事件用法。
 
+模板还演示了提前准备落地的做法。`approach` 进入时从参数 `plant` 选支撑相位，第一步用 `rate=-1` 按预计水平行程倒推，随后恢复正向推进。空中忽略预览的根位移和事件。控制器确认触地后，`move` 从同一个 `plant` 零行程进入，落地音和脚步标记不会重复。把起始相位绑定到输入时，只需在进入状态的那一步提供值。
+
 下面的独立示例使用相同的 CC0 模型和步态，额外示范全身出拳。可在新工程中保存为 `assets/actor.graph.json`。布尔量适合表达状态和单次按钮按下，数值用于速度、行程和条件判断。每次求值都会先取 `inputs` 中的默认值，再覆盖本步提供的值。
 
 ```json
@@ -117,6 +119,8 @@ if (frame.entered && frame.lastTransition)
 这套计算采用 [Dead Blending](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-blend-nodes-in-unreal-engine) 的来源姿势外推思路。[GDC 的惯性化过渡](https://cdn.gearsofwar.com/thecoalition/publications/GDC%202018%20-%20Inertialization%20-%20High%20Performance%20Animation%20Transitions%20in%20Gears%20of%20War.pdf#page=29) 可帮助理解速度连续性的取舍。若步态进入空中状态时还沿用大幅落脚动作，优先缩短 `fade`。落地时试着在同一段输入下同时比较脚掌高度和滑动，较长的淡入会让空中姿势残留更久。
 
 ### 复测转移动作
+
+在源码树运行 `python -B -m tests landing3d --keep`，用 Windows 原生宿主检查模板的短跳、长跳、反向和正负 25° 斜坡。`contacts.json` 记录触地高度、落地前后最低点和水平滑动峰值，单位为米。测试在触地后的六个模拟步中，逐脚比较相邻两帧都离地不足 35 毫米的同一鞋底点，避免把脚跟换到脚尖的距离算成脚滑。
 
 在引擎源码运行 `python -B -m tests core`。[角色回归](../engine/tests/inertial_tests.hpp) 将数据写入 CMake 构建目录的 `test-output/graph/inertia.json`。Quaternius 角色在平地上执行六组跳跃、攻击和步态打断，分别从 12 种起始时刻以 20、30、60、120 Hz 模拟，每种配置 864 次打断。空中动作淡入 0.11 秒，其他边为 0.18 秒。下表取自 Windows 原生端。
 
