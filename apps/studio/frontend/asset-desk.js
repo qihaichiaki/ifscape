@@ -4,6 +4,7 @@ import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
 import {destination,moveHistory} from './asset-moves.js';
 import {bindImport,bytes,fileDrop,review} from './asset-import.js';
 import {listFbx,reviewFbx,registerFbx,conversionNotice} from './asset-fbx.js';
+import {makeActor} from './asset-actor.js';
 import {details} from './thumbnails.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
@@ -170,6 +171,8 @@ class Assets{
       `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
     const media=/\.(png|jpe?g|wav|ogg)$/i.test(file);
     const model=this.app.panels.catalog.cards.has(file);
+    const skin=model&&file.endsWith('.glb')&&this.app.panels.catalog.media.get(file);
+    const playable=skin?.geometry?.joints&&skin?.clips?.length;
     const update=this.app.state.assetUpdate;
     const imported=update?.kind==='fbx'&&update.files[0]===file;
     const paths=offset?'':data.paths.filter(path=>path.length>1).map(chain=>[chain[0].from,...chain.map(v=>v.to)]);
@@ -178,6 +181,7 @@ class Assets{
       <div><h2>${esc(basename(file))}<small>${bytes(data.bytes)}</small></h2>
       <code class="wrap">${esc(file)}</code>
       ${model||media?`<button id="assetOpenPreview">${icon(model?'cube':'visible',14)}${model?'预览与放置':'预览'}</button>`:''}
+      ${playable?'<button id="assetActor">制作角色</button>':''}
       ${model?`<p class="hint">${esc(details(this.app.panels.catalog.media.get(file)))}</p>`:''}</div></div>
       ${imported?conversionNotice(update):''}
       <div id="assetIntent"></div>
@@ -193,6 +197,7 @@ class Assets{
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
     if(model)showModel(this,file);
+    if(playable)$('#assetActor').onclick=()=>makeActor(this,file);
     if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe,...(update.imports?{imports:update.imports}:{})});
     if(imported&&$('#fbxRegister'))$('#fbxRegister').onclick=()=>registerFbx(this,update.recipe);
     if(model||media)$('#assetOpenPreview').onclick=()=>{

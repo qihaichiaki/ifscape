@@ -566,6 +566,16 @@ Agent 可用 `{"file":"art/邮差/邮差.fbx.json","imports":"art/角色清单.j
 
 Agent 可用只读 `resources.fbx` 列出来源，支持 `query`、`offset` 和 `limit`。用 `{"file":"art/邮差/邮差.fbx"}` 或给出配方文件名获取 `fbx.takes`、`fbx.textures` 与 `status`。新配方可以一起传 `output`、`textures` 和 `rename` 试算，缺贴图时 `missing` 给出原文件名，`choices` 列出前 256 个可选路径。更新已有模型时，`usage.editing` 标明当前场景中引用模型的对象、动作及材质槽，`usage.scenes` 来自已保存的工程。工作台仅在本地界面显式确认后转换。
 
+### 从带动作的模型制作第三人称角色
+
+在「工程资源」选择内含蒙皮与动作的 GLB，点「制作角色」。可直接在「第三人称运动」模板的 assets/models/actor.glb 上试用。只需工作包中的美术工具，拟合时不会启动 Blender。
+
+1. 核对预选动作。分别选择站姿、空中循环和至少两个不同速度的原地向前循环。例如 Idle_Loop、Jump_Loop、Walk 和 Jog。出拳与起身可留空，选择起身动作还会生成受击物理配置。模型正面应朝 +Z，使用米制。带根位移的循环应先提取位移。
+2. 选择 assets/ 下尚不存在的目录，点「试算角色」。核对身高、步速来源、关节映射、落脚与警告。识别关节失败时可在高级选项按行填写映射，例如 pelvis=Hips。
+3. 点「试载并创建」后，工作台在副本试载模型与资源包。通过后仅创建列出的 JSON，保留原模型、配方、预制件和场景。新角色需要兼容的控制脚本，单独放置网格不会产生完整操作。试载成功并不代表所有起身、跳跃或打击姿势都已验证。
+
+Agent 用只读操作 `resources.actor` 与 `{"file":"assets/models/actor.glb"}` 读取骨架与动作，加入 `"fit":{"idle":"Idle_Loop","jump":"Jump_Loop","clip":["Walk","Jog"],"out":"assets/actors/hero"}` 获取对应预演。仅工作台本机界面能确认创建。自动化生成与配置详见 [asset actor](actor.md)。
+
 ### 刷新外部资源
 
 在线调用 `resources.scan` 查看挂载版本 `stamp`、磁盘版本 `target`、会话 `revision`、文件计数和变化列表。可用 `offset` 和 `limit` 分页，默认 80、最多 200。遇到 `blocked` 时先处理其原因。把本次返回的 `target` 写入 `refresh.json`，例如 `{"target":"磁盘版本","replay":true}`。若 `resetHistory` 列出将失效的场景历史，核对后才能附加 `"resetHistory":true`。
