@@ -75,32 +75,7 @@
     return typeof name==='string' && /^(game\.json|(?:assets|scenes|engine)\/[^\\:\0]+)$/.test(name)
       && name.split('/').every(p=>p && p!=='.' && p!=='..');
   }
-  async function readBundle() {
-    const response=await fetch('game.data',{cache:'no-store'});
-    if (!response.ok) throw Error('game.data HTTP '+response.status);
-    const bytes=new Uint8Array(await response.arrayBuffer());
-    const decode=new TextDecoder('utf-8',{fatal:true});
-    if (bytes.length<12 || decode.decode(bytes.subarray(0,8))!=='IFSRES1\n') throw Error('Invalid game.data');
-    let offset=12+new DataView(bytes.buffer).getUint32(8,true);
-    const entries=JSON.parse(decode.decode(bytes.subarray(12,offset)));
-    const files=new Map(), checks=[];
-    for (const [name,size,sha] of entries) {
-      if (!mountedPath(name) || files.has(name) || !Number.isSafeInteger(size) || size<0 ||
-          offset+size>bytes.length || !/^[0-9a-f]{64}$/.test(sha)) throw Error('Invalid game.data entry');
-      const data=bytes.subarray(offset,offset+size);
-      if (window.crypto?.subtle) checks.push(crypto.subtle.digest('SHA-256',data).then(hash=>{
-        const actual=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
-        if (sha!==actual) throw Error('Invalid asset digest: '+name);
-      }));
-      files.set(name,data);
-      offset+=size;
-    }
-    await Promise.all(checks);
-    if (offset!==bytes.length || !files.has('game.json')) throw Error('Incomplete game.data');
-    const game=JSON.parse(decode.decode(files.get('game.json')));
-    if (game.player?.screenshots===true && /^[a-z][a-z0-9_]{0,47}$/.test(game.id)) photoName=game.id;
-    return files;
-  }
+@BUNDLE@
   function listen(input,specialKey) {
     function key(e) {
       if (specialKey?.(e)) return;

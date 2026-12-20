@@ -65,10 +65,10 @@ def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=N
     }
 
 
-def player_hashes(project, directory, platform):
+def player_hashes(project, directory, platform, *, bundle=None):
     binary = directory / "bin"
     names = [project.id + ".exe"] if platform == "windows" else ["game.js", "game.wasm", "game.data", "index.html"]
-    return {k: sha256(binary / k) for k in names}
+    return {k: bundle if k == "game.data" and bundle is not None else sha256(binary / k) for k in names}
 
 
 def begin_compile(project, directory, inputs, platform=None):
@@ -141,11 +141,15 @@ def record_inputs(directory, inputs, key, rebuilt=False):
     (directory / ".ifscape-compiling").unlink()
 
 
-def record(project, directory, platform, versions, files, inputs, key, rebuilt, profile="test"):
+def record(project, directory, platform, versions, files, inputs, key, rebuilt, profile="test", bundle=None):
     from toolchain.build.build import check_output
     path = directory / ".ifscape-identity.json"
     check_output(path)
-    receipt = {"profile": profile, "versions": versions, "program": player_hashes(project, directory, platform)}
+    receipt = {
+        "profile": profile,
+        "versions": versions,
+        "program": player_hashes(project, directory, platform, bundle=bundle),
+    }
     if platform == "windows":
         receipt["files"] = {"data/" + k: v for k, _, v in files}
         receipt["data"] = fingerprint(receipt["files"])

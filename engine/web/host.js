@@ -4,7 +4,7 @@
     for (const [name,data] of files) {
       const path=folder+'/'+name;
       Module.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));
-      Module.FS.writeFile(path,data);
+      Module.FS.writeFile(path,data,{canOwn:true});
     }
   }
   function unmount(folder) {
@@ -15,11 +15,19 @@
     }
     fs.rmdir(folder);
   }
-  let changeSequence=0;
+  let changeSequence=0, activeRead;
+  function supersede() {
+    activeRead?.abort();
+    activeRead=undefined;
+    return ++changeSequence;
+  }
   async function refresh(op='reloadData') {
     if (op!=='reloadData' && op!=='reload') throw Error('Unknown reload mode');
-    const sequence=++changeSequence;
-    const files=await readBundle(), fs=Module.FS;
+    const sequence=supersede(), job=activeRead=new AbortController();
+    const {files,photo}=await readBundle({signal:job.signal}).finally(()=>{
+      if (activeRead===job) activeRead=undefined;
+    });
+    const fs=Module.FS;
     if (sequence!==changeSequence) throw Error('A newer resource change superseded this request');
     // Mount and swap synchronously. A failed candidate keeps every old file,
     // including files renamed, deleted or moved to different directories.
@@ -32,6 +40,7 @@
       fs.rename(pending,'/data');
       const report=window.ifscape.control({op});
       accepted=report.reload?.accepted===true;
+      if (accepted) photoName=photo;
       return report;
     } finally {
       if (accepted) unmount(backup);
@@ -44,7 +53,7 @@
   }
   function patchFiles(changes,op='reload') {
     if (op!=='reloadData' && op!=='reload') throw Error('Unknown reload mode');
-    ++changeSequence;
+    supersede();
     const fs=Module.FS, saved=[];
     let accepted=false;
     try {
@@ -112,8 +121,9 @@
     canvas, testing, recording, bindPlayer, fail, onAbort:fail,
     preRun:[()=>{
       Module.addRunDependency('ifscape-resources');
-      readBundle().then(files=>{
+      readBundle({boot:true}).then(({files,photo})=>{
         mount('/data',files);
+        photoName=photo;
         Module.removeRunDependency('ifscape-resources');
       }).catch(fail);
     }],

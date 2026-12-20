@@ -137,6 +137,12 @@ def all_checks(work, reports, jobs, base):
     yield Check("tooling", "tests/integration/tooling.py", "python+art", ("--reports", reports / "tooling"))
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
+    yield Check(
+        "web_bundle",
+        "tests/regression/web_bundle.py",
+        "web",
+        ("--work", work / "web_bundle", "--reports", reports / "web_bundle", *parallel),
+    )
     for project, name in REPLAYS.items():
         # Follow integration/acceptance.py for the original two cross-platform games.
         tolerance = ("--tolerance", "0.0001") if project in ("examples/tide", "examples/vale") else ()
@@ -325,7 +331,9 @@ AREAS = {
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
     "engine/src/playtest/sequence.hpp": "sequence",
     "engine/src/scene/sequence3d.cpp": "sequence",
-    "toolchain/build/build.py": "sequence controllers",
+    "toolchain/build/build.py": "sequence controllers web_bundle cli.staging",
+    "toolchain/build/content.py": "cli.staging cli.distribution",
+    "engine/web/bundle.js": "web_bundle",
     "engine/src/playtest/motion.hpp": "motion",
     "engine/src/animation/": "motion",
     "engine/src/animation/animation3d.cpp": "animation3d",

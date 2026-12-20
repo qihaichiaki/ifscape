@@ -1,6 +1,7 @@
 """Reproducible out-of-source player build. Invoked by the CLI or directly."""
 from __future__ import annotations
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import hashlib
 import html
@@ -163,38 +164,57 @@ def prune(data: Path, files: set[str]):
     return removed, sizes
 
 
-def web_data(data: Path, binary: Path, entries: list, work: dict):
+def web_data(data: Path, binary: Path, entries: list, work: dict, existing=None):
     """Content-indexed read-only archive. No binding to the Wasm link command."""
     target = binary / "game.data"
     stamp = binary.parent / "data.sha256"
     check_output(target)
     check_output(stamp)
-    header = json.dumps(sorted(entries), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ordered = sorted(entries)
+    header = json.dumps(ordered, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(header) > 64 * 1024 * 1024:
+        raise ValueError("The Web bundle index exceeds 64 MiB. Split the asset library.")
     index = hashlib.sha256(header).hexdigest()
     if stamp.is_file() and target.is_file():
         saved = stamp.read_bytes().splitlines()
-        if len(saved) == 2 and saved[0] == index.encode() and saved[1] == sha256(target).encode():
-            return
+        if len(saved) == 2 and saved[0] == index.encode():
+            actual = existing if existing is not None else sha256(target)
+            if saved[1] == actual.encode():
+                return actual
     with tempfile.NamedTemporaryFile(dir=binary.parent, delete=False) as stream:
         pending = Path(stream.name)
     try:
         with pending.open("wb") as stream:
-            stream.write(b"IFSRES1\n" + struct.pack("<I", len(header)) + header)
-            for name, _, _ in sorted(entries):
-                file = data / name
-                with file.open("rb") as source:
-                    shutil.copyfileobj(source, stream, length=1024 * 1024)
+            prefix = b"IFSRES1\n" + struct.pack("<I", len(header)) + header
+            stream.write(prefix)
+            archive = hashlib.sha256(prefix)
+            buffer = memoryview(bytearray(256 * 1024))
+            for name, size, expected in ordered:
+                digest = hashlib.sha256()
+                remaining = size
+                with open(data / name, "rb", buffering=0) as source:
+                    while count := source.readinto(buffer):
+                        part = buffer[:count]
+                        remaining -= count
+                        stream.write(part)
+                        digest.update(part)
+                        archive.update(part)
+                if remaining or digest.hexdigest() != expected:
+                    raise ValueError(f"Staged resource changed while packing: {name}. Build again.")
         pending.replace(target)
     finally:
         pending.unlink(missing_ok=True)
-    write_changed(stamp, index + "\n" + sha256(target) + "\n")
+    actual = archive.hexdigest()
+    write_changed(stamp, index + "\n" + actual + "\n")
     work["dataPacked"] = True
+    return actual
 
 
 def web_shell(project, release):
     """The shipped player receives only the static bundle and DOM input."""
     root = ROOT / "engine/web"
     html_source = (root / "index.html").read_text(encoding="utf-8")
+    html_source = html_source.replace("@BUNDLE@", (root / "bundle.js").read_text(encoding="utf-8").rstrip())
     entry = "player.js" if release else "host.js"
     html_source = html_source.replace("@LAUNCH@", (root / entry).read_text(encoding="utf-8").rstrip())
     html_source = html_source.replace("@SCRIPT_TYPE@", ' type="module"' if release else "")
@@ -270,7 +290,18 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
             raise ValueError(f"Source changed during staging: {rel}. Build again.")
         return [rel, dest.stat().st_size, digest], True
 
-    for entry, copied in ordered_map(sync, list(mapping.items())):
+    # Verify the old bundle concurrently with the input files. It never
+    # participates in the parallel writes, which are confined to staging/.
+    target = binary / "game.data"
+    prior = None
+    if platform == "web" and check_output(target) and not removed and len(sizes) == work["files"]:
+        with ThreadPoolExecutor(max_workers=1) as bundle:
+            pending = bundle.submit(sha256, target)
+            scanned = ordered_map(sync, list(mapping.items()))
+            prior = pending.result()
+    else:
+        scanned = ordered_map(sync, list(mapping.items()))
+    for entry, copied in scanned:
         entries.append(entry)
         if copied:
             changed.append(entry[0])
@@ -301,7 +332,9 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
     if platform=="web":
         check_output(binary/"index.html")
         write_changed(binary/"index.html", web_shell(project, release))
-        web_data(data, binary, entries, work)
+        archive = web_data(data, binary, entries, work, prior)
+        if receipt is not None:
+            receipt["bundle"] = archive
     return work
 
 

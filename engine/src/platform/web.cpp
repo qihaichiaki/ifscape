@@ -317,7 +317,7 @@ int main() {
             Module.files.forEach((data,name) => {
                 var path='/data/'+name;
                 FS.mkdirTree(path.substring(0,path.lastIndexOf('/')));
-                FS.writeFile(path,data);
+                FS.writeFile(path, data, {canOwn : true});
             });
             Module.files.clear();
         });

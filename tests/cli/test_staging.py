@@ -12,7 +12,7 @@ import subprocess
 from toolchain.projects.project import ROOT, VERSION, Problem, Project, build, new_project, scratch_dir
 from toolchain.projects.validate import validate
 
-from toolchain.build.build import needs_reconfigure, stage
+from toolchain.build.build import needs_reconfigure, stage, web_data
 
 
 class StagingTests(unittest.TestCase):
@@ -180,6 +180,24 @@ class StagingTests(unittest.TestCase):
         (self.root / "web/data.sha256").write_bytes(b"\xff")
         self.sync("web")
         self.assertFalse(stage(self.project, self.root / "web", "web")["dataPacked"])
+
+    def test_changed_source_during_pack_preserves_last_bundle(self):
+        data = self.sync("web")
+        directory = self.root / "web"
+        binary = directory / "bin"
+        target = binary / "game.data"
+        stamp = directory / "data.sha256"
+        prior = target.read_bytes(), stamp.read_bytes()
+        name = "assets/pilot.png"
+        expected = (data / name).read_bytes()
+        entries = [(name, len(expected), hashlib.sha256(expected).hexdigest())]
+        existing = set(directory.iterdir())
+        for changed in (b"!" * len(expected), expected[:-1], expected + b"extra"):
+            (data / name).write_bytes(changed)
+            with self.assertRaisesRegex(ValueError, "changed while packing"):
+                web_data(data, binary, entries, {})
+            self.assertEqual((target.read_bytes(), stamp.read_bytes()), prior)
+            self.assertEqual(set(directory.iterdir()), existing)
 
     def test_no_write_through_linked_output(self):
         data = self.sync("windows")
