@@ -139,7 +139,7 @@ Travel intent(const MotionDatabase& db, const MotionTrack* current, Vec2 velocit
 } // namespace
 
 MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<size_t> active, double time,
-                                    std::optional<size_t> finished, double seconds) const {
+                                    std::optional<size_t> finished, double seconds, bool wasBackwards) const {
     MotionChoice choice;
     auto& info = choice.evidence;
     auto selected = active ? sample(*active, time) : MotionFeatures{};
@@ -175,6 +175,20 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     // heading its full weight at rest and let translation dominate at speed.
     auto weights = factors;
     const auto future = Vec2(info.desired.back()) / horizons.back();
+    // Only the opposite loop should match the outgoing step in reverse.
+    // Keep measured positions, but temper IK and short-stride derivatives
+    // with the outgoing index sample at its original cadence.
+    const bool reversal = active && !finished && clips[*active].hasOpposite && clips[*active].opposes(future) &&
+                          glm::length(future) >= .1f * glm::length(*clips[*active].velocity);
+    auto opposite = target;
+    if (reversal) {
+        const auto sign = clips[*active].backwards(query.velocity) ? 1.f : -1.f;
+        // The observed pose belongs to the previous tick. A virtual reverse
+        // already points in the authored direction when we accelerate into it.
+        const auto observed = wasBackwards ? 1.f : -1.f;
+        for (size_t i = 9; i < 18; ++i)
+            opposite[i] = query.pose ? .5f * (sign * selected[i] + observed * target[i]) : sign * selected[i];
+    }
     const auto heading = 1. / (1. + std::max(glm::dot(future, future), glm::dot(query.velocity, query.velocity)));
     weights[3] *= heading;
     weights[5] *= heading;
@@ -183,7 +197,11 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     const bool rest =
         glm::length(query.velocity) < .001f &&
         std::all_of(info.desired.begin(), info.desired.end(), [](Vec3 v) { return glm::length(Vec2(v)) < .001f; });
-    const auto travel = intent(*this, active ? &clips[*active] : nullptr, query.velocity, future, rest);
+    auto travel = intent(*this, active ? &clips[*active] : nullptr, query.velocity, future, rest);
+    // A pair of opposite physics steps can average to zero at a lower
+    // animation cadence. Do not insert an idle if travel is committed.
+    if (reversal && travel == Travel::any)
+        travel = Travel::moving;
     const bool turning = std::abs(query.turnRate) >= 1 || std::any_of(info.desired.begin(), info.desired.end(),
                                                                       [](Vec3 v) { return std::abs(v.z) >= 1; });
     std::optional<bool> authored;
@@ -249,7 +267,8 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         // terms are nonnegative so this culling cannot alter the winner.
         MotionFeatures nearest{};
         const auto backwards = clip.backwards(query.velocity);
-        const auto& search = backwards ? reverseTarget : target;
+        const auto redirect = reversal && !backwards && clip.opposes(*clips[*active].velocity);
+        const auto& search = backwards ? reverseTarget : (redirect ? opposite : target);
         for (size_t d = 0; d < block.low.size(); ++d)
             nearest[18 + d] = std::clamp(search[18 + d], block.low[d], block.high[d]);
         if (score(nearest, search, weights, false).total() >= best)
@@ -274,6 +293,7 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
             choice.track = block.track;
             choice.time = at;
             choice.change = true;
+            choice.reverseSource = redirect;
             selected = rows[row];
             if (backwards)
                 reverseMotion(selected);

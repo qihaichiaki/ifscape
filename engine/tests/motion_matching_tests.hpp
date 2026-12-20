@@ -161,6 +161,66 @@ void matchDirectionTests(Context& c, Mesh mesh, Json index) {
     MotionMatching3D authored(c, mesh.model, index);
     check(authored.step(c, mesh, query, 0).clip == "Jog",
           "a matching authored direction takes priority over rewinding");
+
+    // An authored pair without a virtual fallback. Two samples occupy the
+    // same pose but only the second half has the reversed joint velocity.
+    walk.erase("bidirectional");
+    index["settings"]["interval"] = .25;
+    for (auto& row : walk["rows"]) {
+        row[33] = row[0];
+        row[0] = 0;
+        row[9] = 1;
+    }
+    for (auto& row : native["rows"]) {
+        row[9] = row[0].get<float>() < .5f ? 1 : -1;
+        row[0] = 0;
+    }
+    MotionMatching3D pair(c, mesh.model, index);
+    query = {};
+    query.velocity = {0, 1};
+    forward = pair.step(c, mesh, query, .05);
+    auto checkpoint = mesh;
+    query.velocity.y = -.75f;
+    query.pose.emplace()[0].velocity.x = .5f;
+    back = pair.step(c, mesh, query, .02);
+    check(forward.clip == "Walk" && back.searched && back.changed && back.from == "Walk" && back.clip == "Jog" &&
+              back.phase >= .5 && back.rate == .75 && std::abs(back.decision.selected.pose - .0625) < .00001 &&
+              std::abs(back.rootDelta.z + .015f) < .00001f,
+          "match opposite authored derivatives on the first accepted step, with incoming root ownership");
+    check(std::abs(back.support.x - .035 / forward.duration * (1 - back.fadeWeight)) < .00001,
+          "the fading source follows accepted motion instead of continuing away from it");
+    query.velocity.y = -.25f;
+    back = pair.step(c, mesh, query, .02);
+    check(!back.searched && std::abs(back.support.x - .030 / forward.duration * (1 - back.fadeWeight)) < .00001 &&
+              MotionMatching3D::inspect(checkpoint)->clip == "Walk",
+          "follow deceleration inside the fade and retain the regular search cadence");
+    query = {};
+    query.velocity.x = 1;
+    check(!pair.step(c, checkpoint, query, .01).searched, "a sideways request does not trigger an opposite step");
+    query = {};
+    query.velocity.y = 1;
+    pair.step(c, checkpoint, query, .21);
+    query.velocity.y = 0;
+    query.goal = MotionGoal3D{{0, -1}};
+    const auto zero = pair.step(c, checkpoint, query, .02);
+    check(zero.searched && zero.clip == "Jog" && zero.rootDelta == Vec3(0),
+          "a committed reversal through zero speed can choose the next step without walking in place");
+
+    // Only Walk has a shortening pose for slow shuffling. Switch into the
+    // authored backward gait when it fits without reflecting the foot twice.
+    index["settings"]["interval"] = 0;
+    walk["bidirectional"] = true;
+    walk["stance"] = "Idle_Loop";
+    MotionMatching3D fallback(c, mesh.model, index);
+    query = {};
+    query.velocity.y = -.2f;
+    const auto shuffle = fallback.step(c, mesh, query, .02);
+    query.velocity.y = -1;
+    query.pose.emplace()[0].velocity.x = -1;
+    back = fallback.step(c, mesh, query, .02);
+    check(shuffle.clip == "Walk" && shuffle.rate == -.5 && back.clip == "Jog" && back.rate == 1 && back.phase >= .5 &&
+              back.decision.selected.pose < 1.e-8,
+          "keep the measured foot direction when accelerating from virtual to authored reverse motion");
 }
 
 void matchTurnTests(animation::Rig rig, Json index) {
