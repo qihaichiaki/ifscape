@@ -17,6 +17,14 @@ def describe():
     return {
         "only": ["lights", "looks", "irradiance", "caustics"],
         "caustics": caustics.describe(),
+        "temporal": {
+            "op": "lighting.sample",
+            "args": {"environment": {"renderScale": 0.75}, "image": True},
+            "settings": "renderScale 0.5..1, temporalAA boolean, temporalSharpness 0..1. Only D3D12 scales the input.",
+            "compare": "Sample again at renderScale=1 with the same camera and ticks. Compare the output PNGs at 1:1.",
+            "sizes": "Read result.lighting.temporal (inputSize, outputSize, upscaling). Single frames have no temporal history. Check continuous play separately in runtime.temporal.",
+            "apply": "Submit nonempty result.changes to edit at the same revision.",
+        },
         "positionLight": {
             "op": "aimLight",
             "args": {
@@ -224,6 +232,7 @@ def listing(session, args):
         "items": items,
         "environment": {
             **grade,
+            **{k: env[k] for k in ("renderScale", "temporalAA", "temporalSharpness")},
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
             **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
             "pointShadowLimit": env["pointShadowLimit"],
@@ -266,6 +275,7 @@ def listing(session, args):
             "color",
             "irradiance",
             "caustics",
+            "temporal",
         )
         result["runtime"] = {"frame": frame.get("frame"), **{k: stage[k] for k in fields if k in stage}}
     return result

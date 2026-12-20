@@ -127,7 +127,7 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-tabs{padding:7px 10px;gap:2px;background:var(--panel2);border-bottom:1px solid var(--line)}
 .lighting-tabs button{flex:1;min-width:0}
 .lighting-tabs:has([data-light-tab="ibl"]) button{padding:0 3px;white-space:nowrap}
-.lighting-budget{padding:8px 12px;line-height:1.4;color:#99d5ec;background:#1d2a34;font-size:11px;text-wrap:balance}
+.lighting-budget{padding:8px 12px;line-height:1.4;color:#99d5ec;background:#1d2a34;font-size:11px;text-wrap:balance;word-break:keep-all}
 .lighting-budget.error,.lighting-fields .hint.error{color:#ffb08f}
 .lighting-map{display:flex;align-items:center;gap:10px;margin:4px 0 8px;padding:7px 9px;
   background:#1f262e;border-radius:4px;color:var(--muted);font-size:11px}
@@ -235,6 +235,20 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 .grade-info small{font-size:11px;color:var(--blue)}
 .grade-info label{flex:none;gap:3px}
 .grade-info label:has(input:disabled){opacity:.55}
+#resolutionJump{width:100%;margin-top:7px;gap:7px;color:var(--blue);font-size:11px}
+#resolutionJump span:last-child{margin-left:auto;color:var(--muted);font:11px var(--mono)}
+.scale-presets{margin:2px 0 8px}
+.scale-presets button[aria-pressed=true]{color:var(--mint);border-color:var(--mint2)}
+.scale-info{padding:8px 9px;border-radius:4px;background:#1c2127;color:var(--muted);font-size:11px;line-height:1.6}
+.scale-info>div:not([hidden]),#scalePair>div{display:flex;align-items:center;justify-content:space-between}
+.scale-info code{font:11px var(--mono);color:#ccd3dc}
+#scaleTrial{color:var(--blue)}
+.scale-info p{margin:4px 0;text-wrap:balance}
+.scale-info label{display:flex;align-items:center;gap:5px;color:var(--bright)}
+.scale-info #scalePair:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 6px;margin-top:8px}
+#scalePair figure{margin:0;text-align:center;min-width:0}
+#scalePair canvas{display:block;margin:auto;image-rendering:pixelated}
+#scalePair>div{grid-column:1/-1}
 #lightFrame.grade-pick{cursor:crosshair}
 #gradePin{position:absolute;pointer-events:none;transform:translate(-50%,-50%);height:15px;width:15px;
   border-radius:50%;border:2px solid white;box-shadow:0 0 2px 1px #000c,inset 0 0 2px 1px #000c}

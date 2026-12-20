@@ -12,6 +12,7 @@ import studio_reflections
 import studio_caustics
 import studio_follow
 import studio_probes
+import studio_resolution
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
@@ -389,6 +390,7 @@ def main():
             if rays:
                 studio_follow.exercise(page, run, reports)
                 studio_probes.exercise(page, run, reports)
+                studio_resolution.exercise(page, run, game, reports)
             points(page, run, game, reports, rays=rays)
             studio_reflections.exercise(page, run, game, reports, method="dxr" if rays else "screen")
             if rays:

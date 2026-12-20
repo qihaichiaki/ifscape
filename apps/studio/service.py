@@ -97,6 +97,7 @@ def cli_fields(request):
         "hierarchy",
         "materials",
         "material.compare",
+        "lighting.compare",
         "pixel",
         "material.read",
         "material.swatches",

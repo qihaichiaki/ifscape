@@ -6,11 +6,13 @@ import {checkSample} from './sequence-data.js';
 import {same} from './annotations.js';
 import {bounds} from './staging.js';
 import {validateZone} from './caustics.js';
+import {validateTemporal} from './resolution.js';
 
 const permitted=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).every(k=>fields.includes(k));
 const triple=a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite);
-const fields=['irradiance','irradianceIntensity','irradianceBlend','irradianceBias','diffuseGI','caustics'];
+const fields=['irradiance','irradianceIntensity','irradianceBlend','irradianceBias','diffuseGI','caustics',
+  'renderScale','temporalAA','temporalSharpness'];
 const defaults={grid:[8,3,8],spacing:[1,1,1],response:.18};
 const timing={scroll:'fixed',period:1};
 const axes=['X','Y','Z'];
@@ -66,7 +68,7 @@ export async function sampleField(scene,args){
   const {view='game',environment:patch={},image=false,lightingLayout=false,fit}=args;
   if(!permitted(args,['view','environment','fit','image','lightingLayout','scene','ticks','generation'])||
       !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean'||typeof lightingLayout!=='boolean')
-    fail('请选择 game 或 scene 视图，仅传入间接光或日光焦散参数。');
+    fail('请选择 game 或 scene 视图，仅传入间接光、日光焦散、渲染比例或时序参数。');
   const environment={...patch};
   let fitted;
   if(fit!==undefined){
@@ -80,7 +82,7 @@ export async function sampleField(scene,args){
   }
   const {irradiance:path,diffuseGI}=environment;
   validateLive(diffuseGI);
-  try{validateZone(environment.caustics);}catch(error){fail(error.message);}
+  try{validateZone(environment.caustics);validateTemporal(environment);}catch(error){fail(error.message);}
   if(path!==undefined&&path!==''&&!s.assets.some(f=>f.path===path&&f.irradiance))fail('请选择已挂载的间接光场。');
   for(const [key,max] of [['irradianceIntensity',64],['irradianceBlend',1],['irradianceBias',.5]]){
     const n=environment[key];
@@ -91,7 +93,7 @@ export async function sampleField(scene,args){
     ...lightingLayout&&{lightingLayout:true}});
   checkStaging(scene,args);
   if(frame!==player.last||s.revision!==app.state.revision)invalid('画面已更新，请重新取样。','stale_revision');
-  if(!reply.ok)fail(reply.errors?.join(' ')||'光场试调失败。');
+  if(!reply.ok)fail(reply.errors?.join(' ')||'画面试调失败。');
   checkSample(player,reply);
   const changes=Object.entries(environment)
     .filter(([k,v])=>!same(s.document.values.environment[k],v))

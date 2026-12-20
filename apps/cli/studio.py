@@ -15,6 +15,8 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from toolchain.inspection.replay import lookup
 from toolchain.sessions.runner import png_size
 
+FRAME_READS = ("lighting.compare", "material.compare", "pixel")
+
 
 def register(command):
     root = command("studio", "Open Studio, query an opt-in local session or edit a document offline")
@@ -53,9 +55,11 @@ def register(command):
             p.add_argument("--out", type=Path, required=True)
             p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
         if action == "project":
-            p.add_argument("--build-dir", help="Windows development build for material.compare or pixel")
+            p.add_argument(
+                "--build-dir", help="Windows development build for lighting.compare, material.compare or pixel"
+            )
             p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
-            p.add_argument("-j", "--jobs", type=int, help="Build jobs for material.compare or pixel")
+            p.add_argument("-j", "--jobs", type=int, help="Build jobs for lighting.compare, material.compare or pixel")
         if action in ("state", "op", "project"):
             p.add_argument(
                 "--select",
@@ -64,9 +68,7 @@ def register(command):
                 help="Return only this JSON Pointer. Repeat to select multiple fields.",
             )
         if action in ("op", "project"):
-            p.add_argument(
-                "--out", type=Path, help="Save a new PNG from material.compare (side by side) or pixel (actual frame)"
-            )
+            p.add_argument("--out", type=Path, help="Save a new PNG from lighting.compare, material.compare or pixel")
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
                 "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
@@ -113,8 +115,8 @@ def operation(args, target):
         if args.base is not None:
             request.setdefault("base", args.base)
         if getattr(args, "out", None) is not None:
-            if request.get("op") not in ("material.compare", "pixel"):
-                raise Problem("bad_request", "Use --out only with material.compare or pixel.")
+            if request.get("op") not in FRAME_READS:
+                raise Problem("bad_request", "Use --out only with lighting.compare, material.compare or pixel.")
             if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
                 raise Problem("bad_output", "Choose a new PNG file.")
             request.pop("responseFields", None)
@@ -158,7 +160,7 @@ def dispatch(args, emit):
         target = model.state()
         request = operation(args, target)
         request.setdefault("base", 0)
-        if request.get("op") in ("material.compare", "pixel"):
+        if request.get("op") in FRAME_READS:
             from apps.studio.paused_view import offline
 
             result = offline(model, request, args)
@@ -168,7 +170,9 @@ def dispatch(args, emit):
                 or getattr(args, "build_dir", None)
                 or getattr(args, "jobs", None) is not None
             ):
-                raise Problem("bad_request", "Player build options require material.compare or pixel.")
+                raise Problem(
+                    "bad_request", "Player build options require lighting.compare, material.compare or pixel."
+                )
             result = model.request(request, fields=args.select)
     else:
         registry = session_registry()
