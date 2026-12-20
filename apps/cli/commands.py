@@ -291,6 +291,8 @@ def dispatch(args, emit):
         raise Problem("usage", "--jobs cannot be combined with --no-build.")
     if tests and (args.platform != "windows" or args.no_build):
         raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
+    if args.command == "package" and args.directory_only and (args.platform != "windows" or not args.dest):
+        raise Problem("usage", "Use --directory-only with --platform windows and an explicit --dest.")
     release = (args.command == "package" and not (args.dev or args.test_host)) or getattr(args, "release", False)
     directory = project.build_dir(args.platform, args.build_dir, args.dev, release)
     build_start = time.perf_counter()
@@ -340,6 +342,7 @@ def dispatch(args, emit):
             dev=args.dev,
             test_host=args.test_host,
             zip_only=args.zip_only,
+            directory_only=args.directory_only,
             imports=imports,
         )
         delivery["work"]["buildMs"] = build_ms
