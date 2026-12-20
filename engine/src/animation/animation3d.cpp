@@ -150,6 +150,21 @@ double AnimationPlayer3D::mapped(const Clip& clip, double phase) const {
     return std::lerp(clip.sync[i], clip.sync[i + 1], t);
 }
 
+AnimationFrame3D AnimationPlayer3D::seekEvent(Mesh& mesh, std::string_view name, double speed) const {
+    const Marker* selected = nullptr;
+    for (const auto& marker : events_) {
+        if (marker.name != name || speed < marker.minSpeed)
+            continue;
+        if (selected)
+            throw std::invalid_argument(model_ + ": ambiguous animation event " + std::string(name) +
+                                        ". Use distinct marker names, including for the start and end of a window");
+        selected = &marker;
+    }
+    if (!selected)
+        throw std::invalid_argument(model_ + ": no active animation event " + std::string(name));
+    return step(mesh, {.phase = selected->phase, .speed = speed, .seconds = 0});
+}
+
 AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick) const {
     if (model_ != mesh.model)
         throw std::invalid_argument("animation3D model changed");

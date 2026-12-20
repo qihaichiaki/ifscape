@@ -9,6 +9,7 @@
 | 让挥击或攀爬在指定相位触及目标 | [MotionWarp3D](motion_warp3d.md) 先给出动作增量。交给控制器或扫掠，保留实际通过的位移。 |
 | 支撑期双手扣住已知的攀爬点，同时右脚踩住踏点 | 用本文的 `ContactFit3D`，传世界目标，每步恢复身体位置、求解视觉修正并追加约束。 |
 | 落地后顺着未知地形走跑 | [Footing3D](footing3d.md) 负责查找坡面、台阶和脚底支撑。切换时释放上一步的接触约束。 |
+| 先确定站在哪里可以触及目标 | [ContactApproach3D](#行动前选站位) 预览按键、拉杆或双人交互的站位。 |
 | 单手摸到身边的按钮，身体不动 | 单独用 `reach` 即可。 |
 | 两个角色隔着高低差交接道具 | [ContactPair3D](#双人同时抓握) 找到双方都能触及的中心，各给一条手臂约束。 |
 
@@ -86,6 +87,45 @@ c.constraint3D("knight",1,fit.constraints[1])
 - `limited` 表示触发了位移、步长或骨长限制。`gaps` 按输入顺序返回每个目标在当前视觉位移下因骨长仍差的世界距离。这个估计假设给足约束权重，实际结果请读取 `c.socket`。算法从加权位移出发，最多做 16 次共同修正。接触互相冲突时可能有余差。它不处理关节生理限位、手指弯曲、障碍或衣物碰撞。
 
 在 Windows 的 Quaternius `ClimbLedge` 60 Hz 回放中，右手全权重阶段的中指根部偏移峰值约为 110 毫米，左手约 73 毫米。只加 `reach` 时约为 105 和 71 毫米。按示例调整身体后，两只手和右脚各自在全权重支撑期内都低于 0.1 毫米。视觉根最高偏移约 11 厘米。这个结果取决于原片段、给定参考点和权重时序，换骨架、壁面或动画后需要重新观察。
+
+## 行动前选站位
+
+让角色走到按钮前伸手时，先用 `c.contactApproach3D` 预览接触姿势。它只读取角色及其模型。输入可以是当前姿势、原片段的某一秒，或[指定动作事件](animation3d.md)对应的姿势。预览不会推进时间、触发事件或移动手里的道具。
+
+下例采用第三人称模板人偶的左手食指，目标是按钮表面的一个世界点。返回的两种方案共用同一朝向。玩法可以优先少走几步，再看需要改动原动作多少。这里允许的 8 厘米由玩法决定。
+
+```lua
+local function whereToStand(c, button)
+    local hand={actor="buyer",node="hand_l",point="index_04_leaf_l",
+                animation="Interact",time=22/30}
+    local plan=c.contactApproach3D(hand,button,{reserve=.018})
+    if plan.limited then return nil,plan.shortfall end
+    local root=plan.nearestCorrection<.08 and plan.nearest or plan.position
+    return root,plan.yaw
+end
+```
+
+- `position` 是尽量保持原手势的根节点世界位置，`nearest` 尽量缩短水平移动。对应的 `correction` 和 `nearestCorrection` 表示站好后、做手部 IK 前，两处标记还差多少世界距离。两人交互时，这段距离可以由双方分担。
+- 默认按原手势相对角色根部的水平向量转向目标。可传 `yaw` 固定世界朝向，例如始终面朝门板。返回 `yaw` 是绕世界 +Y 的最终角度，`turn` 是本次所需的带符号转角。默认沿用当前根节点高度，`height` 可指定目标地面的根节点世界 Y。可用 `span` 指定从主动方到目标的世界向量。
+- `initialGap` 是保持当前站位和朝向时，按骨长仍差的距离。`reserve` 可预留一段距离防止完全伸直，默认 0。水平移动仍不足以满足高度和余量要求时，`limited=true`，`shortfall` 表示竖直方向还差多少。
+- 先把站位交给[移动器](character3d.md)或导航。到达后按实际地面、朝向和目标重新检查 `initialGap`，再决定是否伸手。不要直接把碰撞体设到预测位置。两个点都是几何建议，计算未考虑路障、躯干穿插、肘关节限位或转身需要的时间。上坡时可先按候选点探测实际地面，再更新 `height` 重算。
+- 采用带根运动的动作时，返回的是**接触时刻**的根位置。根据根轨迹推算起步位置，或用 [MotionWarp3D](motion_warp3d.md) 对齐接触。父节点下的角色应把世界位置与朝向转回父级坐标。
+
+第二个参数也可以是另一个角色的抓点。下面使用本页后面的交接配置，`pass` 是两份动作文件里的同名事件。每个角色独立选姿势。省略 `animation` 和 `motion` 时使用实时姿势及其已有约束。指定未来姿势时可附加 `layers` 和 `constraints`，采用场景中的数组格式，实时姿势上的附加层与约束不会自动带入。
+
+```lua
+local a={actor="seller",node="hand_r",offset={-.078,.116,0},
+         motion="assets/give.motion.json",event="pass",
+         constraints={{type="rotate",node="hand_r",target={-6,-34,34}}}}
+local b={actor="buyer",node="hand_l",offset={.078,.116,0},
+         motion="assets/take.motion.json",event="pass",
+         constraints={{type="rotate",node="hand_l",target={-35,-6,51}}}}
+local plan=c.contactApproach3D(a,b,{yaw=0})
+```
+
+`motion` 需要一个唯一的 `event` 名。可用 `speed` 选取速度混合和生效的事件，默认 0。发生多次的同名事件会报错。持续区间请分别命名起止，例如 `grip.begin` 与 `grip.end`，分别检查两端，必要时加测中间帧。C++ 使用 `ContactApproach3D::step`，`ContactSample3D` 可指定独立的 `Mesh` 预览，也可直接取实时姿势。
+
+[按钮实测脚本](../tests/fixtures/motion/approach.lua)让同一个人偶斜向走到按钮前，三种方案都在按下时对齐。固定朝向时，自然站位走了 1.47 米，需修正 5 毫米。最短站位走了 1.35 米，却要把原动作中的指尖移 30 厘米。允许角色自动转向后，自然站位走了 1.37 米，修正约 6 毫米。另测了目标过高和路径受阻，两次都没有触发按钮。
 
 ## 双人同时抓握
 

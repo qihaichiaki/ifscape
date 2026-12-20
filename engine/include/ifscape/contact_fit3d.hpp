@@ -1,6 +1,7 @@
 #pragma once
 #include <ifscape/ifscape.hpp>
 #include <span>
+#include <variant>
 
 namespace ifscape {
 // A two-bone reach ending at node. World-space target and optional elbow
@@ -53,5 +54,28 @@ struct ContactPair3D {
     float initialGap = 0, gap = 0; // world-space span error before/after fitting
     bool limited = false;          // no common reachable center
     void step(const Context&, const ContactEnd3D&, const ContactEnd3D&, const ContactPairTuning3D& = {});
+};
+
+// Optional detached pose uses the actor's model and world transform.
+// The query never edits the live actors or their attachments.
+struct ContactSample3D {
+    ContactEnd3D grip;
+    const Mesh* pose = nullptr;
+};
+struct ContactApproachTuning3D {
+    std::optional<float> yaw;    // world +Y degrees, default turns the authored grip towards its goal
+    std::optional<float> height; // proposed world root Y, default current Y
+    float reserve = 0;           // world distance to leave before full extension
+    Vec3 span{0};                // desired world vector from mover grip to target
+};
+struct ContactApproach3D {
+    Vec3 position{0}, nearest{0};                // closest to the authored contact, or least horizontal travel
+    float yaw = 0, turn = 0;                     // final world heading and relative turn
+    float correction = 0, nearestCorrection = 0; // remaining authored grip error before IK at each stance
+    float initialGap = 0;                        // physical deficit at the current transform
+    float shortfall = 0;                         // vertical deficit including reserve after horizontal alignment
+    bool limited = false;
+    void step(const Context&, const ContactSample3D&, const std::variant<Vec3, ContactSample3D>& target,
+              const ContactApproachTuning3D& = {});
 };
 } // namespace ifscape
