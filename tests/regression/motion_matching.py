@@ -171,8 +171,15 @@ def transfer(project, binary, reports):
         dict(op="snapshot", name="handoff"),
     ]
     directory = reports / "handoff"
-    run = execute(project, "windows", binary, dict(steps=steps), directory, render=True, timeout=90)
+    trace = dict(pose=dict(entity="adjusted", joints=["ball_l", "ball_r", "hand_r"]), end=65)
+    run = execute(project, "windows", binary, dict(steps=steps, trace=trace), directory, render=True, timeout=90)
     require(run["ok"], run.get("errors"))
+    changes = [row["pose"]["transition"] for row in run["trace"]["rows"] if "transition" in row["pose"]]
+    fade = read(project.path / "assets/moves.match.json")["settings"]["fade"]
+    require(len(changes) == 3 and changes[0]["duration"] == 0, changes)
+    require(changes[1]["rule"] == "takeoff" and changes[1]["from"] == changes[0]["to"], changes)
+    require(changes[2]["from"] == "Jump_Loop" and changes[2]["duration"] == fade, changes)
+    write_json(directory / "transitions.json", changes)
     state = run["snapshots"][-1]["state"]["state"]
     lanes = {name: state[name] for name in ("graph", "match", "adjusted", "locked")}
     write_json(reports / "handoff.json", lanes)

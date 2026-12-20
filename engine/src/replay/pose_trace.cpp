@@ -2,6 +2,7 @@
 
 #include "animation/graph_state.hpp"
 #include "animation/graph_status.hpp"
+#include "animation/motion_database.hpp"
 #include <ifscape/motion_matching3d.hpp>
 #include <algorithm>
 #include <cmath>
@@ -89,9 +90,12 @@ void playback(Json& out, const Mesh& mesh, uint64_t frame, bool held) {
     } else if (auto match = MotionMatching3D::inspect(mesh)) {
         out["phase"] = match->phase;
         out["fadeWeight"] = match->fadeWeight;
-        if (evaluated && match->changed)
-            out["transition"] = {
-                {"from", match->from}, {"to", match->clip}, {"duration", match->duration}, {"blend", "match"}};
+        if (evaluated && match->changed) {
+            // The clip may last seconds. Only the source fade describes
+            // this transition, and the first pose can be a direct cut.
+            const double fade = match->from.empty() ? 0. : mesh.graph->matching->owner->fade;
+            out["transition"] = {{"from", match->from}, {"to", match->clip}, {"duration", fade}, {"blend", "match"}};
+        }
     }
 }
 } // namespace
