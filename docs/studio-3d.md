@@ -406,6 +406,14 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 
 工作台只编辑专用目录下一层的标准数组，不接管未知结构、链接、大小写别名或已在外部修改的文件。原件会保存在个人 Studio 历史目录中。改名保存只创建新文件。遇到冲突可用「复制键」保留 JSON，关闭后检查工程资源更新，再核对外部版本。工作台最多编辑 512 键、24000 个值、512 KiB，时刻在 ±86400 秒内。路径输入 2 到 128 个点，闭合至少 3 点，输出 2 到 128 键。开发者预览不保证关卡任意后续状态，请用实际脚本重播确认。
 
+## 在镜头里给物体补光
+
+1. 选中信使模型，点检查器的「新增补光」。初始聚光灯对准模型的包围盒中心。也可清空选择，从场景信息点「新增补光」，再点画面中的模型。已有灯具从「调整灯光」进入，开启「摆灯」。点光源向四周发光，想集中照亮一处时先点「转为聚光灯」。
+2. 选「瞄准表面」，点背包或脸部。拾取采用当前镜头实际可见的模型像素。「瞄准中心」按命中对象的包围盒取中心，角色动作或成组植被可能使这个估计偏离目标。拖动画面绕目标摆灯，滚轮调距离，Shift 拖动平移镜头。退出摆灯后可恢复环绕取景，Alt 单击可再取点。
+3. 若已建好墙面或灯座，选「点选灯位」，点其可见表面。灯位从命中点沿当时的视线朝镜头移出 0.08 米，可调到 0。改瞄准点时保留点选的灯位；再拖动或滚轮会解除这个固定位置。灯具本身带模型或子级时，它们会一起移动和转向。
+4. 实线环是过目标并垂直于灯轴的光束截面，虚线环是柔边起点。外圈受灯的球形半径限制。斜面、遮挡、灯片和材质都会改变实际受光。点「范围」看完整灯锥或点光半径。点「对比」可拖动分界线，已有灯具的「关灯对照」只在左侧关掉这一盏。PNG 保留两幅原尺寸干净画面。
+5. 「应用到草稿」把这次试调记作一步。摆灯只写入普通变换和灯光参数，目标是当前暂停时刻的世界坐标，之后不会跟随角色。若灯具或父级已被脚本移动，请回到开局姿态再摆放。
+
 ## 用全景、反射探针和彩窗布置一间房
 
 1. 按[给房间布光](lighting.md)用 `asset ibl` 从全景烘焙，或用 `bake` 在房间内采集。将小写 `.ibl` 放入工程 `assets/` 后打开 Studio 或按 Ctrl + Shift + U 检查更新。资源面板的「光照图」会用一个金属球和一个漫反射球展示效果。单击卡片后，点「全景」可在采集点环视。
@@ -799,6 +807,17 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
 用 `ifscape studio op --session ID --op lighting --json` 查看编辑场景的全景设置、局部灯光和探针。`items` 包含源对象的局部变换、有效设置和转义后的 `path`。可用 `query` 按 ID、预制体名、`light`、`probe` 或资源路径查找，用 `offset` 和 `limit` 分页。已有该场景草稿的运行快照时，`runtime` 返回最近采样的游戏帧和渲染用量。试调窗里的数字跟随试调镜头，二者可能不同。`catalog` 的 `query` 可设为 `probe` 查找可放置的光照图。
 
 同一操作传 `{"only":"looks","query":"srgb","limit":12}`，可按路径和色彩空间查找已挂载的查色表。`items[].look` 给出网格边长、色彩空间和输入范围。`environment` 是场景草稿中的调色参数。修改时用 `edit` 一次提交 `/environment/filmic`、`/environment/warmth`、`/environment/tint`、`/environment/contrast`、`/environment/look` 或 `/environment/lookStrength`。省略 `only` 查询常规灯光列表时，`runtime.color` 可核对实际启用的表和资源用量。脚本可能在运行中覆盖设置。
+
+暂停后，`aimLight` 从当前镜头试算已有灯或新灯。以下请求按游戏设计像素选受光点，返回草稿操作与可选的原生试调 PNG。
+
+```json
+{"op":"aimLight","args":{"view":"game","point":[542,242],"orbit":{"azimuth":-32,"elevation":28,"distance":2.5},"light":{"cone":18,"intensity":10},"image":true}}
+```
+
+- 目标选一种。`point` 取可见模型表面，`target` 给对象 ID，`at` 给世界坐标。`view` 默认 `scene`，也支持 `game`。可附 `scene`、`generation` 和 `ticks` 确认现场。
+- 灯位可用世界 `position`、画面 `fromPoint`（可附沿视线向镜头的 `offset`，默认 0.08 米）或 `orbit`。方位 0 朝镜头，正向朝右，仰角向上为正，角度用度，距离用米。
+- 省略 `id` 新建补光。将 `result.add` 交给同一 `revision` 的 `compose`。指定 `id` 时沿用已有灯位，按需取新灯位，向 `edit` 提交非空的 `result.changes`。点光源需传正值 `light.cone` 才会定向。`plan` 和 `compose` 的 `@spot`、`@point` 也能在放置时接受 `light` 字段。
+- 检查 `result.target`、`origin`、`distance`、`inRange`、`diameter` 和 `coreDiameter`。后两项是受半径裁剪的几何直径，点光源按同距离球截面计算。加 `image:true` 得到 `result.png`，与同一时刻的 `capture` 比较实际效果。
 
 打开点光源 `/entities/lantern/light/shadows` 后，D3D12 可用 `/entities/lantern/light/sourceRadius` 设置灯面半径，单位为米。GL 可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，GL 下的 `runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 分别反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。GL 3.3 实际预算为零，略过数包含全部可见点光的投影请求。
 

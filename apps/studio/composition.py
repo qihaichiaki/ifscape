@@ -7,7 +7,7 @@ import re
 
 from toolchain.projects.prefabs import flatten, instance, source_path
 from . import arrays, joint_transform, scatter
-from .document import require, valid_value, ZERO
+from .document import LIGHT, require, valid_value, ZERO
 from .instances import External
 from .transforms import pose
 
@@ -190,6 +190,8 @@ def catalog(doc, files):
 
     def add(source, label, kind, row):
         visual = {k: row[k] for k in VISUAL if k in row}
+        if kind == "light":
+            visual["light"] = {**LIGHT, **row["light"]}
         model = row.get("mesh", {}).get("model")
         box = UNIT_BOX if model in ("@cube", "@sphere") else models.get(model, {}).get("box")
         book[source] = {"source": source, "label": label, "kind": kind, "row": row, "visual": visual, "box": box}
@@ -345,7 +347,8 @@ def placements(items, session, used):
     additions, resolved = [], {}
     for item in items:
         require(
-            isinstance(item, dict) and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size"},
+            isinstance(item, dict)
+            and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size", "light"},
             "放置参数无效。",
         )
         source = item.get("source")
@@ -356,6 +359,15 @@ def placements(items, session, used):
         stem = entry["label"] if entry["kind"] == "prefab" else PurePosixPath(source.lstrip("@")).stem
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
+        if "light" in item:
+            options = item["light"]
+            require(
+                source in ("@spot", "@point")
+                and isinstance(options, dict)
+                and all(k in LIGHT and valid_value(v, LIGHT[k]) for k, v in options.items()),
+                "仅内置灯具支持 light。请检查灯光字段名、类型与颜色字符串。",
+            )
+            row["light"] = {**row["light"], **options}
         if entry["kind"] == "collider":
             require(not item.get("parent") and "scale" not in item, "独立碰撞体不能有父级，请用 size 指定米数。")
             if "size" in item:

@@ -160,6 +160,8 @@ export class Panels{
           count?'关节 · '+count:'连接关节','stage-link')+'</div>';
       }
     }
+    if(s.dimension==='3d'&&e.mesh&&s.selectedIds.length===1)
+      body='<div class="body-link">'+btn('fillLight','sun','选取受光面，在镜头中布置新灯','新增补光','stage-link')+'</div>'+body;
     if(!e.mesh)return body;
     const hit=this.app.player.observer.hit;
     const slot=hit?.id===e.id?hit.surface?.material:'';
@@ -251,7 +253,8 @@ export class Panels{
         <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
       html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${doc.rawEntityCount??scene.entities.length}</span></div>`+
-        (s.dimension==='3d'?btn('partition','globe','查看与编辑场景分区','场景分区','stage-link')+
+        (s.dimension==='3d'?btn('fillLight','sun','选取受光面，在镜头中布置新灯','新增补光','stage-link')+
+          btn('partition','globe','查看与编辑场景分区','场景分区','stage-link')+
           btn('terrain','scene','从高度图生成新场景','地形','stage-link'):''));
     }
     const config=[];
