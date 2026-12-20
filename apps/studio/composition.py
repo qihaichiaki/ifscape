@@ -516,7 +516,7 @@ def branch(doc, args):
     return ids, [key for key in objects if key in included]
 
 
-def copies(session, args, used, preview):
+def copies(session, args, used, preview, *, terrain=None):
     doc = session.doc
     require(
         isinstance(args, dict)
@@ -533,7 +533,7 @@ def copies(session, args, used, preview):
     if "grid" in args or "path" in args or "scatter" in args:
         if "scatter" in args:
             origin, sites, pattern, details["normals"] = scatter.generate(
-                session, args["scatter"], ids, keys, rows, cache
+                session, args["scatter"], ids, keys, rows, cache, terrain=terrain
             )
         else:
             origin = vector(pose(objects, ids[-1], cache)[0], "origin")
@@ -600,7 +600,7 @@ def copies(session, args, used, preview):
     return additions, selection, details
 
 
-def plan(session, args, *, preview=False):
+def plan(session, args, *, preview=False, terrain=None):
     """Resolve all identities and references before touching the document."""
     require(session.dimension == "3d", "请在三维场景中布景。")
     require(args.get("scene", session.doc.scene) == session.doc.scene, "布景目标与当前场景不符。", "wrong_scene")
@@ -613,7 +613,7 @@ def plan(session, args, *, preview=False):
         selected = [row["id"] for row in additions]
         label = f"放置 {len(additions)} 个对象"
     elif "copy" in args:
-        additions, selected, details = copies(session, args["copy"], used, preview)
+        additions, selected, details = copies(session, args["copy"], used, preview, terrain=terrain)
         action = {"grid": "网格阵列", "path": "路线阵列", "scatter": "表面散布"}.get(
             details.get("pattern", {}).get("kind"), "复制"
         )

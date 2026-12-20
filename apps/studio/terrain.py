@@ -52,9 +52,11 @@ def describe():
                 "draft?",
                 "contacts?",
                 "follow?",
+                "replant?",
             ],
             "contacts": {"query": "", "start": 0, "limit": 64},
             "follow": "Up to 128 static roots, preserve their height above the new surface",
+            "replant": "Choose up to 16 IDs with groves.items[].canReplant. Re-evaluates their scatter recipes and may move or replace sites.",
             "tools": ["raise", "lower", "flatten", "smooth", "paint", "erase"],
             "stroke": {
                 "tool": "raise",
@@ -73,6 +75,7 @@ def describe():
                 "recipe?",
                 "strokes?",
                 "follow?",
+                "replant?",
                 "camera3d?",
                 "point?",
                 "trace?",
@@ -85,7 +88,7 @@ def describe():
         },
         "derive": {
             "op": "terrain.derive",
-            "args": ["scene?", "recipe?", "out", "strokes", "ticket", "draft?", "follow?"],
+            "args": ["scene?", "recipe?", "out", "strokes", "ticket", "draft?", "follow?", "replant?"],
         },
         "space": "world",
         "sample": {"op": "terrain.sample", "args": {"ticket": "from terrain.plan with keep=true", "samples": [[0, 0]]}},

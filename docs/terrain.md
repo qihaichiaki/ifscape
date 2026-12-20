@@ -95,6 +95,14 @@ python ifscape.py studio project ../MyGame --op terrain.view --args @stroke.json
 
 在相同 `strokes` 上加 `"follow":["tower","pine"]`，重新试算。可指定最多 128 个地形内、可见、无关节的静态根物件或带子级的根。物件仅按原点下方的近景三角面高差沿世界 Y 位移，保留水平位置、旋转、缩放、子级、已有偏移和嵌入深度。子级可在画面里点选并定位根。动态刚体、实例组和其他分区内物件不参与。保留的草稿沿用最近一次的选择，传 `"follow":[]` 可清空。独立的 `terrain.view`、`terrain.derive` 需传相同列表，另存笔迹也会记录它。
 
+### 在新地形上重排散布
+
+从 `terrain.sculpt` 或 `terrain.strokes` 读取 `groves.items`。有些工作台实例组的配方仍完好，但当前地形并非原投影对象。只选 `canReplant:true` 的组，将 `"replant":["grove_marker"]` 与本轮 `strokes` 一起试算。可同时传 `follow`。原有落点数量为 `count`，重排后为 `placed`。`sha256` 对应本轮预览的新实例文件。
+
+重排会再次应用种子、笔触、坡度、避让、间距和图层权重条件。道路漆上岩壁后，要求草坡权重的树会让出通道。原来的随机候选顺序保留，筛选结果变化后，其他树的位置和外观也可能变化。仅支持主场景直接摆放的地块，一次可重排 16 组。勾选期间每次修改都会重新计算，建议完成大部分笔迹后再启用。传 `"replant":[]` 恢复原来的散布。若没有合格落点或数量达不到严格要求，试算失败，上一版草稿不变。
+
+把相同的 `replant` 传给 `terrain.view` 和 `terrain.derive`。另存时，有效的工作台实例组各自获得新的 `assets/instances/` 实例文件与 `art/scatter/` 配方，未重排的组保留原字节。新场景仍可用 `instances.read` 读取和重绘。缺失、未绑定或冲突的配方不会据此生成新文件，场景沿用原实例引用。旧场景、源模型和原散布文件都保留。
+
 ### 与正在绘制的人协作
 
 在 Windows 工作台开启本机协作并打开「雕刻地形」，让助手读取 `studio op --session ID --op terrain.strokes --json`。`plan` 含当前场景、原配方和本轮全部笔迹，`camera3d` 是最近一次预览镜头。用 `samples` 指定若干世界 XZ 坐标可查询当前草稿的高度、坡度和材质权重。助手可在独立的 `terrain.view` 请求中传入计划和镜头先看效果，无需接管画笔。

@@ -32,7 +32,7 @@ export async function sculpt(app,mount,legacyRecipe){
   resize.observe($('.sculpt-scene',own));
   let grid,fields,busy=true,writing=false,drag=false,ready=false,original=false,view='current';
   let drawing=false,next=false,version=0,camera=state.editorCamera;
-  const history=[{strokes:[],follow:[]}];
+  const history=[{strokes:[],follow:[],replant:[]}];
   let index=0,editing=false;
   const status=$('#sculptStatus'),active=()=>dialog.open&&own.isConnected;
   const save=$('#sculptSave'),undo=$('#sculptUndo'),redo=$('#sculptRedo'),before=$('#sculptBefore');
@@ -79,7 +79,7 @@ export async function sculpt(app,mount,legacyRecipe){
     active,say,fail,camera:()=>camera,grid:()=>grid,
     editing:value=>setEditing(value?'follow':false),
     pick:point=>app.op('terrain.view',{...viewArgs(),point},undefined,fail),
-    apply:follow=>change(history[index].strokes,undefined,undefined,follow)
+    apply:(follow,replant)=>change(history[index].strokes,undefined,undefined,follow,replant)
   });
 
   function buttons(){
@@ -131,16 +131,16 @@ export async function sculpt(app,mount,legacyRecipe){
     finally{drawing=false;if(active())buttons();}
   }
 
-  async function change(rows,restore,proposal,follow=history[index].follow){
+  async function change(rows,restore,proposal,follow=history[index].follow,replant=history[index].replant){
     if(busy||!active()||drag)return;
     busy=true;point.clear();buttons();
-    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows,proposal,follow},undefined,fail);
+    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows,proposal,follow,replant},undefined,fail);
     if(!active())return;
     busy=false;
     if(!result){buttons();return;}
     if(restore!==undefined)index=restore;
     else if(grid.ticket!==result.ticket){
-      history.splice(++index,Infinity,{strokes:rows,follow});
+      history.splice(++index,Infinity,{strokes:rows,follow,replant});
       if(history.length>513){history.shift();index--;}
     }
     grid=result;original=false;
@@ -162,7 +162,7 @@ export async function sculpt(app,mount,legacyRecipe){
   $('#sculptCurrent').onclick=()=>angle(false);
   $('#sculptTop').onclick=()=>angle(true);
   before.onclick=()=>{original=!original;draw();};
-  const restore=n=>change(history[n].strokes,n,undefined,history[n].follow);
+  const restore=n=>change(history[n].strokes,n,undefined,history[n].follow,history[n].replant);
   undo.onclick=()=>restore(index-1);
   redo.onclick=()=>restore(index+1);
   save.onclick=async()=>{

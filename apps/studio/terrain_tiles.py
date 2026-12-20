@@ -108,6 +108,7 @@ class Grid:
         self.ids = {}
         self.cells = {}
         self.meshes = {}
+        self.models = {}
         self.ranges = {}
         self.centers = {}
         if self.partitioned:
@@ -145,6 +146,7 @@ class Grid:
             }
             expected = self.assets + far if far in self.media else ""
             mismatch(mesh.get("model") == self.assets + near and mesh.get("lodModel", "") == expected, label)
+            self.models[mesh["model"]] = (x, z)
             raw = s.height[compiler.tile_region(s, x, z)]
             center = compiler.tile_center(s, x, z, float(raw.min()), float(raw.max()))
             self.ranges[x, z] = float(raw.min()), float(raw.max())
@@ -160,8 +162,10 @@ class Grid:
             )
         self.indexed = index is not None
         from .terrain_contacts import Contacts
+        from .terrain_groves import Groves
 
         self.contacts = Contacts(self)
+        self.groves = Groves(self)
 
     def check_media(self, name):
         expected = self.media.get(name)
@@ -169,6 +173,7 @@ class Grid:
         mismatch(isinstance(expected, str) and self.session.versions["resources"].get(path) == expected, path)
 
     def verify(self):
+        self.groves.verify()
         _, spec = terrain.read_recipe(self.project, self.recipe)
         require(spec == self.spec, "地形配方已在外部修改。", "source_conflict", file=self.recipe)
         if self.stamp:
@@ -220,6 +225,8 @@ class Grid:
         replay = dict(scene=self.entry, recipe=self.recipe, strokes=strokes)
         if self.contacts.chosen:
             replay["follow"] = self.contacts.chosen
+        if self.groves.chosen:
+            replay["replant"] = self.groves.chosen
         yield folder + "/strokes.json", compiler._json(replay)
         media = index["media"]
 
@@ -233,6 +240,7 @@ class Grid:
             yield emit(name)
         main = deepcopy(self.source)
         self.contacts.apply(main)
+        yield from self.groves.outputs(main, out + "/main.json")
         if self.partitioned:
             look = {row["id"]: row for row in main["partition"]["cells"]}
         else:

@@ -101,7 +101,7 @@ class Viewport:
         with dest.open("xb") as file:
             file.write(raw)
 
-    def model(self, raw):
+    def model(self, raw, suffix=".glb"):
         grid = self.grid
         if not self.work:
             path = self.host.data / "assets"
@@ -116,7 +116,7 @@ class Viewport:
             self.root = Path(self.work.name)
             for name in ("base.png", "normal.png", "surface.png"):
                 self.write(name, mounted_bytes(grid.session, grid.assets + name, MAX_BYTES))
-        name = digest(raw) + ".glb"
+        name = digest(raw) + suffix
         if name not in self.files:
             self.write(name, raw)
             self.files.add(name)
@@ -191,7 +191,9 @@ class Viewport:
         if not self.token:
             self.start()
         lens = Camera(camera, width, height)
-        missing, blocks = self.window.select(lens, self.loaded)
+        groups = {} if original else grid.groves.replanted
+        slots = 64 - len(groups)
+        missing, blocks = self.window.select(lens, self.loaded, slots=slots)
         active = grid.editor.dirty
         if not original:
             moves = list(grid.contacts.positions())
@@ -205,13 +207,19 @@ class Viewport:
             else:
                 replace = set() if original else active & self.loaded.keys()
                 # A view aimed outside an edited world has no blocks.
-                if len(replace) > 64:
+                if len(replace) > slots:
                     query["hidden"] = [self.loaded[p] for p in sorted(replace)]
                 elif replace or missing:
                     query["hidden"] = [self.loaded[pair] for pair in sorted(replace)]
                     query["additions"] = [
                         self.stage(pair, not original and pair in active) for pair in sorted(missing | replace)
                     ]
+            for n, (key, data) in enumerate(groups.items()):
+                alias = f"grove_{self.token}_{n}"
+                self.ids[alias] = key
+                mesh = dict(s.doc.rows[key]["mesh"], instances=self.model(data, ".instances"))
+                query.setdefault("hidden", []).append(key)
+                query.setdefault("additions", []).append(dict(id=alias, mesh=mesh))
         except Exception:
             self.close()
             raise
