@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, inputs, instance_assets, instance_bake, prefab_export
+from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export
 from .scenes import SceneLibrary
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -44,6 +44,7 @@ READS = {
     "plan",
     "scenes",
     "source",
+    "hierarchy",
     "feedback.list",
     "feedback.get",
     "shortcuts.get",
@@ -545,6 +546,7 @@ class Session:
                     "v": PROTOCOL,
                     "host": self.host_info(),
                     "reads": sorted(READS),
+                    "hierarchy": hierarchy.describe(),
                     "operations": list(OPERATIONS),
                     **({"arrays": composition.describe()} if self.dimension == "3d" else {}),
                     "request": {
@@ -594,6 +596,8 @@ class Session:
                 return resources.scan(self, a)
             if op == "scenes":
                 return self.library.list(a)
+            if op == "hierarchy":
+                return hierarchy.listing(self, a)
             if op == "source":
                 # A running native player may have streamed the cell out
                 # since the browser's last paused snapshot.

@@ -61,7 +61,9 @@ def register(command):
             )
         if action in ("op", "project"):
             kind = p.add_mutually_exclusive_group(required=True)
-            kind.add_argument("--op", help="Operation name")
+            kind.add_argument(
+                "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
+            )
             kind.add_argument("--request", help="Complete JSON operation, @file or - for stdin")
             p.add_argument("--args", help="JSON object, @file or - for stdin")
             p.add_argument("--base", type=int, help="Expected revision, required when editing a live session")
