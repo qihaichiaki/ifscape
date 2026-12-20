@@ -9,7 +9,7 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 32 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 39 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
@@ -46,6 +46,7 @@ struct Scene {
     Json stats() const;
     SceneData state{};
     std::vector<DrawData> draws;
+    std::vector<uint64_t> owners;
     std::vector<Mat4> bones;
     std::vector<float> shapes;
     std::vector<SceneLight> lights;
@@ -89,5 +90,6 @@ struct Scene {
     Box shape(DrawData&, const MorphGeometry&, const Pose&);
     uint64_t triangles_{}, fragments_{}, geometryBytes_{};
     double time_{};
+    uint64_t owner_{};
 };
 } // namespace ifscape::render::dx12

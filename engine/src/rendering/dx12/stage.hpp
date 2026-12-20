@@ -1,6 +1,7 @@
 #pragma once
 #include "indirect.hpp"
 #include "rays.hpp"
+#include "temporal.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -14,6 +15,7 @@ class Stage {
     Device& d_;
     std::shared_ptr<Targets> buffers_;
     Indirect indirect_;
+    Temporal temporal_;
     Pipeline solid_, transparent_, sky_, resolve_;
     Pipeline shadowSolid_, shadowAlpha_;
     std::unique_ptr<RayScene> rays_;

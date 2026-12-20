@@ -28,6 +28,12 @@ python ifscape.py run $p --renderer d3d12
 
 `stage.dxr` 中的 `instances` 为光追实例数，`staticBuilds` 是本帧新建静态网格数，`deformedVertices` 是本帧重新构建的变形顶点数，`tlasReused` 代表整棵实例层次结构复用，`bytes` 含构建时工作区。用 `python -m tests d3d12` 在符合要求的 Windows 设备上核对相机背后的投影。
 
+## 运动和重放
+
+使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧和分辨率变化自动清空历史。半透明物件与界面在重建后合成。当前为单次光栅采样，`samples` 不控制 D3D12 的多重采样。
+
+单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
+
 ## 当前边界
 
 已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、调色、2D 画面和界面。软阴影、镜头后处理、水面、特效和 Studio 拾取仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

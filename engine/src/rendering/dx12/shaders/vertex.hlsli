@@ -1,6 +1,9 @@
 StructuredBuffer<float4x4> bones : register(t1);
 StructuredBuffer<float> shapes : register(t2);
 StructuredBuffer<uint2> instances : register(t3);
+#ifdef IFSCAPE_MOTION
+StructuredBuffer<MotionData> prior : register(t7);
+#endif
 cbuffer Args : register(b1) {
     uint drawId;
 };
@@ -23,6 +26,9 @@ struct Vertex {
     float4 color : COLOR0;
     nointerpolation float4 tint : COLOR1;
     nointerpolation float weight : TEXCOORD4;
+#ifdef IFSCAPE_MOTION
+    float4 oldClip : TEXCOORD5;
+#endif
 };
 float3 readShape(uint start) {
     return float3(shapes[start], shapes[start + 1], shapes[start + 2]);
@@ -48,9 +54,8 @@ float4x4 skinMatrix(DrawData item, MeshVertex v) {
     return bones[j.x] * v.weights.x + bones[j.y] * v.weights.y +
            bones[j.z] * v.weights.z + bones[j.w] * v.weights.w;
 }
-float3 sway(float3 p, float amplitude, float v, float time) {
+float3 windOffset(float3 p, float amplitude, float v, float time, float2 wind) {
     if (amplitude == 0) return p;
-    float2 wind = frame.fogWind.zw;
     float big = dot(p.xz, float2(.31, .19)) + time * 1.62;
     float small = dot(p, float3(1.12, 1.45, .82)) + time * 4.42;
     float a = abs(amplitude) * (amplitude < 0 ? saturate(v) : 1);
@@ -58,6 +63,37 @@ float3 sway(float3 p, float amplitude, float v, float time) {
     p.y += length(wind) * a * (.19 * cos(small) + .11 * sin(small * 2.18));
     return p;
 }
+float3 sway(float3 p, float amplitude, float v, float time) {
+    return windOffset(p, amplitude, v, time, frame.fogWind.zw);
+}
+#ifdef IFSCAPE_MOTION
+float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
+    MotionData m = prior[drawId];
+    if (m.surface.z == 0) return float4(0, 0, 0, -1);
+    item.morph = m.morph;
+    item.detail.z = m.surface.y;
+    item.flags.z = m.skin.x;
+    MeshVertex v = readVertex(item, vertexId);
+    float4x4 old = m.object;
+    if (item.flags.w) {
+        float4 tint;
+        uint index = instances[item.range.y + instanceId].x;
+        old = mul(mul(old, placement(item, index, tint)), item.node);
+    } else if (m.skin.x != NoOffset) old = mul(old, skinMatrix(item, v));
+    float3 world = mul(old, float4(v.position, 1)).xyz;
+    world = windOffset(world, m.surface.x, v.uv.y, frame.previousWind.z, frame.previousWind.xy);
+    return mul(frame.previousVP, float4(world, 1));
+}
+float4 velocity(Vertex v) {
+    float current = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, v.clip.z) : rcp(v.clip.w);
+    if (v.oldClip.w <= .00001) return float4(0, 0, -1, current);
+    float3 ndc = v.oldClip.xyz / v.oldClip.w;
+    float2 old = (ndc.xy * float2(.5, -.5) + .5) * frame.screen.xy;
+    float2 now = v.clip.xy - frame.raster.xy - frame.raster.zw;
+    float before = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, ndc.z) : v.oldClip.w;
+    return clamp(float4(old - now, before, current), -65504, 65504);
+}
+#endif
 float3 normalMatrix(float3x3 basis, float3 n, out float parity) {
     float3x3 cofactors = float3x3(cross(basis[1], basis[2]), cross(basis[2], basis[0]), cross(basis[0], basis[1]));
     parity = dot(basis[0], cofactors[0]) < 0 ? -1.0 : 1.0;
@@ -82,6 +118,10 @@ Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     }
     o.world = sway(mul(object, float4(v.position, 1)).xyz, item.properties.y, v.uv.y, frame.eyeTime.w);
     o.clip = mul(frame.vp, float4(o.world, 1));
+#ifdef IFSCAPE_MOTION
+    o.oldClip = projectPrior(item, vertexId, instanceId);
+    o.clip.xy += frame.raster.zw * frame.screen.zw * float2(2, -2) * o.clip.w;
+#endif
     float parity;
     o.normal = normalMatrix((float3x3)object, v.normal, parity);
     o.tangent = float4(mul((float3x3)object, v.tangent.xyz), v.tangent.w * parity);
