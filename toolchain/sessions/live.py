@@ -65,17 +65,20 @@ def session_request(args, project, command):
         "hold": {"closePanel"},
         "seek": {"recording"},
         "resume": {"show", "releaseInput"},
-        "observe": {"query"},
+        "observe": {"query", "gameOnly"},
     }
     action = command.get("action")
     if not args.dev or not isinstance(action, str) or action not in actions:
         raise Problem("bad_request", "Choose status, hold, seek, observe or resume with --dev.")
     if command.keys() - {"op", "action"} - actions[action] or diagnostics(args, {}):
         raise Problem("bad_request", "Unexpected fields for this session action.")
-    if any(type(command.get(k, False)) is not bool for k in ("show", "closePanel", "releaseInput")):
-        raise Problem("bad_request", "show, closePanel and releaseInput must be booleans.")
+    for field in ("show", "closePanel", "releaseInput", "gameOnly"):
+        if field in command and type(command[field]) is not bool:
+            raise Problem("bad_request", f"{field} must be a boolean.")
     if action == "observe" and not isinstance(command.get("query"), dict):
         raise Problem("bad_request", "An observation requires a query object.")
+    if command.get("gameOnly") and command["query"]:
+        raise Problem("bad_request", "Use an empty query for a game-only frame.")
     if action == "seek":
         recording = command.get("recording")
         if not isinstance(recording, dict) or "initial" in recording:
