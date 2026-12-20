@@ -113,6 +113,7 @@ class Contact:
         self.frames = self.hits = self.near = 0
         self.low = None
         self.slide = Distances()
+        self.by_point = defaultdict(Distances)
 
     def measure(self, row, points, previous):
         self.frames += 1
@@ -136,16 +137,26 @@ class Contact:
         if candidates:
             # Compare one material point throughout this interval. A change
             # from heel to toe must never count as a shoe-length slide.
-            _, label, distance, floor = min(candidates)
-            self.slide.add(distance, row, point=label, floor=floor)
+            height, label, distance, floor = min(candidates)
+            self.slide.add(distance, row, point=label, floor=floor, gap=height)
+            self.by_point[label].add(distance, row, floor=floor, gap=height)
 
     def summary(self):
+        def movement(distances):
+            result = distances.summary()
+            total = math.fsum(distances.history)
+            result["total"] = round(total, 6)
+            result["mean"] = round(total / result["count"], 6) if result["count"] else None
+            return result
+
+        slide = movement(self.slide)
+        slide["byPoint"] = {point: movement(samples) for point, samples in self.by_point.items()}
         return {
             "samples": self.frames,
             "groundHits": self.hits,
             "near": self.near,
             "lowest": self.low,
-            "slide": self.slide.summary(),
+            "slide": slide,
         }
 
 

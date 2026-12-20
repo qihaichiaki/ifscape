@@ -18,6 +18,7 @@
 | 采样完整吗 | `coverage`、`observed`、`missing` 和 `truncated`。未找到实体、实体没有 glTF 模型分别计数，指定关节不存在或重名则报错。 |
 | 事件响在落脚时吗 | `markerCount` 是观测到的动画标记总数，`markerContacts` 是能配到同名探点组并估算间隙的个数，`markerNear` 是其中间隙不超过 0.035 米的个数。逐项查看 `markers[].name/tag/gap/point`，再配合 `--track-audio` 核对实际声音。 |
 | 哪个点悬空、穿地或滑动 | `contacts[组名].lowest.gap` 记录有符号最小垂直间距，负值表示低于表面。`slide` 汇总相邻两步都贴近同一支撑面的同一探点，其地面投影在支撑物坐标中移动的米数。按两步中较大的离地间距选择最低探点，避免把脚跟到脚尖的切换记成滑动。 |
+| 滑动集中在鞋跟还是前掌 | `contacts[组名].slide.byPoint` 按每一对采样选中的探点拆分 `count`、`total`、`mean`、`p95`、`peak`，距离单位为米。用 `total` 看累计滑动，用 `mean` 看每个承重采样间隔的平均值，`peak.tick` 可定位最严重的一次。`peak.gap` 为区间两端较大的离地间隙。每个区间只计入一个点，未被选中的点省略。测量包含离地不超过 35 毫米的摆动脚，需结合间隙和动作相位判断是否承重。 |
 | 关节在哪一帧突变 | `peakTravel` 是最大单次位移。三个连续采样位置的位移向量之差的长度为 `change`，`peakChange` 给出最大值、节点与末步。每个关节都有 `count/p95/peak`。所有距离单位为米，已去除角色根平移和转向。 |
 | 与过渡有关吗 | `transitions` 列出实际进入的规则、打断、时长、混合方式及该段过渡的 `peakChange`。[动作匹配](motion_matching3d.md)的 `duration` 记录淡入秒数，直接进入时为 0。片段总长在 `matching.duration` 中单独读取。逐步数据含片段、时间、混合轨、上身层、图状态、相位和权重。图暂停时 `evaluated=false`，不会重复登记上一步的事件。 |
 

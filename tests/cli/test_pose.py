@@ -93,6 +93,8 @@ class PoseTraceTests(unittest.TestCase):
         self.assertEqual(data["observed"], 6)
         self.assertIsNone(data["peakTravel"])
         self.assertIsNone(data["contacts"]["boot"]["slide"]["peak"])
+        self.assertIsNone(data["contacts"]["boot"]["slide"]["mean"])
+        self.assertEqual(data["contacts"]["boot"]["slide"]["byPoint"], {})
         self.assertEqual(summary()["coverage"], "noSamples")
         self.assertEqual(summary({"pose": {"missing": "model"}})["coverage"], "neverFound")
 
@@ -109,6 +111,24 @@ class PoseTraceTests(unittest.TestCase):
         for sample, gap in ((a, 0.02), (b, 0.01)):
             sample["pose"]["probes"]["boot"]["toe"] = {"floor": "lift", "gap": gap, "anchor": [0.25, 0, 0]}
         self.assertEqual(summary(a, b)["contacts"]["boot"]["slide"]["peak"]["metres"], 0)
+
+    def test_slide_by_point_splits_support_without_counting_an_interval_twice(self):
+        rows = [row(1), row(2, 0.001), row(3, 0.004, 0.003), row(4, 0.008, 0.004), row(5, floor="dock")]
+        for sample, x, y in zip(rows, (0.25, 0.36, 0.38, 0.41, 1.0), (0.02, 0.005, 0.0, 0.001, 0.0)):
+            points = sample["pose"]["probes"]["boot"]
+            points["ball"] = {"floor": points["heel"]["floor"], "gap": y, "anchor": [x, 0, 0]}
+            points["tip"] = {"floor": "lift", "gap": 0.06, "anchor": [x, 0, 0]}
+        slide = summary(*rows)["contacts"]["boot"]["slide"]
+        self.assertEqual(slide["count"], 3)
+        self.assertEqual(slide["total"], 0.034)
+        self.assertEqual(slide["mean"], 0.011333)
+        self.assertEqual(set(slide["byPoint"]), {"heel", "ball"})
+        heel = slide["byPoint"]["heel"]
+        self.assertEqual((heel["count"], heel["mean"], heel["p95"]), (2, 0.002, 0.003))
+        self.assertEqual(heel["peak"]["tick"], 3)
+        self.assertEqual(heel["peak"]["gap"], 0.003)
+        self.assertEqual(slide["byPoint"]["ball"]["total"], 0.03)
+        self.assertEqual(slide["byPoint"]["ball"]["peak"]["floor"], "lift")
 
 
 if __name__ == "__main__":
