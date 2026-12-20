@@ -48,6 +48,13 @@ def exercise(page, run, game, reports):
     page.locator("#terrainLayer").select_option("1")
     page.locator('[data-field="layers.1.slope.0"]').fill("45")
     require(page.locator("#terrainCreate").is_disabled(), "Accepted outdated trial")
+    mask = page.locator('[data-field="layers.1.mask"]')
+    mask.fill("岩层.png")
+    page.locator("#terrainPlan").click()
+    page.wait_for_selector("#terrainStatus.error")
+    require("单通道" in page.locator("#terrainStatus").inner_text(), "Missing invalid mask guidance")
+    require(page.locator("#terrainCreate").is_disabled(), "Invalid image left create enabled")
+    mask.fill("")
     target = page.locator("#terrainRecipe").input_value()
     require(target != RECIPE and target.startswith("art/青峡/"), "Expected a new recipe beside source")
     page.locator('[data-terrain-tab="2"]').click()
@@ -67,6 +74,21 @@ def exercise(page, run, game, reports):
     require(baked["lod"]["distance"] == 75 and baked["layers"][1]["slope"] == [45, 90, 7], baked)
     require(all((root / k).read_bytes() == v for k, v in keep.items()), "Prior source modified")
     shot(page, reports / "terrain-world.png")
+    hit = run.op("pick", {"point": [512, 290]})["result"]
+    require(hit["id"].startswith("terrain_") and hit["surface"]["material"] == "terrain", hit)
+    x, y, z = hit["surface"]["world"]
+    measured = run.op("terrain.plan", dict(recipe=target, samples=[[x, z]]))
+    sample = measured["samples"][0]
+    require(abs(sample["position"][1] - y) <= baked["lod"]["error"] + 0.002, (sample, hit))
+    press(page, "terrain")
+    ready()
+    require(page.locator("#terrainSource").input_value() == target, "Did not reopen the latest recipe")
+    require(page.locator("#terrainOut").input_value() != "scenes/青峡", "Reused output directory")
+    page.locator('[data-terrain-tab="3"]').click()
+    require("岩层.png" in page.locator("#terrainJSON").input_value(), "Lost unedited texture")
+    page.locator("#terrainJSON").fill("{")
+    require(page.locator("#terrainPlan").is_disabled(), "Malformed JSON accepted")
+    press(page, "dismiss")
 
 
 def main():

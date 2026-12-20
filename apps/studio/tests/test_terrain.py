@@ -56,6 +56,27 @@ class Terrain(TestCase):
         self.assertEqual(new["out"], "scenes/山坡")
         self.assertFalse((self.root / new["recipe"]).parent.exists())
 
+    def test_mask_size_image_integrity_and_material_guidance(self):
+        invalid = self.root / "art/青峡/破损.png"
+        invalid.write_bytes((self.root / HEIGHT).read_bytes()[:32])
+        for change, expected in (
+            ({"mask": "岩层.png"}, "单通道"),
+            ({"mask": SMALL}, "像素尺寸"),
+            ({"mask": "破损.png"}, "图片完整性"),
+            ({"relief": "岩层.png"}, "表面起伏"),
+            ({"orm": "岩层.png", "roughness": 0.6}, "粗糙度"),
+        ):
+            args = self.inputs(RECIPE)
+            args["recipe"] = "art/青峡/修订.terrain.json"
+            args["value"]["layers"][1].update(change)
+            with self.subTest(change=change), self.assertRaises(Problem) as error:
+                self.op("terrain.plan", **args)
+            self.assertIn("第 2 层", str(error.exception))
+            self.assertIn(expected, str(error.exception))
+            self.assertIn("diagnostic", error.exception.details)
+            self.assertTrue(error.exception.details["path"].startswith("/layers/1"))
+        self.assertFalse((self.root / "assets/terrain").exists())
+
     def test_preview_is_exact_repeatable_and_optional(self):
         args = self.inputs(RECIPE)
         expected = terrain.plan(self.game, args["recipe"], args["value"], out=args["out"])
