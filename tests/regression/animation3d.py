@@ -20,17 +20,19 @@ import numpy as np
 from PIL import Image
 
 MODEL = ROOT / "tests/fixtures/media/models/quaternius.glb"
-GAIT = {
-    "sync": [0, 0.5],
-    "clips": [
-        {"clip": "Walk_Loop", "speed": 0.975, "sync": [0.10, 0.60]},
-        {"clip": "Jog_Fwd_Loop", "speed": 5.357, "sync": [0.05, 0.55]},
-        {"clip": "Sprint_Loop", "speed": 8.25, "sync": [0.05, 0.60]},
-    ],
-    "events": [{"phase": 0, "name": "step", "tag": "ball_l"}, {"phase": 0.5, "name": "step", "tag": "ball_r"}],
-}
 
-SCRIPT = """return {
+SCRIPT = """local function observe(c,id,record,phase,untilPhase)
+    local point=c.socket(id,phase<0.5 and "ball_l" or "ball_r").position
+    local contact=phase%0.5<untilPhase and point[2]<0.035
+    if contact and record.contacted then
+        local x,z=point[1]-record.x,point[3]-record.z
+        record.slide=record.slide+math.sqrt(x*x+z*z)
+        record.ticks=record.ticks+1
+    end
+    record.x,record.z,record.contacted=point[1],point[3],contact
+end
+
+return {
     start=function(c)
         local s=c.state
         s.phase=0
@@ -40,6 +42,13 @@ SCRIPT = """return {
         c.layer3D("actor",1,{animation="Sword_Attack", root="spine_01", weight=0.25})
         s.driver={feet={-3,0,0},velocity={0,0,0}}
         s.walk=0
+        s.unchecked=0
+        s.jog=0
+        for _,name in ipairs({"driverFoot","wallFoot","jogFoot","pacedFoot"}) do
+            s[name]={ticks=0,slide=0}
+        end
+        s.wallEvents=0
+        s.falseEvents=0
         s.travel=0
         s.blocked=false
         local turn=c.animation3D("driver","assets/turn.motion.json",{seconds=2})
@@ -70,16 +79,41 @@ SCRIPT = """return {
     end,
     afterPhysics=function(c,dt)
         local s=c.state
-        local f=c.animation3D("driver","assets/walk.motion.json",{phase=s.walk})
+        local profile="assets/gait.motion.json"
+        local f=c.animation3D("driver",profile,{phase=s.walk,speed=0.975})
+        local ghost=c.animation3D("unchecked",profile,{phase=s.unchecked,speed=0.975})
+        s.unchecked=ghost.phase
         assert(f.hasRootMotion and f.rootDelta[3]>0)
-        s.walk=f.phase
         s.travel=s.travel+f.rootDelta[3]
         s.driver.velocity[3]=f.rootDelta[3]/dt
+        local z=s.driver.feet[3]
         s.driver=c.character3D(s.driver,{},{brake=0,airBrake=0,ignore="driver"})
+        local accepted=math.max(0,math.min(1,(s.driver.feet[3]-z)/f.rootDelta[3]))
+        if accepted<0.9999 then
+            f=c.animation3D("driver",profile,{phase=s.walk,speed=0.975,rate=accepted})
+        end
+        s.walk=f.phase
         if s.driver.wallId=="limit" then s.blocked=true end
         c.set("driver",{position=s.driver.feet})
+        c.set("unchecked",{position=s.driver.feet})
+        if s.blocked then
+            observe(c,"driver",s.driverFoot,f.phase,0.4)
+            observe(c,"unchecked",s.wallFoot,ghost.phase,0.4)
+            s.wallEvents=s.wallEvents+#f.events
+            s.falseEvents=s.falseEvents+#ghost.events
+        end
         local bone=c.socket("driver","root").position
         assert(math.abs(bone[3]-s.driver.feet[3])<0.00001)
+        -- Identical jog poses. Only horizontal speed changes between runs.
+        local a,b=c.config.authored,c.config.paced
+        local jog=c.animation3D("jog",profile,{phase=s.jog,speed=a})
+        local paced=c.animation3D("paced","assets/paced.motion.json",{phase=s.jog,speed=b})
+        assert(math.abs(jog.phase-paced.phase)<0.00001)
+        s.jog=jog.phase
+        c.set("jog",{position={3,0,c.frame*a*dt}})
+        c.set("paced",{position={3,0,c.frame*b*dt}})
+        observe(c,"jog",s.jogFoot,jog.phase,0.13)
+        observe(c,"paced",s.pacedFoot,paced.phase,0.13)
     end
 }
 """
@@ -128,21 +162,36 @@ def expanded(raw):
 def fixture(project):
     assets = project / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
-    write_json(
-        project / "game.json",
-        dict(id="gait", title="Gait", width=768, height=512, scene="scenes/raw.json", script="assets/scripts/gait.lua"),
-    )
     (assets / "scripts/gait.lua").write_text(SCRIPT, encoding="utf-8")
-    write_json(assets / "gait.motion.json", GAIT)
-    plain = [{"clip": row["clip"], "speed": row["speed"]} for row in GAIT["clips"]]
-    write_json(assets / "plain.motion.json", {"clips": plain, "events": GAIT["events"]})
     shutil.copyfile(MODEL, assets / "raw.glb")
     (assets / "wide.glb").write_bytes(expanded(MODEL.read_bytes()))
     with tempfile.TemporaryDirectory(dir=project.parent) as tmp:
         cooked = Path(tmp) / "in-place.glb"
         cli("asset", "root-motion", MODEL, "--root", "root", "--yaw", "--out", cooked)
         shutil.copyfile(cooked, assets / cooked.name)
-    write_json(assets / "walk.motion.json", {"clips": [{"clip": "Walk_Loop"}]})
+        names = ("Walk_Loop", "Jog_Fwd_Loop", "Sprint_Loop")
+        args = ["asset", "gait", cooked, "--left", "ball_l", "--right", "ball_r"]
+        for name in names:
+            args.extend(("--clip", name))
+        gait = cli(*args, "--out", Path(tmp) / "gait.motion.json")["profile"]
+        shutil.copyfile(Path(tmp) / "gait.motion.json", assets / "gait.motion.json")
+        paced = cli(*args, "--pace", "support")["profile"]
+    config = {"authored": gait["clips"][1]["speed"], "paced": paced["clips"][1]["speed"]}
+    write_json(
+        project / "game.json",
+        dict(
+            id="gait",
+            title="Gait",
+            width=768,
+            height=512,
+            scene="scenes/raw.json",
+            script="assets/scripts/gait.lua",
+            config=config,
+        ),
+    )
+    write_json(assets / "paced.motion.json", paced)
+    plain = [{"clip": row["clip"], "speed": row["speed"]} for row in gait["clips"]]
+    write_json(assets / "plain.motion.json", {"clips": plain, "events": gait["events"]})
     write_json(assets / "turn.motion.json", {"clips": [{"clip": "Turn90_L"}]})
     for name in ("raw", "wide"):
         write_json(
@@ -164,7 +213,10 @@ def fixture(project):
                 "entities": [
                     {"id": "actor", "mesh": {"model": f"assets/{name}.glb"}},
                     {"id": "plain", "visible": False, "mesh": {"model": f"assets/{name}.glb"}},
-                    {"id": "driver", "visible": False, "mesh": {"model": "assets/in-place.glb"}},
+                    *[
+                        {"id": actor, "visible": False, "mesh": {"model": "assets/in-place.glb"}}
+                        for actor in ("driver", "unchecked", "jog", "paced")
+                    ],
                     {"id": "limit", "position": [-3, 1.5, 2.6], "body3d": {"size": [2, 3, 0.3]}},
                     {
                         "id": "floor",
@@ -209,8 +261,15 @@ def run(work, reports, jobs):
             assert state["steps"] == 8 and 0 < state["worst"] < 0.055, state
             assert state["worst"] < state["unsynced"] * 0.5, state
             driver = state.pop("driver")
-            assert state["blocked"] and abs(state["travel"] - 3.46125) < 0.001, state
+            # Calibrated left/right support periods differ slightly. At a wall
+            # the same proposed phase is evaluated repeatedly until we move.
+            assert state["blocked"] and abs(state["travel"] - 3.46125) < 0.005, state
             assert driver["grounded"] and 2.08 < driver["feet"][2] < 2.11, driver
+            assert state["driverFoot"]["ticks"] > 60 and state["driverFoot"]["slide"] < 0.002, state
+            assert state["wallFoot"]["slide"] > 0.9 and state["falseEvents"] >= 2, state
+            assert state["wallEvents"] == 0, state
+            assert state["jogFoot"]["ticks"] == state["pacedFoot"]["ticks"] > 35, state
+            assert state["pacedFoot"]["slide"] < 0.55 * state["jogFoot"]["slide"], state
             with Image.open(target) as frame:
                 image = np.asarray(frame.convert("RGB"), dtype=float)
             assert (image[:, :, 0] > image[:, :, 2] + 40).sum() > 3500, "missing orange mannequin"
