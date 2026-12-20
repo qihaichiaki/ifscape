@@ -63,6 +63,8 @@ struct Material3D {
     float sway=0, transmission=0;
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
+    // Provenance of this resolved value. Snapshots remain self-contained.
+    std::string sourceFile;
     std::array<const std::string*, 8> textures() const {
         return {&albedo,          &normal,       &orm, &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
                 &clearcoatNormal, &anisotropyMap};
@@ -362,6 +364,9 @@ struct Solver3D {
     uint16_t velocityIterations = 6, positionIterations = 3;
     uint16_t substeps = 1; // 1..8 rigid-body solves per fixed tick
 };
+namespace scene {
+class MaterialLibrary;
+}
 class World {
 public:
     std::string name;
@@ -406,8 +411,8 @@ public:
     Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
     Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
     void validate() const;
-    using PrefabLoader = std::function<Json(const std::string&)>;
-    static World fromJson(const Json& description, const PrefabLoader& readPrefab = {});
+    using DocumentLoader = std::function<Json(const std::string&)>;
+    static World fromJson(const Json& description, const DocumentLoader& readAsset = {});
     Json toJson() const;
 private:
     friend class Physics;
@@ -435,7 +440,8 @@ private:
     void validateJoint(const std::string& id, const Joint3D& joint) const;
     void accumulate3D(const std::string& id, Vec3 force, Vec3 torque, std::optional<Vec3> point, bool impulse = false);
     void loadAcoustics(const std::string& id,const Json& source);
-    Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow);
+    Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow,
+                        scene::MaterialLibrary&);
     void validateEntity(const std::string& id, const Entity& entity) const;
 };
 
@@ -763,7 +769,9 @@ public:
     Json load(const std::string& key, Json fallback = nullptr) const;
     void save(const std::string& key, const Json& value);
     Json readJson(const std::string& relativePath) const;
-private:
+    Material3D loadMaterial3D(const std::string& path) const;
+
+  private:
     uint32_t rng_ = 1;
     Json arrival_ = Json::object();
     std::set<std::string> playedThisStep_;

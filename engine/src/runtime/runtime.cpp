@@ -776,4 +776,10 @@ void Context::save(const std::string& key,const Json& value) {
     catch (const std::exception& e) { warn(e.what()); }
 }
 Json Context::readJson(const std::string& path) const { return session_->data->json(path); }
+Material3D Context::loadMaterial3D(const std::string& path) const {
+    scene::MaterialLibrary library([&](const std::string& name) { return readJson(name); });
+    Material3D value;
+    library.apply(value, {{"source", path}});
+    return value;
+}
 } // namespace ifscape

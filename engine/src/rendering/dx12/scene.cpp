@@ -106,6 +106,8 @@ Box Scene::shape(DrawData& out, const MorphGeometry& data, const Pose& pose) {
 Json SurfaceInfo::maps(const Mesh* mesh) const {
     Json result = Json::object();
     const auto& slot = mesh ? overrideFor(part->material, *mesh) : part->material.surface;
+    if (!slot.sourceFile.empty())
+        result["source"] = slot.sourceFile;
     const auto use = [&](size_t index, const char* key, const std::string& alternate) {
         const auto& source = alternate.empty() ? part->sources[index] : alternate;
         if (!source.empty())

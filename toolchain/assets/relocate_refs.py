@@ -16,9 +16,9 @@ from .materials import MAPS
 from .relocate_paths import conflict
 
 
-_NODE = r"(?:/entities/\d+|/prefabs/[^/]+(?:/children/[^/]+)*)"
+_NODE = r"(?:/entities/\d+|/prefabs/[^/]+)(?:/children/[^/]+)*"
 _FIELD = (
-    rf"/(?:source|mesh/(?:model|lodModel|instances|texture|materials/[^/]+/(?:{'|'.join(MAPS)}))"
+    rf"/(?:source|mesh/(?:model|lodModel|instances|texture|materials/[^/]+/(?:source|{'|'.join(MAPS)}))"
     r"|body3d/model|sprite/texture|light/cookie|probe/map|emitter3d/file)"
 )
 _SOUND = r"/(?:events/[^/]+(?:/surfaces/[^/]+)?/files(?:/\d+)?|scenes/[^/]+/layers/[^/]+/file)"
@@ -30,7 +30,7 @@ def declared(edge):
     if kind == "manifest":
         return re.fullmatch(r"/preload/\d+", at)
     if kind == "scene":
-        if at.startswith("/entities/") and at.endswith("/source"):
+        if re.fullmatch(r"/entities/\d+(?:/children/[^/]+)*/source", at):
             return False
         return re.fullmatch(_NODE + _FIELD, at) or at in (
             "/environment/ibl",
@@ -39,6 +39,8 @@ def declared(edge):
         )
     if kind == "prefab":
         return re.fullmatch(r"(?:/children/[^/]+)*" + _FIELD, at)
+    if kind == "material":
+        return at.startswith("/") and at[1:] in MAPS
     if kind == "locomotion":
         return at in ("/properties/locomotion/graph", "/properties/locomotion/ragdoll")
     if kind == "soundBank":

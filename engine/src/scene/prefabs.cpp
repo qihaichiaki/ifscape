@@ -31,7 +31,7 @@ bool localName(const std::string& key) {
 // Resolve a source only when loading the scene. Store a self-contained
 // template so runtime spawns never go back to the filesystem.
 struct Resolver {
-    const World::PrefabLoader& read;
+    const World::DocumentLoader& read;
     std::map<std::string, Json> files;
     std::set<std::string> active;
     size_t visited{};
@@ -120,7 +120,7 @@ void flatten(std::vector<Json>& rows, Json row, const std::string& id, int depth
 }
 } // namespace
 
-void resolvePrefabs(Json& library, const World::PrefabLoader& read) {
+void resolvePrefabs(Json& library, const World::DocumentLoader& read) {
     require(library.is_object(), "prefabs must be an object");
     Resolver resolver{read};
     for (auto& [name, row] : library.items()) {
@@ -137,7 +137,7 @@ std::vector<Json> instantiate(const Json& library, const std::string& key, const
     require(!id.empty(), "entity id cannot be empty");
     require(library.contains(key), "unknown prefab '" + key + "'");
     require(!changes.contains("id"), "cannot override the instance id");
-    Resolver resolver{World::PrefabLoader{}};
+    Resolver resolver{World::DocumentLoader{}};
     auto row = resolver.node(library.at(key), changes, false, 0, false);
     std::vector<Json> result;
     flatten(result, std::move(row), id, 0);

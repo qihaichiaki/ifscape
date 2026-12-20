@@ -6,7 +6,7 @@
 
 | 仓库 | 分支和进展 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `84c77ff` 含 D3D12、原生工作台、预编译播放器、分区预取、实例流、地形、漫反射光场、实体关节、角色动作匹配、骨骼物理和 FBX 素材导入 |
+| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。用 `git log -6 --oneline` 核对集成进度，正在开发 Windows 原生渲染和游戏生产工具 |
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
@@ -36,7 +36,9 @@ python -B -m tests --list
 - [刚体动力学](dynamics3d.md)支持子步、力、冲量、阻尼、接触速率、四种关节、电机、限位与断开。[骨骼物理](ragdoll3d.md)可接管全身和局部关节。更新 ReactPhysics3D 时需复核本地电机方向、铰链局部参考和平行射线处理。详见[第三方改动](../licenses/README.md)。
 - [Blender 导入](blender.md)已支持可信 FBX 文件、纯动作、外置贴图与批量增量再导入。用本机 Blender 5.3.1 验证 Quaternius 角色单位、轴、时长、根运动和 Windows 回放。Studio 支持父级拖接、世界坐标编组、挂接骨骼、对象表面移动、俯视图和指向布光。
 - [资源移动](asset-audit.md)支持预演、精确改写引用与撤销。需人工核对脚本和自定义数据。曾移动被 1,024 份 GLB 引用的纹理并验证撤销，Windows 32 块地形副本的移动前后截图一致。先在副本练习。硬中断的恢复边界见文档。
-- 正在继续原生渲染与性能、工程设置和动作过渡。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
+- D3D12 已支持[清漆、拉丝、折射率和材质库](materials.md)。预取分区时可提前编译图形管线、分批构建静态模型加速结构。几何和骨骼姿势的相同内容可共享。用 [study --surfaces / --pixel](study.md) 查材质、光照及位置，`benchmark --profile --timeline` 查 GPU 分段耗时与显存。相关独立用例为 `tests/visual/material_layers.py`、`surfaces.py`、`tests/regression/model_stream.py`。
+- [角色制作](studio-3d.md)可配置上身层、生成和试用角色、重做及撤销。楼梯和起跳过渡有 [inspect --pose](pose_trace.md) 与 `tests/regression/stairs3d.py`。连续坡面已验证，下行台阶仍有少数脚步时刻未贴合。
+- 查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 
 按工作需要查阅 [构建与交付](build.md)、[预制件](prefabs.md)、[帧分析](frame-profile.md)、[研读](study.md)、[工作台](studio-3d.md) 和 [工作包](../apps/hub/WORKSHOP.md)。其他入口见根 README。
