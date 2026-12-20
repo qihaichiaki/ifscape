@@ -31,6 +31,14 @@
         0,
         8.830779
       ]
+    },
+    {
+      "clip": "Turn90_L",
+      "next": "Idle_Loop"
+    },
+    {
+      "clip": "Turn90_R",
+      "next": "Idle_Loop"
     }
   ]
 }

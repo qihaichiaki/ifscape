@@ -49,8 +49,7 @@ def fixture(root, source):
     else:
         source = SAMPLE / "assets/models/actor.glb"
         profile = read(SAMPLE / "art/motion-index.json")
-        profile["clips"].append(dict(clip="Turn90_L", next="Idle_Loop"))
-        extract = ["Turn90_L"]
+        extract = [item["clip"] for item in profile["clips"] if "velocity" not in item]
 
     write_json(root / "art/motion-index.json", profile)
     write_json(assets / "gait.motion.json", gait)
@@ -281,8 +280,10 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
             row["switches"],
             flush=True,
         )
-    require("Turn90_L" in rows["turn"]["clips"], rows["turn"])
-    require(rows["turn"]["match"]["turnError"] < rows["turn"]["graph"]["turnError"], rows["turn"])
+    require({"Turn90_L", "Turn90_R"}.issubset(rows["turn"]["clips"]), rows["turn"])
+    turn = rows["turn"]["match"]
+    require(turn["turnFrames"] == 329 and turn["stalled"] <= 5 and turn["longestHold"] <= 2, turn)
+    require(turn["turnError"] < 2 and rows["turn"]["locked"]["peakMm"] < 17, rows["turn"])
     spin = rows["spin"]
     repeats = [change for change in spin["changes"] if change["reason"] == "repeat"]
     require(7 <= len(repeats) <= 9 and all(30 < item["tick"] < 430 for item in repeats), spin)
@@ -304,9 +305,6 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         if scenario in ("brake", "redirect"):
             require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
-        turn = rows["turn"]["match"]
-        require(turn["turnFrames"] == 329 and turn["stalled"] <= 5 and turn["longestHold"] <= 2, turn)
-        require(turn["turnError"] < 2 and rows["turn"]["locked"]["peakMm"] < 17, rows["turn"])
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)

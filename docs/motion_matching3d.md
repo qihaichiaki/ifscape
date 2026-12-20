@@ -7,10 +7,11 @@
 在工程根目录用工作包命令行运行。源码开发时，将 `ifscape` 换成指向引擎入口的 `python -B D:\dev\ifscape\ifscape.py`。
 
 ```powershell
-ifscape asset motion-index assets/models/actor.glb --profile art/motion-index.json --out assets/locomotion.match.json --json
+ifscape asset root-motion assets/models/actor.glb --root root --origin bind --yaw --clip Turn90_L --clip Turn90_R --out assets/models/turns.glb
+ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.json --out assets/locomotion.match.json --json
 ```
 
-[示例配方](../templates/locomotion/art/motion-index.json) 使用工程自带的 [Quaternius CC0](../templates/locomotion/art/SOURCE.md) 原地动作。只生成新的 JSON 文件，不改游戏脚本或原始 GLB。省略 `--out` 可先看报告。每个索引对应一个独立 GLB，模型重新导出后需重新烘焙。跨骨架复用先做[重定向](retarget.md)。
+[示例配方](../templates/locomotion/art/motion-index.json) 使用自带的 [Quaternius CC0](../templates/locomotion/art/SOURCE.md) 待机、走、慢跑、冲刺和左右转身。第一条命令把两次 90° 转向的位移和偏航从骨架分离，在 `turns.glb` 中保留可供匹配的根轨迹。第二条命令只写索引，省略 `--out` 可先看报告。试验时将角色模型换为 `assets/models/turns.glb`。每个索引对应一个独立 GLB，模型重新导出后需重新烘焙。跨骨架复用先做[重定向](retarget.md)。
 
 - `left` 和 `right` 选左右前掌或脚趾节点，`hips` 选骨盆。三者都要能唯一定位到驱动当前模型的节点。 这三项与 `feet` 可用唯一名称或 `"#序号"`，可从[节点清单](model_nodes.md)复制 `selector`。同一关节不能用名称和编号占据两个槽位。若远景骨架来自单独导出，优先用共有的唯一名称。
 - 可选 `"feet":{"left":"foot_l","right":"foot_r","lead":0.12,"maxShift":0.24,"settle":true}` 绑定左右脚踝，开启动画内足端校正。每条腿需要依次相连的大腿、膝、踝和前掌关节。左右脚分别要有支撑置信度至少 0.85 的采样，缺少时可加入站立片段。前掌静止高度取高置信度样本的中位数。`lead` 为预估落脚的提前量，默认 0.12 秒，范围 0 到 0.3。`maxShift` 限制落脚点的水平校正量，默认 0.24 模型单位，范围 0 到 2。
@@ -100,7 +101,7 @@ Lua 第四个参数可直接写秒数，或传 `{seconds=dt,output="full"}`。�
 
 ## 从原始动作库重复实验
 
-自带角色保留了单侧转身和三段前进循环。要用完整八向跑步和左右转身，按[素材记录](../templates/locomotion/art/SOURCE.md)取得对应的 CC0 原件。在新建的第三人称运动工程中按下列命令处理该原件。`ual1` 文件名应为尚未占用的新路径。
+自带角色保留了左右转身和三段前进循环。要用完整八向跑步，按[素材记录](../templates/locomotion/art/SOURCE.md)取得对应的 CC0 原件。在新建的第三人称运动工程中按下列命令处理该原件。`ual1` 文件名应为尚未占用的新路径。
 
 ```powershell
 $recipe = Get-Content -LiteralPath art/ual1.motion-index.json -Raw | ConvertFrom-Json
@@ -111,7 +112,7 @@ ifscape asset motion-index assets/models/ual1.glb --profile art/ual1.motion-inde
 
 配方保留 13 段动作共 492 个采样，包括左右转身、八向慢跑、走路、冲刺、待机。使用这个索引时模型也必须切到 `assets/models/ual1.glb`。原始根位移有些片段与脚底速度不符，因此配方给出了实测匀速段的 `velocity`。左右横移两脚的反向速度并不对称，报告保留了 `travelMismatch`，选择 2.25 米/秒只是折中。冲刺起步和俯身急停的身体动作很有辨识度，速度轨迹却可能与从慢跑切到横移相似。把它们留给有明确触发条件的状态，可以避免横移时误选蹲伏。
 
-在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 5 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。 加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
+在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 6 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。 加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
 
 ```powershell
 python -B tests/regression/motion_matching.py --work $work --reports $reports --jobs 2
@@ -132,7 +133,7 @@ python -B tests/regression/motion_matching.py --work $work --reports $reports --
 | 连续直角转向 | 145 / 122 | 14.92 / 11.55 | 50.6 / 59.1 | 0.864 / 0.480 |
 | 保持朝向切换移动方向 | 184 / 212 | 61.82 / 21.20 | 171.4 / 86.8 | 3.868 / 0.251 |
 
-原地转身路线每秒改变一次目标方向，先向左转四次 90°，再向右转三次。实际转动的 `turnFrames` 共 329 步。`stalled` 统计其中动作给出的转速低于每秒 1 度或转向相反的步数，`longestHold` 记录最长连续停顿。13 段库在 329 步中只有 1 步没有对应转动，根角速度平均绝对误差为 0.375 度/秒。若只使用自带单侧转身，右转时仍有 141 步缺少动作。持续同向旋转 `spin` 模拟按住方向 400 步，完整库重新进入同一片段 8 次，400 步都能迈步转向。
+原地转身路线每秒改变一次目标方向，先向左转四次 90°，再向右转三次。实际转动的 `turnFrames` 共 329 步。`stalled` 统计其中动作给出的转速低于每秒 1 度或转向相反的步数，`longestHold` 记录最长连续停顿。自带 6 段库和完整 13 段库在 329 步中只有 1 步没有对应转动，根角速度平均绝对误差为 0.375 度/秒。持续同向旋转 `spin` 模拟按住方向 400 步，完整库重新进入同一片段 8 次，400 步都能迈步转向。
 
 连续跑动转向时库里没有对应的弧线跑，仍由控制器转向，两者误差都是 78.75 度/秒。原始匹配在原地和跑动转向时的单步滑动峰值仍高于动画图。脚步声、跳跃和武器事件仍适合使用动画图，第三人称运动模板继续采用它。
 
