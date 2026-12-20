@@ -23,6 +23,7 @@ def register(command):
         audit,
         batch,
         blender,
+        fbx_register,
         gait,
         instances,
         lod,
@@ -42,6 +43,7 @@ def register(command):
     batch.register(actions)
     lod.register(actions)
     blender.register(actions)
+    fbx_register.register(actions)
     gait.register(actions)
     instances.register(actions)
     motion_index.register(actions)
@@ -288,6 +290,10 @@ def dispatch(args):
     if args.action == "blender":
         from . import blender
         return blender.dispatch(args)
+    if args.action == "fbx-register":
+        from . import fbx_register
+
+        return fbx_register.dispatch(args)
     if args.action == "preflight":
         from . import preflight
         return preflight.dispatch(args)

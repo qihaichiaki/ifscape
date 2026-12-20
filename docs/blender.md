@@ -101,7 +101,25 @@ $p = '..\MyGame'
 
 ## 多人签出与批量重导
 
-用一份清单同时管理可见角色与纯动作库。先在已有游戏的 `art/imports.json` 列出配方。名称相对清单目录，不递归扫描磁盘，不接受通配符、`..`、重复输出或嵌套清单。每份清单可列出 1–1024 个二进制 FBX 配方。
+团队清单是可选的，既能登记可见角色，也能登记纯动作库。文件都留在工程里，供已有的版本管理流程使用。
+
+### 从已导入的模型开始
+
+在完成单件导入的工作站运行下列命令。第一步只预演。核对 `output`、`sha256` 和 `files` 后，第二步才写入文件。使用其他清单时，两步都传 `--imports 路径`。
+
+```powershell
+$recipe = '..\MyGame\art\actor\import.json'
+$plan = .\Ifscape.Cli.exe asset fbx-register $recipe --json | ConvertFrom-Json
+if (!$plan.ok -or !$plan.planHash) { throw '请检查本机导入记录与模型内容' }
+$plan.files
+.\Ifscape.Cli.exe asset fbx-register $recipe --apply $plan.planHash --json
+```
+
+登记不会启动 Blender 或改动模型、配方和原图。首次登记创建 `art/imports.json` 与 `art/imports.lock.json`。后续登记在已有清单末尾追加一项，保留原有顺序和换行。已登记同一内容时 `files` 为空。请在源文件和模型仍与导入记录一致时登记，`unverified_import` 表示需要先在原工作站检查这项导入。若刚改过源件，按单件流程重导后重新预演。`stale_plan` 表示工程副本或输入已变化。若出现 `import_recovery`，保留当前清单，核对 `file` 和可用的 `original` 副本再合并。
+
+### 从配方开始
+
+也可以在已有游戏的 `art/imports.json` 手工列出配方。名称相对清单目录，不递归扫描磁盘，不接受通配符、`..`、重复输出或嵌套清单。每份清单可列出 1–1024 个二进制 FBX 配方。
 
 ```json
 {"imports":["actor/import.json","actor/动作.json"]}
