@@ -271,6 +271,10 @@ def main():
         evidence[name] = record["capture"]
     evidence.update(render(project, work, reports, args.jobs, args.renderer))
     evidence["white"] = white_furnace(project, work, reports, args.jobs, args.renderer)
+    if args.renderer == "d3d12":
+        from tests.visual.live_field import verify_live
+
+        evidence["dynamic"] = verify_live(project, work, reports, args.jobs)
     write_json(reports / "irradiance.json", evidence)
     print(evidence)
 

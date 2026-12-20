@@ -225,7 +225,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.balance = colorBalance(env);
     currentField_ = env.irradiance;
     state.fieldMix = Vec4(0);
-    if (!currentField_.empty() && env.irradianceBlend > 0) {
+    if (!env.diffuseGI && !currentField_.empty() && env.irradianceBlend > 0) {
         const auto& map = field(currentField_);
         const auto& grid = map.grid;
         state.fieldOrigin = Vec4(grid.origin, env.irradianceBias);
