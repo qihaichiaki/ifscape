@@ -1,4 +1,5 @@
 #include "solver.hpp"
+#include "physics/particle_contacts.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,7 @@ void Cloth3D::validate() const {
     verify(band >= 0 && band < 1, "pin band must be in [0,1)");
     verify(density >= .005f && density <= 100 && stretch >= 0 && stretch <= 1 && bend >= 0 && bend <= 1e7f,
            "density, stretch or bend out of range");
+    verify(strainLimit >= 0 && strainLimit <= 1, "strainLimit must be in [0,1]");
     verify(damping >= 0 && damping <= 100 && drag >= 0 && drag <= 50 && std::abs(gravity) <= 10, "invalid forces");
     verify(windScale >= 0 && windScale <= 100 && gust >= 0 && gust <= 2 && glm::length(wind) <= 200, "invalid wind");
     verify(substeps >= 1 && substeps <= 16 && iterations >= 1 && iterations <= 16 && iterations * substeps <= 64,
@@ -60,7 +62,7 @@ float dihedral(Vec3 e, Vec3 n1, Vec3 n2) {
     return std::atan2(glm::dot(e, glm::cross(n1, n2)), glm::dot(n1, n2));
 }
 } // namespace
-void Solver::reset(const Cloth3D& input) {
+void Solver::reset(const Cloth3D& input, ParticleContacts* world) {
     const auto& basis = frame_.basis;
     ++resets_;
     fixed_ = contacts_ = 0;
@@ -117,16 +119,18 @@ void Solver::reset(const Cloth3D& input) {
     deriveTethers();
     // Project initial overlaps without imparting a large impact velocity
     // to a garment that has just spawned or travelled through a portal.
-    collide(input, frame_, frame_, 0, 1, 0);
+    collide(input, frame_, frame_, 0, 1, 0, world);
     if (contacts_) {
         for (int pass = 0; pass < 12; ++pass) {
             for (auto& p : points)
                 p.last = p.at;
             solve(input, 1.f / (60 * input.substeps));
             contacts_ = 0;
-            collide(input, frame_, frame_, 0, 1, 0);
+            collide(input, frame_, frame_, 0, 1, 0, world);
         }
     }
+    if (world)
+        measureWorld(input, *world, frame_.origin);
     normals();
 }
 // An inextensible path to the nearest pin places an upper bound on the
@@ -262,9 +266,16 @@ void Solver::solve(const Cloth3D& s, float h) {
         }
     }
 }
-void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, float from, float to, float h) {
-    if (!s.floor && end.obstacles.empty() && end.hulls.empty())
+void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, float from, float to, float h,
+                     ParticleContacts* world) {
+    if (!s.floor && end.obstacles.empty() && end.hulls.empty() && !world) {
+        if (s.strainLimit > 0)
+            limitStrain(s.strainLimit);
         return;
+    }
+    if (from == 0)
+        worldContacts_ = 0;
+    const Vec3 origin = glm::mix(start.origin, end.origin, to);
     const Vec3 delta = (end.origin - start.origin) * (to - from);
     const float floor = s.floor ? *s.floor + s.thickness - glm::mix(start.origin.y, end.origin.y, to)
                                 : -std::numeric_limits<float>::infinity();
@@ -293,6 +304,7 @@ void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, f
         if (p.inverseMass == 0)
             continue;
         const Vec3 previous = p.last - p.carried * h;
+        const Vec3 unconstrained = p.at;
         // A second collider can push a particle back into the first. Iterate
         // only the affected points, applying tangential friction just once.
         for (int pass = 0; pass < 8; ++pass) {
@@ -349,14 +361,101 @@ void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, f
                 if (hulls[i].project(previous, p.at, pass == 0 && h > 0, contact))
                     project(contact.normal, contact.depth, contact.ride);
             }
-            if (p.at.y < floor)
-                project(Vec3(0, 1, 0), floor - p.at.y, Vec3(0));
-            if (!active || count + end.hulls.size() + (s.floor ? 1 : 0) < 2)
+            if (!active || count + end.hulls.size() < 2)
                 break;
         }
+        // When the wearer presses cloth against a wall, two incompatible
+        // projections can eject a point sideways. In that case keep the
+        // structural solution tangentially and enforce the wall plane.
+        const auto displace = [&](Vec3 normal, float penetration, Vec3 ride) {
+            const Vec3 motion = p.at - previous - ride;
+            const auto tangent = motion - normal * glm::dot(normal, motion);
+            const Vec3 offset = normal * penetration -
+                                tangent * std::min(1.f, s.friction * penetration / (1.e-8f + glm::length(tangent)));
+            const float len = glm::length(offset);
+            if (len < 1.e-9f)
+                return;
+            const auto dir = offset / len;
+            float limit = len;
+            for (size_t i = 0; i < count && limit > 0; ++i) {
+                const auto& g = segments[i];
+                const auto t = std::clamp(glm::dot(p.at - g.a, g.e) * g.inv, 0.f, 1.f);
+                const Vec3 d = p.at - (g.a + g.e * t);
+                const float approach = -glm::dot(d, dir);
+                if (approach <= 0)
+                    continue;
+                const float distance = glm::length(d);
+                limit = std::min(limit, std::max(0.f, distance * (distance - g.radius) / approach));
+            }
+            for (size_t i = 0; i < end.hulls.size() && limit > 0; ++i)
+                limit = hulls[i].clearance(p.at, dir, limit);
+            if (limit + 1.e-6f < len) {
+                const auto shift = unconstrained - p.at;
+                p.at = unconstrained + normal * (penetration - glm::dot(shift, normal));
+                const auto slide = p.at - previous - ride;
+                const auto drift = slide - normal * glm::dot(slide, normal);
+                p.at -= drift * std::min(1.f, s.friction * penetration / (1.e-8f + glm::length(drift)));
+            } else
+                p.at += offset;
+            ++contacts_;
+        };
+        if (p.at.y < floor)
+            displace(Vec3(0, 1, 0), floor - p.at.y, Vec3(0));
+        if (world) {
+            const Vec3 before = p.at;
+            for (const auto& hit : world->query(origin + (h > 0 ? previous : p.at), origin + p.at, s.thickness)) {
+                const float needed = hit.depth - glm::dot(p.at - before, hit.normal);
+                if (!(needed > 1.e-7f))
+                    continue;
+                displace(hit.normal, needed, hit.velocity * h);
+                ++worldContacts_;
+            }
+        }
+    }
+    if (s.strainLimit > 0)
+        limitStrain(s.strainLimit);
+}
+// Alternating traversal avoids a persistent bias toward the first edge.
+// Bound work even when hard pins make the requested limit infeasible.
+void Solver::limitStrain(float strain) {
+    for (int k = 0; k < 6; ++k) {
+        bool active = false;
+        for (size_t i = 0; i < edges_.size(); ++i) {
+            const auto& edge = edges_[k % 2 ? edges_.size() - 1 - i : i];
+            auto& a = points[edge.a];
+            auto& b = points[edge.b];
+            const auto delta = a.at - b.at;
+            const float maxLen = edge.length * (1 + strain);
+            const float q = square(delta);
+            if (q <= maxLen * maxLen)
+                continue;
+            const float w = a.inverseMass + b.inverseMass;
+            if (w <= 0)
+                continue;
+            active = true;
+            const auto correction = delta * ((1 - maxLen / std::sqrt(q)) / w);
+            a.at -= a.inverseMass * correction;
+            b.at += b.inverseMass * correction;
+        }
+        if (!active)
+            break;
     }
 }
-void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float dt) {
+// Recheck only the final pose. Other contacts and the strain pass can
+// shift the same point again after the original projection.
+void Solver::measureWorld(const Cloth3D& spec, ParticleContacts& world, Vec3 origin) {
+    blockedPin_ = {};
+    blockedFree_ = {};
+    for (uint32_t index = 0; index < points.size(); ++index) {
+        const auto& p = points[index];
+        auto& worst = p.inverseMass == 0 ? blockedPin_ : blockedFree_;
+        const Vec3 position = origin + p.at;
+        for (const auto& hit : world.query(position, position, spec.thickness))
+            if (hit.depth > worst.depth)
+                worst = {hit.depth, index, std::string(hit.body)};
+    }
+}
+void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float dt, ParticleContacts* world) {
     verify(std::abs(glm::determinant(target.basis)) > 1.e-10f, "singular transform");
     const auto metric = glm::transpose(target.basis) * target.basis;
     const auto oldMetric = glm::transpose(frame_.basis) * frame_.basis;
@@ -368,7 +467,7 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
         target.obstacles.size() != frame_.obstacles.size() || square(travel) >= s.teleport * s.teleport ||
         glm::determinant(target.basis) * glm::determinant(frame_.basis) < 0) {
         frame_ = std::move(target);
-        reset(s);
+        reset(s, world);
         return;
     }
     if (!(dt > 0)) {
@@ -381,6 +480,8 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
             normals();
         }
         frame_ = std::move(target);
+        if (world)
+            measureWorld(s, *world, frame_.origin);
         return;
     }
     contacts_ = 0;
@@ -407,7 +508,7 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
             k + 1 == s.substeps ? target.basis : glm::mat3_cast(glm::slerp(identity, rotation, b)) * frame_.basis;
         integrate(s, pins, wind, time - dt * (1 - b), h);
         solve(s, h);
-        collide(s, frame_, target, a, b, h);
+        collide(s, frame_, target, a, b, h, world);
         for (auto& p : points) {
             p.v = (p.at - p.last) / h;
             verify(finite3(p.v), "non-finite velocity");
@@ -415,6 +516,8 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
         normals();
     }
     frame_ = std::move(target);
+    if (world)
+        measureWorld(s, *world, frame_.origin);
 }
 Json Solver::inspect(std::optional<size_t> index) const {
     if (index) {
@@ -487,6 +590,18 @@ void Solver::contacts(Json& result, const Cloth3D& s) const {
     };
     emit("pinOverlap", pinned);
     emit("overlap", free);
+    if (s.worldMask) {
+        result["worldContacts"] = worldContacts_;
+        const auto report = [&](const char* label, const Blocked& hit, float current) {
+            if (hit.depth > std::max(1.e-6f, current))
+                result[label] = {{"point", hit.point},
+                                 {"depth", hit.depth},
+                                 {"body", hit.body},
+                                 {"position", xyz(frame_.origin + points[hit.point].at)}};
+        };
+        report("pinOverlap", blockedPin_, pinned.depth);
+        report("overlap", blockedFree_, free.depth);
+    }
     for (const auto& hull : frame_.hulls)
         result["hullSamples"].push_back(hull.samples);
 }

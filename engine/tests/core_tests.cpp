@@ -20,6 +20,7 @@
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
 #include "physics/cloth/solver.hpp"
+#include "physics/particle_contacts.hpp"
 #include "animation/rig.hpp"
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"

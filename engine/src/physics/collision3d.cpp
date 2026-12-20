@@ -1,5 +1,6 @@
 #include <ifscape/collision3d.hpp>
 #include "space.hpp"
+#include "particle_contacts.hpp"
 #include "contact_roots.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -92,7 +93,7 @@ Pair boxPair(D a,D dir,D half) {
 }
 Gap boxGap(D a,D b,D half) {
     const D dir=b-a;
-    const auto [p,q]=boxPair(a,dir,half);
+    const auto [p, q] = a == b ? Pair{a, glm::clamp(a, -half, half)} : boxPair(a, dir, half);
     const double distance=glm::length(p-q);
     if (distance>1.e-12) return {q,(p-q)/distance,distance};
     // The inner segment intersects the box. The faces of box + segment
@@ -321,6 +322,59 @@ std::optional<ShapeHit3D> cast(const Capsule3D& shape,D direction,double length,
     }
     return {};
 }
+// The standard cast and a particle batch share triangle selection, contact
+// and tie-breaking. A batch can retain a small region of the scaled mesh.
+template <class Visitor>
+void visitSurface(const rp::ConcaveMeshShape& surface, rp::MemoryAllocator& allocator, D low, D high, Visitor&& visit) {
+    rp::Array<rp::Vector3> points(allocator), normals(allocator);
+    rp::Array<uint32_t> ids(allocator);
+    const rp::ConcaveShape& index = surface;
+    index.computeOverlappingTriangles({rpPoint(Vec3(low)), rpPoint(Vec3(high))}, points, normals, ids, allocator);
+    const auto point = [&](size_t i) {
+        const auto& v = points[i];
+        return D(v.x, v.y, v.z);
+    };
+    // RP3D 0.10.2 ConcaveMeshShape::computeTriangleShapeId offsets the
+    // dense triangle index by the face count. RaycastInfo has no offset.
+    for (size_t i = 0; i < ids.size(); ++i)
+        visit(Triangle(point(3 * i), point(3 * i + 1), point(3 * i + 2)), int(ids[i] - surface.getNbTriangles()));
+}
+
+struct SurfaceSearch {
+    const Motion& motion;
+    double length;
+    bool sliding;
+    std::optional<Impact3D> best;
+    int triangle = -1;
+    double approach = 0;
+    SurfaceSearch(const Motion& m, bool slide)
+        : motion(m), length(glm::length((m.va + m.vb) * .5)), sliding(slide && length > 0) {}
+    void consider(const Triangle& f, int face) {
+        if (sliding) {
+            // A parallel move on a flat tiled floor can graze a different
+            // triangle's edge. The plane already bounds every such edge.
+            const double h = f.height(motion.a), k = f.height(motion.b), v = glm::dot(f.normal, motion.va);
+            if ((std::min(h, k) >= motion.r - tolerance && v >= -1.e-9 * length) ||
+                (std::max(h, k) <= tolerance - motion.r && v <= 1.e-9 * length))
+                return;
+        }
+        accept(advanceMotion(motion, Motion(D(0), D(0), 0), nullptr, &f), face);
+    }
+    void accept(std::optional<Impact3D> hit, int face) {
+        if (!hit)
+            return;
+        const double speed = -glm::dot(motion.va, D(hit->normal));
+        if (sliding && !hit->fraction && hit->depth <= tolerance && speed <= 1.e-9 * length)
+            return;
+        if (best && std::tuple{best->fraction, -best->depth, -approach, triangle} <=
+                        std::tuple{hit->fraction, -hit->depth, -speed, face})
+            return;
+        approach = speed;
+        triangle = face;
+        best = hit;
+    }
+};
+
 std::optional<ShapeHit3D> castSurface(const Capsule3D& shape, Vec3 delta, const Capsule3D* end,
                                       const rp::Transform& pose, const std::string& name, bool sensor,
                                       const rp::ConcaveMeshShape& surface, const CollisionMesh3D& mesh,
@@ -335,47 +389,11 @@ std::optional<ShapeHit3D> castSurface(const Capsule3D& shape, Vec3 delta, const 
     const auto lo = glm::min(glm::min(a, b), glm::min(c, d)), hi = glm::max(glm::max(a, b), glm::max(c, d));
     const D pad = motion.r + std::max(motion.dr, 0.) + 1.e-5 +
                   glm::max(glm::abs(lo), glm::abs(hi)) * double(3 * std::numeric_limits<float>::epsilon());
-    rp::Array<rp::Vector3> points(allocator), normals(allocator);
-    rp::Array<uint32_t> ids(allocator);
-    const rp::ConcaveShape& index = surface;
-    index.computeOverlappingTriangles({rpPoint(Vec3(lo - pad)), rpPoint(Vec3(hi + pad))}, points, normals, ids,
-                                      allocator);
-    const auto point = [&](size_t i) {
-        const auto& v = points[i];
-        return D(v.x, v.y, v.z);
-    };
-    const auto length = glm::length((motion.va + motion.vb) * .5);
-    const bool sliding = !end && !sensor && length > 0;
-    const Motion fixed(D(0), D(0), 0);
-    std::optional<Impact3D> best;
-    int triangle = -1;
-    double approach = 0;
-    for (size_t i = 0; i < ids.size(); ++i) {
-        const Triangle f(point(3 * i), point(3 * i + 1), point(3 * i + 2));
-        if (sliding) {
-            // A parallel move on a flat tiled floor can graze a different
-            // triangle's edge. The plane already bounds every such edge.
-            const double h = f.height(a), k = f.height(b), v = glm::dot(f.normal, motion.va);
-            if ((std::min(h, k) >= motion.r - tolerance && v >= -1.e-9 * length) ||
-                (std::max(h, k) <= tolerance - motion.r && v <= 1.e-9 * length))
-                continue;
-        }
-        const auto hit = advanceMotion(motion, fixed, nullptr, &f);
-        if (!hit)
-            continue;
-        const double speed = -glm::dot(motion.va, D(hit->normal));
-        if (sliding && !hit->fraction && hit->depth <= tolerance && speed <= 1.e-9 * length)
-            continue;
-        // RP3D 0.10.2 ConcaveMeshShape::computeTriangleShapeId offsets the
-        // dense triangle index by the face count. RaycastInfo has no offset.
-        const int face = int(ids[i] - surface.getNbTriangles());
-        if (best && std::tuple{best->fraction, -best->depth, -approach, triangle} <=
-                        std::tuple{hit->fraction, -hit->depth, -speed, face})
-            continue;
-        approach = speed;
-        triangle = face;
-        best = hit;
-    }
+    SurfaceSearch search(motion, !end && !sensor);
+    visitSurface(surface, allocator, lo - pad, hi + pad, [&](const Triangle& f, int id) { search.consider(f, id); });
+    const auto& best = search.best;
+    const auto length = search.length;
+    const int triangle = search.triangle;
     if (!best)
         return {};
     return ShapeHit3D{name,
@@ -392,6 +410,183 @@ bool earlier(const ShapeHit3D& a,const ShapeHit3D& b) {
     return std::tie(a.fraction,a.distance,a.id)<std::tie(b.fraction,b.distance,b.id);
 }
 } // namespace
+
+struct ParticleContacts::Item {
+    const Physics::Space::Item* object;
+    const std::string* name;
+    Vec3 low, high, velocity, spin;
+    D origin;
+    glm::dmat3 inverse;
+    struct Face {
+        Triangle triangle;
+        int index;
+        D low, high;
+        D edges[3];
+        Face(const Triangle& f, int id, D lo, D hi) : triangle(f), index(id), low(lo), high(hi) {
+            for (int i = 0; i < 3; ++i)
+                edges[i] = glm::normalize(glm::cross(f.normal, f.p[(i + 1) % 3] - f.p[i]));
+        }
+        void sweep(SurfaceSearch& result, D end) const {
+            // The infinite plane gives the earliest possible sphere hit.
+            // Only sweeps near an edge require a closest-feature search.
+            const auto& m = result.motion;
+            const double height = triangle.height(m.a);
+            const D normal = height >= 0 ? triangle.normal : -triangle.normal;
+            const double gap = std::abs(height) - m.r;
+            const double closing = -glm::dot(m.va, normal);
+            if (gap > tolerance && closing < gap)
+                return;
+            if (result.sliding && gap >= -tolerance && closing <= 1.e-9 * result.length)
+                return;
+            const double time = gap > tolerance ? gap / closing : 0;
+            const D center = m.a + m.va * time;
+            bool inside = true;
+            for (int i = 0; i < 3; ++i) {
+                const double side = glm::dot(center - triangle.p[i], edges[i]);
+                if (side >= 0)
+                    continue;
+                if (side < -m.r - tolerance && glm::dot(end - triangle.p[i], edges[i]) < -m.r - tolerance)
+                    return;
+                inside = false;
+            }
+            if (!inside)
+                result.consider(triangle, index);
+            else
+                result.accept(Impact3D{Vec3(center - std::abs(triangle.height(center)) * normal), Vec3(normal),
+                                       float(time), float(std::max(0., -gap))},
+                              index);
+        }
+    };
+    struct Patch {
+        D low, high;
+        std::vector<Face> faces;
+    };
+    std::vector<Patch> patches;
+    size_t next{};
+    double margin = .32;
+    Item(const Physics::Space::Item* item, const std::string* id) : object(item), name(id) {
+        const auto* body = item->handle;
+        const auto box = body->getAABB();
+        const auto vec = [](auto p) { return Vec3(p.x, p.y, p.z); };
+        low = vec(box.getMin());
+        high = vec(box.getMax());
+        velocity = vec(body->getLinearVelocity());
+        spin = vec(body->getAngularVelocity());
+        origin = center(body->getTransform());
+        inverse = glm::transpose(rotation(body->getTransform()));
+    }
+    std::optional<Impact3D> sweep(const Motion& m, rp::MemoryAllocator& allocator) {
+        if (!object->surface) {
+            const auto& target = object->definition;
+            const D half = D(target.size) * .5;
+            const D tip(0, target.shape == "capsule" ? half.y - half.x : 0, 0);
+            const bool box = target.shape == "box";
+            return advanceMotion(m, Motion(-tip, tip, box ? 0. : half.x), box ? &half : nullptr);
+        }
+        SurfaceSearch result(m, true);
+        const D end = m.a + m.va;
+        const D pad =
+            m.r + 1.e-5 + glm::max(glm::abs(m.a), glm::abs(end)) * double(3 * std::numeric_limits<float>::epsilon());
+        const D lo = glm::min(m.a, end) - pad, hi = glm::max(m.a, end) + pad;
+        for (const auto& patch : patches) {
+            if (glm::any(glm::lessThan(lo, patch.low)) || glm::any(glm::greaterThan(hi, patch.high)))
+                continue;
+            for (const auto& f : patch.faces)
+                if (!glm::any(glm::lessThan(hi, f.low)) && !glm::any(glm::greaterThan(lo, f.high)))
+                    f.sweep(result, end);
+            return result.best;
+        }
+        // Reuse a small neighborhood across substeps. Never retain an
+        // unbounded soup for a long sweep or a very dense surface.
+        constexpr size_t capacity = 8, maxFaces = 64;
+        if (patches.size() < capacity)
+            patches.emplace_back();
+        auto& patch = patches[next++ % capacity];
+        patch.low = lo - margin;
+        patch.high = hi + margin;
+        patch.faces.clear();
+        bool overflow = false;
+        visitSurface(*object->surface->shape, allocator, patch.low, patch.high, [&](const Triangle& f, int index) {
+            const D a = glm::min(glm::min(f.p[0], f.p[1]), f.p[2]), b = glm::max(glm::max(f.p[0], f.p[1]), f.p[2]);
+            const bool near = !glm::any(glm::lessThan(hi, a)) && !glm::any(glm::greaterThan(lo, b));
+            if (patch.faces.size() < maxFaces) {
+                auto& saved = patch.faces.emplace_back(f, index, a, b);
+                if (near)
+                    saved.sweep(result, end);
+            } else {
+                overflow = true;
+                if (near)
+                    result.consider(f, index);
+            }
+        });
+        if (overflow) {
+            margin = margin > .02 ? margin * .25 : 0.;
+            patch.low = D(1);
+            patch.high = D(-1);
+        }
+        return result.best;
+    }
+};
+
+ParticleContacts::ParticleContacts(Collision3D world, uint16_t mask, std::string_view owner, std::string_view parent)
+    : physics_(world.physics_), mask_(mask), owner_(owner), parent_(parent) {
+}
+ParticleContacts::~ParticleContacts() = default;
+
+void ParticleContacts::gather(Vec3 low, Vec3 high) {
+    // Grow only on misses. A garment moving across a cell boundary can
+    // acquire more bodies during the step, without one tree walk per point.
+    low_ = glm::min(low_, low - .55f);
+    high_ = glm::max(high_, high + .55f);
+    auto* space = physics_.space_.get();
+    if (!space || space->items.empty())
+        return;
+    auto& probes = space->probeIndex();
+    rp::Array<int> nodes(probes.allocator);
+    probes.tree.reportAllShapesOverlappingWithAABB({rpPoint(low_), rpPoint(high_)}, nodes);
+    items_.clear();
+    for (const int index : nodes) {
+        const auto* obj = static_cast<const Physics::Space::Item*>(probes.tree.getNodeDataPointer(index));
+        if (!(obj->definition.category & mask_) || obj->definition.sensor)
+            continue;
+        const auto* name = static_cast<const std::string*>(obj->handle->getUserData());
+        if (*name == owner_ || *name == parent_)
+            continue;
+        items_.emplace_back(obj, name);
+    }
+    std::sort(items_.begin(), items_.end(), [](const auto& a, const auto& b) { return *a.name < *b.name; });
+}
+
+std::span<const ParticleContacts::Contact> ParticleContacts::query(Vec3 previous, Vec3 at, float radius) {
+    hits_.clear();
+    if (!finite(previous) || !finite(at) || !std::isfinite(radius))
+        throw std::invalid_argument("non-finite particle sweep");
+    radius = std::max(radius, 1.e-5f);
+    const auto low = glm::min(previous, at) - radius - 1.e-5f, high = glm::max(previous, at) + radius + 1.e-5f;
+    if (glm::any(glm::lessThan(low, low_)) || glm::any(glm::greaterThan(high, high_)))
+        gather(low, high);
+    if (items_.empty())
+        return {};
+    const Vec3 delta = at - previous;
+    for (auto& candidate : items_) {
+        if (glm::any(glm::lessThan(high, candidate.low)) || glm::any(glm::greaterThan(low, candidate.high)))
+            continue;
+        const D local = candidate.inverse * (D(previous) - candidate.origin);
+        Motion motion(local, local, radius);
+        motion.va = motion.vb = candidate.inverse * D(delta);
+        const auto hit = candidate.sweep(motion, physics_.space_->probes->allocator);
+        if (!hit)
+            continue;
+        const auto basis = glm::transpose(candidate.inverse);
+        const Vec3 normal(basis * D(hit->normal));
+        const auto depth = hit->depth - (1 - hit->fraction) * glm::dot(delta, normal);
+        if (!(depth > 1.e-7f))
+            continue;
+        const auto velocity = candidate.velocity + glm::cross(candidate.spin, Vec3(basis * D(hit->point)));
+        hits_.push_back({*candidate.name, normal, velocity, depth});
+    }
+    return hits_;
+}
 
 std::optional<Impact3D> contact3D(const Capsule3D& a0,const Capsule3D& a1,
                                   const Capsule3D& b0,const Capsule3D& b1) {

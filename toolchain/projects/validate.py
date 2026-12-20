@@ -493,6 +493,7 @@ class Check:
             "band": (0, 1),
             "density": (0.005, 100),
             "stretch": (0, 1),
+            "strainLimit": (0, 1),
             "bend": (0, 1e7),
             "drag": (0, 50),
             "gravity": (-10, 10),
@@ -513,7 +514,7 @@ class Check:
         for key in (
             options.keys()
             - limits.keys()
-            - {"floor", "pin", "substeps", "iterations", "wind", "capsules", "proxy", "hulls"}
+            - {"floor", "pin", "substeps", "iterations", "wind", "capsules", "proxy", "hulls", "worldMask"}
         ):
             self.issue(loc + "/" + pointer(key), "unknown cloth field")
         if options.get("pin", "top") not in ("left", "right", "bottom", "top", "back", "front"):
@@ -532,6 +533,9 @@ class Check:
         if any(type(x) is not int or not 1 <= x <= 16 for x in counts) or counts[0] * counts[1] > 64:
             self.issue(loc, "expected 1..16 substeps and iterations, product <=64")
         hulls = options.get("hulls", [])
+        mask = options.get("worldMask", 0)
+        if type(mask) is not int or not 0 <= mask <= 65535:
+            self.issue(loc + "/worldMask", "expected a 16-bit collision category mask")
         if not isinstance(hulls, list) or len(hulls) > 16:
             self.issue(loc + "/hulls", "expected up to 16 cloth hulls")
         else:

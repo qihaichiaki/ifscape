@@ -43,8 +43,8 @@ def exercise(page, run, reports):
     stats, volumes = report["stats"], report["capsules"]
     require(report["id"] == "mantle" and "path" not in report and report["solved"], "Wrong live cloth")
     require(len(volumes) == 6 and volumes[0]["nodeA"] == "spine_03", volumes)
-    require(len(stats["hullSamples"]) == 5 and min(stats["hullSamples"]) > 10, stats)
-    require(len(report["hulls"]) == 5 and all(8 <= len(cloud) <= 192 for cloud in report["hulls"]), "Incomplete hull")
+    require(len(stats["hullSamples"]) == 6 and min(stats["hullSamples"]) > 10, stats)
+    require(len(report["hulls"]) == 6 and all(8 <= len(cloud) <= 192 for cloud in report["hulls"]), "Incomplete hull")
     a, b = stats["edgePoints"]
     require(stats["stretch"] > 0 and dist(a, b) > 0.001, stats)
     require(dist(stats["edgeCenter"], [(x + y) / 2 for x, y in zip(a, b)]) < 1e-5, stats)
@@ -54,7 +54,7 @@ def exercise(page, run, reports):
     ready(page)
     shot(page, reports / "cloak.png")
     page.uncheck("#clothHulls")
-    require(page.locator("[data-hull]").count() == 5, "Missing fitted regions")
+    require(page.locator("[data-hull]").count() == len(report["hulls"]), "Missing fitted regions")
     # The right arm is separated from the torso in this focused pose.
     box = page.locator("#lightFrame").bounding_box()
     page.mouse.click(box["x"] + box["width"] * 0.577, box["y"] + box["height"] * 0.33)

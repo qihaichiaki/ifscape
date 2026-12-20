@@ -62,6 +62,25 @@ void mesh3DTests() {
     const auto corner = query.sweep(Shape::sphere({7, 0, 7}, .5f), {-5, 0, -5});
     check(corner && close(corner->distance, std::sqrt(8.f) - .5f) && corner->point == Vec3(5, 0, 5),
           "exposed vertex contact");
+    {
+        // Compare both sides, seams, narrow edge grazes and diagonal
+        // approaches against the independent non-batched cast path.
+        ParticleContacts batch(query, 8, {}, {});
+        for (float sign : {-1.f, 1.f}) {
+            for (int i = -56; i <= 56; ++i) {
+                const Vec3 start(i * .1f, sign * .51f, (i % 3 == 0 ? i * .1f : 4.97f));
+                const Vec3 end = start + Vec3(.023f, -1.4f * sign, .018f);
+                auto reference = query.sweep(Shape::sphere(start, .23f), end - start);
+                const auto hits = batch.query(start, end, .23f);
+                check(hits.size() == size_t(reference.has_value()), "particle batch finds same finite triangle");
+                if (reference) {
+                    const auto depth = (1 - reference->fraction) * glm::dot(start - end, reference->normal);
+                    check(close(hits[0].depth, depth) && glm::length(reference->normal - hits[0].normal) < .0002f,
+                          "particle plane and rounded edge projection match sphere sweep");
+                }
+            }
+        }
+    }
     const auto flip = query.trace({{-1, 2, 0}, {1, 3, 0}, .2f}, {{-1, 4, 0}, {1, -5, 0}, .6f});
     check(flip && close(flip->fraction, 2.8f / 8.4f) && flip->triangle == 1 && flip->normal == up,
           "trace independent endpoint displacement and changing radius");

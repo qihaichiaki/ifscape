@@ -110,6 +110,36 @@ def fixture(root):
     entities[1]["parent"] = "stand"
     panel_mesh["cloth"] = dict(proxy="assets/silk.glb", gravity=0, windScale=0)
     write_json(root / "scenes/gauge.json", dict(name="gauge", entities=[stand, entities[1]]))
+    # The sensor and the wrong collision layer are in front of the wall.
+    # Both the rotated box and the indexed, scaled surface must arrest the
+    # cloth at the same plane. The parent itself also belongs to layer 2.
+    wall = Mesh("backstop")
+    wall.face([(-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)], "ffaaaa")
+    (assets / "stop.glb").write_bytes(BinaryScene(wall).bytes())
+    panel_mesh["cloth"] = dict(
+        gravity=0, wind=[0, 0, 14], windScale=0, gust=0, thickness=0.008, worldMask=2, substeps=4, iterations=4
+    )
+    panel_mesh["model"] = "assets/silk.glb"
+    normal = [float(np.sin(np.deg2rad(8))), 0, float(np.cos(np.deg2rad(8)))]
+    for shape in ("mesh", "box"):
+        plane = [0.95 + 0.02 * normal[0], 0, 0.22 + 0.02 * normal[2]]
+        barrier = (
+            dict(
+                position=[0.95, 0, 0.22],
+                scale=[3, 3, 1],
+                body3d=dict(shape="mesh", model="assets/stop.glb", category=2),
+            )
+            if shape == "mesh"
+            else dict(position=plane, body3d=dict(size=[6, 6, 0.04], category=2))
+        )
+        probes = [
+            dict(id="stand", body3d=dict(size=[5, 5, 0.08], category=2)),
+            dict(id="sensor", position=[0, 0, 0.05], body3d=dict(size=[6, 6, 0.01], category=2, sensor=True)),
+            dict(id="decoy", position=[0, 0, 0.075], body3d=dict(size=[6, 6, 0.01], category=1)),
+            dict(id="stop", rotation=[0, 8, 0], **barrier),
+            entities[1],
+        ]
+        write_json(root / f"scenes/{shape}.json", dict(name=shape, entities=probes))
     return Project.load(str(root))
 
 
@@ -195,6 +225,24 @@ def run(work, reports, jobs):
             length = row["clothFit"][layer]["length"]
             require(abs(length - perimeter) < 0.0001, (layer, length, perimeter))
         print(layer, "intersection", round(length, 6), flush=True)
+    check_walls(project, binary, reports)
+
+
+def check_walls(project, binary, reports):
+    n = np.array([np.sin(np.deg2rad(8)), 0, np.cos(np.deg2rad(8))])
+    for name in ("box", "mesh"):
+        steps = [dict(op="advance", frames=61)]
+        script = dict(
+            scene=f"scenes/{name}.json", steps=steps, trace=dict(paths=["/cloth3d/banner/worldContacts"], changes=False)
+        )
+        data = execute(project, "windows", binary, script, reports / name, render=False, timeout=30)
+        require(data["ok"], data["errors"])
+        write_json(reports / name / "run.json", data)
+        points = np.array([p[1] for p in data["final"]["state"]["nodes"]])
+        gap = ([0.95, 0, 0.22] - points) @ n
+        hits = sum(r["values"]["/cloth3d/banner/worldContacts"] for r in data["trace"]["rows"])
+        print(name, "gap", gap.min(), "points", int((gap < 0.0081).sum()), "contacts", hits, flush=True)
+        require(abs(gap.min() - 0.008) < 0.0001 and (gap < 0.0081).sum() > 25 and hits > 0, (name, gap.min(), hits))
 
 
 def raster(v):

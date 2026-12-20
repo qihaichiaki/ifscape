@@ -245,6 +245,8 @@ template <typename T, typename Visit> void textile(T& v, Visit field) {
     field("teleport", v.teleport);
     field("friction", v.friction);
     field("thickness", v.thickness);
+    field("worldMask", v.worldMask);
+    field("strainLimit", v.strainLimit);
 }
 void decode(const Json& value, std::shared_ptr<const Cloth3D>& spec) {
     if (value == false) {

@@ -17,6 +17,7 @@ public:
 
   private:
     friend class Collision3D;
+    friend class ParticleContacts;
     struct Plane;
     struct Space;
     std::unique_ptr<Plane> plane_;

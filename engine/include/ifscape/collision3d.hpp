@@ -74,6 +74,7 @@ public:
     }
 private:
     friend struct Character3D;
+    friend class ParticleContacts;
     const Physics& physics_;
     std::optional<ShapeHit3D> collect(const Capsule3D&,Vec3,Filter3D,std::vector<ShapeHit3D>*,
                                       std::string_view skip = {},const Capsule3D* end = nullptr) const;

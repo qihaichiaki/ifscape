@@ -32,6 +32,15 @@ void clothTests() {
     mount.obstacles[0].a.z = mount.obstacles[0].b.z = .3f;
     step();
     check(s.points.front().at.z > .4079f && s.points[1].at.z > .4079f, "cloth resists fast capsule");
+    check(s.inspect({}).at("stretch") > .07f, "unrestricted cloth follows the collider");
+    s = panel();
+    input.strainLimit = .04f;
+    mount.obstacles[0].a.z = mount.obstacles[0].b.z = -.3f;
+    step(0);
+    mount.obstacles[0].a.z = mount.obstacles[0].b.z = .3f;
+    step();
+    check(s.inspect({}).at("stretch") <= .041f && s.points[2].at.z == 0, "strain pass respects pin and edge length");
+    input.strainLimit = 0;
     s = panel();
     mount.obstacles.clear();
     const auto slab = [](float offset) {

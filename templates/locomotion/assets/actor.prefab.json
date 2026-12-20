@@ -32,6 +32,14 @@
       "landing": [0.17,0.5],
       "jab": {"clip":"Punch_Jab", "root":"spine_01", "duration":0.82},
       "ragdoll": "assets/actor.ragdoll.json",
+      "mantlePadding": {
+        "mask": 49151,
+        "bones": {
+          "pelvis": {"offset":[0,0,-0.04], "radius":0.153},
+          "spine_02": {"offset":[0,0.043,-0.078], "radius":0.174},
+          "Head": {"tip":[0,0.26,-0.007], "radius":0.131}
+        }
+      },
       "impact": "spine_02",
       "pelvis": "pelvis",
       "hipHeight": 0.87,

@@ -45,6 +45,7 @@ struct Spec {
     std::string name;
     BodyFrame start;
     Vec3 end;
+    Vec3 offset;
 };
 bool below(const Rig& rig, size_t child, size_t parent) {
     const auto& h = rig.hierarchy;
@@ -90,7 +91,9 @@ void capsule(RagdollPlan::Body& part, const Spec& spec, float mass, float radius
     collider.density = mass / (std::numbers::pi_v<float> * radius * radius * (span + 4 * radius / 3));
     const auto q = spec.start.rotation;
     auto& body = part.initial;
-    body.point = (spec.start.point + spec.end) * .5f;
+    // The mass and collider travel together. Keep both the joint pivot
+    // and the reconstruction of the animated bone at the original point.
+    body.point = (spec.start.point + spec.end) * .5f + q * spec.offset;
     body.rotation = glm::normalize(glm::quat(q * Vec3(0, 1, 0), line / length) * q);
     const auto inverse = glm::conjugate(body.rotation);
     part.link.boneLocal = {inverse * (spec.start.point - body.point), inverse * q};
@@ -143,7 +146,7 @@ RagdollPlan planRagdoll(const Context& c, const std::string& actor, const Rig& r
     for (size_t i = 0; i < rows.size(); ++i) {
         try {
             const auto& v = rows[i];
-            fields(v, {"node", "tip", "mass", "radius", "joint", "limit", "axis", "frequency"});
+            fields(v, {"node", "tip", "mass", "radius", "joint", "limit", "axis", "frequency", "offset"});
             const auto name = v.at("node").get<std::string>();
             require(v.contains("mass") && v.contains("radius"), name + ": mass and radius are required");
             const auto node = rig.resolve(name, model);
@@ -157,7 +160,9 @@ RagdollPlan planRagdoll(const Context& c, const std::string& actor, const Rig& r
                 end = Vec3(c.socket(actor, key)[3]);
             } else
                 end = start.point + start.rotation * (vector(tip, "tip") * scale);
-            specs.push_back({i, node, name, start, end});
+            const auto offset = v.contains("offset") ? vector(v.at("offset"), "offset") * scale : Vec3(0);
+            require(glm::length(offset) <= 20, "invalid capsule offset");
+            specs.push_back({i, node, name, start, end, offset});
         } catch (const std::exception& e) {
             throw std::invalid_argument("bones[" + std::to_string(i) + "]: " + e.what());
         }
