@@ -4,9 +4,9 @@ import argparse
 import base64
 from pathlib import Path
 
-from browser import ROOT, browser, page_for, require, server, shot, write_json
+from browser import ROOT, before_resource_accept, browser, page_for, require, server, shot, single_mount, write_json
 from editing import command, drag, inspect, press
-from fixtures import build_web
+from fixtures import build_player
 from apps.studio.examples import copy_game
 from toolchain.build.build import stage
 from toolchain.build.identity import digest, identify
@@ -170,7 +170,7 @@ def verify_api(page, run, game, reports):
     bad = [*ORIGINAL, {"at": 14, "camera3d": {"fov": 63}}]
     raw = (game.path / LIVE).read_bytes()
     reject(run, "sequence.save", "resource_preview_failed", keys=bad, file=LIVE, stamp=stamp, source=existing["source"])
-    require((game.path / LIVE).read_bytes() == raw and len(page.frames) == 2, "Rejected candidate replaced baseline")
+    require((game.path / LIVE).read_bytes() == raw and single_mount(page), "Rejected candidate replaced baseline")
     require(run.state()["stamp"] == stamp and run.op("resources.scan")["total"] == 0, "Staging escaped into source")
     command(page, run, "edit", {"path": "/entities/cube/position", "value": [0.2, 0.85, 0.1]})
     command(
@@ -203,7 +203,7 @@ def saved(page, file):
         arg=file,
         timeout=30000,
     )
-    require(len(page.frames) == 2, "Player left mounted after save")
+    require(single_mount(page), "Player left mounted after save")
 
 
 def exercise(page, run, game, reports):
@@ -352,7 +352,7 @@ def exercise(page, run, game, reports):
             stream.write(untouched)
         route.continue_()
 
-    page.route("**/reload/**/game/game.data", collision, times=1)
+    before_resource_accept(page, collision)
     page.click("#lightApply")
     page.wait_for_selector(".lighting-notice.error", timeout=30000)
     require(
@@ -379,14 +379,14 @@ def exercise(page, run, game, reports):
         (game.path / NEW).write_bytes(saved_bytes + b"\n")
         route.continue_()
 
-    page.route("**/reload/**/game/game.data", conflict, times=1)
+    before_resource_accept(page, conflict)
     page.click("#lightApply")
     page.wait_for_selector(".lighting-notice.error", timeout=30000)
     shot(page, reports / "conflict.png")
     require(
         (game.path / NEW).read_bytes() == saved_bytes + b"\n"
         and inspect(run)["stamp"] == current["stamp"]
-        and len(page.frames) == 2,
+        and single_mount(page),
         "Late source change was lost",
     )
     page.click("#seqUndo")
@@ -409,15 +409,17 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--target", choices=("web", "windows"), default="web")
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    staging(game, args.work / "staging")
-    build = build_web(game, args.work, jobs=args.jobs)
+    if args.target == "web":
+        staging(game, args.work / "staging")
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
-    with server(game.path, home, use_build=True, build_dir=build) as run, browser() as web:
+    with server(game.path, home, target=args.target, use_build=True, build_dir=build) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)

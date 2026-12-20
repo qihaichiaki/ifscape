@@ -1,5 +1,5 @@
-// One confirmation for both human and CLI edits. Keep the current iframe,
-// sound buffers and undo history alive until the candidate can actually play.
+// Keep the current player, sound buffers and undo history alive until
+// the replacement has actually loaded, replayed and drawn the draft.
 import {$,api,btn,esc,errorLabel} from './ui.js';
 import {openFrame,waitForPlayer} from './player.js';
 import {sample,initial,checkFrame} from './sequence-data.js';
@@ -33,7 +33,7 @@ export async function reviewResources(app){
   const dialog=$('#modal');
   try{
     ready(app);
-    app.scenes.pause();
+    await app.scenes.pause();
     await app.player.observer.finishView();
     app.modal('检查工程资源',wait,cancel);
     const owner=$('#resourceScan');
@@ -83,26 +83,34 @@ export async function reloadResources(app,args){
   const {sequence,input}=args,track=sequence||input;
   ready(app,track);
   if(track){
+    if(p.native&&p.stopped)await p.operate('pause');
     checkFrame(app,track.expected);
     if(p.failure||s.content!==p.content)throw Error('请确认当前草稿可以预览。');
     if(input){
-      if(input.previous)sampleInput(p.api,input.previous);
-      sampleInput(p.api,input.recording);
+      if(input.previous)await sampleInput(p.api,input.previous);
+      await sampleInput(p.api,input.recording);
     }else{
-      if(sequence.previous)sample(p.api,{...initial(app),keys:sequence.previous});
-      sample(p.api,{...initial(app),keys:sequence.keys});
+      if(sequence.previous)await sample(p.api,{...initial(app),keys:sequence.previous});
+      await sample(p.api,{...initial(app),keys:sequence.keys});
     }
   }
   if(p.observer.flying||p.observer.draft)throw Error('请先完成当前镜头移动。');
-  app.scenes.pause();
+  await app.scenes.pause();
   const lastClip=!p.failure&&p.ticks?p.trace():null;
   const clip=args.replay&&lastClip?lastClip:
     {scene:args.scene,seed:args.seed,arrival:s.editorArrival,steps:[],recordedTicks:0};
   app.busy('试载更新资源…');
   app.reloading=true;
-  const frame=openFrame(s.title,args.target,'reload/'+args.key+'/game/');
+  const frame=p.native?null:openFrame(s.title,args.target,'reload/'+args.key+'/game/');
   let endpoint;
   try{
+    if(p.native){
+      await p.call('prepare',{key:args.key,recording:clip});
+      const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
+        op:'resources.accept',args:{key:args.key}});
+      await app.install(accepted,'',{lastClip:lastClip||p.lastClip});
+      return refreshed(app,args,lastClip,clip,track);
+    }
     endpoint=await waitForPlayer(frame);
     if(!endpoint||app.closed)throw Error('工作台已断开。');
     if(s.dirty){
@@ -116,25 +124,29 @@ export async function reloadResources(app,args){
     if(reached!==clip.recordedTicks)throw Error('只重播到第 '+reached+' 步。请取消重播后重新试载。');
     if(track){
       if(reply.final.scene!==args.scene)throw Error('更新后重播切换了场景，请回到开局再保存。');
-      if(input)sampleInput(endpoint,input.recording);
-      else sample(endpoint,{...initial(app),keys:sequence.keys},true);
+      if(input)await sampleInput(endpoint,input.recording);
+      else await sample(endpoint,{...initial(app),keys:sequence.keys},true);
     }
     const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
       op:'resources.accept',args:{key:args.key}});
     await app.install(accepted,'',{frame,endpoint,clip,reply,lastClip:lastClip||p.lastClip});
-    const message='已更新 '+args.count+' 个文件 · '+p.last.scene+' · 第 '+p.ticks+' 步';
-    app.toast(message);app.log(message);
-    return {files:args.count,ticks:p.ticks,scene:p.last.scene,replayed:clip===lastClip,
-      ...(track?{file:track.file,source:track.source}:{})};
+    return refreshed(app,args,lastClip,clip,track);
   }catch(error){
     if(!(error instanceof Error))error=Error(String(error));
     error.info??={code:'resource_preview_failed'};
     throw error;
   }finally{
-    if(frame!==p.frame){
+    if(frame&&frame!==p.frame){
       try{endpoint?.stop();}catch(error){app.log(errorLabel(error),true);}finally{frame.remove();}
     }
     app.reloading=false;
     app.busy();
   }
+}
+
+function refreshed(app,args,lastClip,clip,track){
+  const p=app.player,message='已更新 '+args.count+' 个文件 · '+p.last.scene+' · 第 '+p.ticks+' 步';
+  app.toast(message);app.log(message);
+  return {files:args.count,ticks:p.ticks,scene:p.last.scene,replayed:clip===lastClip,
+    ...(track?{file:track.file,source:track.source}:{})};
 }

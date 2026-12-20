@@ -15,9 +15,17 @@ class SequenceEditor extends Lighting{
   editPlane=false;
   header=editorHead;
   tab='camera';
-  constructor(app,{file}){
+  static async prepare(app,options){
+    const sources={};
+    for(const basis of ['scene','live']){
+      const r=await sample(app.player.api,{...initial(app,basis),keys:[{at:0,environment:{},ocean:{}}]});
+      sources[basis]=r.sequence;
+    }
+    return {...options,sources};
+  }
+  constructor(app,{file,sources}){
     super(app);
-    this.openFile=file;
+    this.openFile=file;this.sources=sources;
     this.basis='scene';
     this.seq=new SequenceDraft(startKeys(this.camera));
     this.setup();
@@ -25,7 +33,7 @@ class SequenceEditor extends Lighting{
   setup(){
     this.optics?.reset();
     this.base=initial(this.app,this.basis);
-    const source=sample(this.player.api,{...this.base,keys:[{at:0,environment:{},ocean:{}}]}).sequence;
+    const source=this.sources[this.basis];
     this.initialOcean=!!(this.base.initial?this.base.initial.ocean:this.live.ocean);
     this.original={environment:source.environment,ocean:source.ocean};
     this.values=structuredClone(this.original);
@@ -148,21 +156,22 @@ class SequenceEditor extends Lighting{
     }
     if(on)this.message('单击可见的模型表面，将该处设为当前镜头的注视目标。');
   }
-  surfaceAt(e){
+  async surfaceAt(e){
     const r=this.frame.getBoundingClientRect(),{width,height}=this.s.document.files['game.json'];
     const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
     const before=this.frame.classList.contains('compare')&&x<+$('#lightWipe input').value/100;
     const sequence={...this.base,keys:this.seq.keys,at:before?this.seq.begin:this.seq.at};
     const clock=$('#seqClock');
-    const hit=this.player.api.control({op:'observe',hidden:this.hidden,sequence,point:[x*width,y*height],
+    const hit=await this.player.observe({op:'observe',hidden:this.hidden,sequence,point:[x*width,y*height],
       sequenceClock:clock.checked&&!clock.disabled});
     if(!hit.ok)throw Error(hit.errors?.join(' ')||'无法读取画面。');
     return hit.pick;
   }
-  targetAt(e){
+  async targetAt(e){
     try{
       if(this.stale()){this.guard();return;}
-      const hit=this.surfaceAt(e),point=hit?.surface?.world;
+      const {current,at}=this.seq,hit=await this.surfaceAt(e),point=hit?.surface?.world;
+      if(!this.desk.isConnected||current!==this.seq.current||at!==this.seq.at)return;
       if(!point)throw Error('没有命中可取点的模型表面。');
       this.setCamera({...this.camera,target:point});
       this.message('已对准 '+hit.id+' 表面 · 环绕将以该处为中心');
@@ -265,7 +274,11 @@ class SequenceEditor extends Lighting{
     this.capture('environment',{direction:this.values.environment.direction});
   }
   schedule(){
-    if(!this.refreshing)super.schedule();
+    if(this.refreshing)return;
+    // The cursor and undo state are local. They must remain responsive
+    // during a pending readback of an older native frame.
+    if(this.time&&this.desk.isConnected){this.time.update();this.pane.update();}
+    super.schedule();
   }
   syncSample(row){
     this.refreshing=true;
@@ -278,10 +291,11 @@ class SequenceEditor extends Lighting{
       this.readBack=false;
     }finally{this.refreshing=false;}
   }
-  draw(){
+  async draw(){
     if(!this.ready||!this.desk.isConnected||this.saving)return;
     if(this.stale()){this.guard();return;}
-    const {seq,pane}=this;
+    const {seq,pane}=this,{current,at}=seq;
+    const stale=()=>!this.desk.isConnected||!this.dialog.open||seq!==this.seq||seq.current!==current||at!==seq.at;
     this.time.update();
     pane.update();
     try{
@@ -297,10 +311,12 @@ class SequenceEditor extends Lighting{
         request.sequence.times=Array.from({length:n},(_,i)=>seq.begin+(seq.end-seq.begin)*i/40);
       }
       if(this.frame.classList.contains('compare')&&(this.reference!==seq.current||this.referenceClock!==request.sequenceClock)){
-        this.render({...request,sequence:{...this.base,keys:seq.keys,at:seq.begin}},this.before);
+        await this.render({...request,sequence:{...this.base,keys:seq.keys,at:seq.begin}},this.before);
+        if(stale())return;
         this.reference=seq.current;this.referenceClock=request.sequenceClock;
       }
-      const {sequence:row}=this.render(request,this.after);
+      const {sequence:row}=await this.render(request,this.after);
+      if(stale())return;
       if(this.readBack)this.syncSample(row);
       if(plot){
         this.plotted=seq.current;
@@ -328,7 +344,7 @@ class SequenceEditor extends Lighting{
   async commit(){
     if(this.saving||this.desk.inert)return;
     this.stopClock();
-    if(!this.draw()||this.apply.disabled)return;
+    if(!await this.draw()||this.apply.disabled||this.saving)return;
     const file=this.pendingFile=this.pane.destination,{keys}=this.seq;
     this.desk.inert=this.saving=this.apply.disabled=true;
     this.message('正在试载候选序列并重播原输入…');

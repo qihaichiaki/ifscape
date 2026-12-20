@@ -34,8 +34,8 @@ def register(command):
             p.add_argument(
                 "--target",
                 choices=("windows", "web"),
-                default="web",
-                help="Run an independent native Windows player or the embedded Web player",
+                default="windows",
+                help="Run an independent Windows player (default) or an embedded Web player",
             )
             p.add_argument("--hidden", action="store_true", help="Keep the Windows player hidden during automation")
             p.add_argument("-j", "--jobs", type=int)
@@ -46,7 +46,7 @@ def register(command):
             p.add_argument("--no-open", action="store_true")
             p.add_argument("--collaborate", action="store_true", help="Allow local CLI session discovery")
             p.add_argument("--feedback", metavar="REF", help="Open a feedback ID or an explicit packet after loading")
-            p.add_argument("--proposal", help="Load a trusted matching project copy beside --feedback")
+            p.add_argument("--proposal", help="Load a trusted project copy beside --feedback (requires --target web)")
         if action == "state":
             p.add_argument("--full", action="store_true")
         if action == "capture":

@@ -19,6 +19,23 @@ def exercise(page, run, game, reports):
     state = command(page, run, "step", {"frames": 10})
     pid = state["result"]["pid"]
     require(alive(pid) and inspect(run)["ticks"] == 10, "Native step did not advance the Windows player")
+    trial = run.op(
+        "input.sample",
+        {
+            "recording": {
+                "initial": [{"op": "key", "key": "W", "down": True}],
+                "steps": [{"op": "advance", "frames": 3}],
+            },
+            "image": True,
+            "at": 2,
+            "times": [0, 2],
+        },
+    )["result"]
+    require(
+        trial["preview"]["tick"] == 2 and all(s["held"]["W"] and not s["pressed"] for s in trial["samples"]),
+        "Initial held controls became new presses",
+    )
+    require(inspect(run)["ticks"] == 10 and page.locator("iframe").count() == 0, "Trial affected the original")
     initial = run.op("capture", {"view": "game"})["result"]
     png = base64.b64decode(initial["png"].split(",")[1], validate=True)
     require(initial["source"]["ticks"] == 10 and png_size(png) == (1280, 720), initial["source"])
@@ -85,7 +102,7 @@ def main():
     build, home = args.work / "windows", args.work / "home"
     home.mkdir()
     cli("build", game.path, "-p", "windows", "--dev", "--build-dir", build, "-j", args.jobs)
-    with server(game.path, home, build_dir=build, use_build=True, target="windows") as run, browser() as web:
+    with server(game.path, home, build_dir=build, use_build=True, target=None) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             pid = exercise(page, run, game, args.reports)

@@ -191,7 +191,7 @@ export function bindPanel(t){
       try{await navigator.clipboard.writeText(input.value);b.textContent='已复制';}
       catch{input.select();b.textContent='按 Ctrl + C 复制';}
     }else if(b.id==='adoptMotion'){t.mode='source';t.fields('clips');}
-    else if(b.id==='shiftOrigin'){t.draw();if(t.lastPose)t.resetSettings(t.mode,t.lastPose.pose);}
+    else if(b.id==='shiftOrigin'){await t.draw();if(t.lastPose)t.resetSettings(t.mode,t.lastPose.pose);}
     else if(b.dataset.base)t.resetSettings(b.dataset.base);
   };
 }

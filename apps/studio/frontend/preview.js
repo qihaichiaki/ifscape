@@ -150,6 +150,7 @@ export class Preview {
     this.render();
   }
   summary(){
+    if(this.app.player.native)return {state:'external',target:'windows',fps:null,intervalMs:null,stepsPerSecond:null};
     this.refresh();
     return this.data;
   }
@@ -209,6 +210,11 @@ export class Preview {
     $('#previewNotice').classList.toggle('error',error);
   }
   render(){
+    if(this.app.player.native){
+      const hint=$('#previewLine');
+      if(hint)hint.textContent='Windows 播放器使用独立窗口。此处只统计工作台耗时。';
+      return;
+    }
     const d=this.data;
     if(!d)return;
     const live=d.state==='running',cap=this.cap?'上限 '+this.cap:'自动';

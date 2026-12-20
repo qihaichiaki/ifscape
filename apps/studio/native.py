@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import uuid
 
 from toolchain.build.build import sha256
 from toolchain.build.identity import digest
@@ -36,6 +37,7 @@ class NativeHost:
         self.work = self.player = self.content = self.source = None
         self.entry = self.candidate = None
         self.epoch = 0
+        self.trials = {}
 
     def prepare(self, source):
         if self.work and self.source == source.binary:
@@ -78,15 +80,36 @@ class NativeHost:
             copy(source.binary / "data" / name, self.data / name)
         self.source = source.binary
 
+    def launch(self):
+        self.epoch += 1
+        folder = self.binary.parent / f"run-{self.epoch}"
+        env = {**os.environ, "IFSCAPE_HOME": str(self.binary.parent)}
+        player = WindowsPlayer.launch(self.executable, folder, hidden=True, paused=True, env=env)
+        try:
+            player.ready()
+            return player
+        except Problem as error:
+            player.close()
+            messages = error.details.get("errors")
+            if messages:
+                raise Problem(error.code, "\n".join(messages), **error.details) from error
+            raise
+        except Exception:
+            player.close()
+            raise
+
     def stop(self):
+        for token in list(self.trials):
+            try:
+                self.trials.pop(token).close()
+            except (OSError, Problem):
+                pass
         process, self.player = self.player, None
         if process:
             return process.close()
 
     def close(self):
-        if self.candidate:
-            self.candidate.close()
-            self.candidate = None
+        self.discard_candidate()
         try:
             self.stop()
         except (OSError, Problem):
@@ -109,12 +132,8 @@ class NativeHost:
         # The embedded F8 panel must never claim that an unsaved draft has
         # the same source identity as the original scene on disk.
         write_json(self.data / "engine/playtest.json", versions)
-        self.epoch += 1
-        folder = self.binary.parent / f"run-{self.epoch}"
-        env = {**os.environ, "IFSCAPE_HOME": str(self.binary.parent)}
-        self.player = WindowsPlayer.launch(self.executable, folder, hidden=True, paused=True, env=env)
+        self.player = self.launch()
         try:
-            self.player.ready()
             if recording is None and (doc.scene != source.project.game["scene"] or self.s.editor_arrival):
                 recording = {
                     "scene": doc.scene,
@@ -177,6 +196,47 @@ class NativeHost:
     def seek(self, recording):
         return self.picture(checked(self.player.session("seek", recording=self.validate(recording))))
 
+    def drive(self, rows):
+        steps = self.validate({"steps": rows})["steps"]
+        require(all(row["op"] not in ("tap", "step") for row in steps), "只能驱动输入。", "unsupported_input")
+        return [{**row, "op": "step"} if row["op"] == "advance" else row for row in steps]
+
+    def trial(self, request):
+        """Allow only replay and observation on a separate, never shown player."""
+        action = request.get("action")
+        if action == "open":
+            require(len(self.trials) < 2, "请先结束其他独立试播。", "viewport_busy")
+            token = uuid.uuid4().hex
+            self.trials[token] = self.launch()
+            return {"token": token}
+        token = request.get("token")
+        require(isinstance(token, str) and token in self.trials, "独立试播已结束。", "stopped")
+        player = self.trials[token]
+        if action == "close":
+            return {"released": self.trials.pop(token).close()}
+        if action == "seek":
+            replay = self.validate(request.get("recording"))
+            return checked(player.session("seek", recording=replay))
+        if action == "primeInput":
+            recording = request.get("recording")
+            require(
+                isinstance(recording, dict) and isinstance(recording.get("initial"), list),
+                "缺少片段初始控制。",
+                "invalid_input",
+            )
+            return checked(player.session("primeInput", recording=recording))
+        if action == "observe":
+            query = request.get("query")
+            require(isinstance(query, dict), "缺少观察参数。")
+            return checked(player.session("observe", query=query))
+        if action == "move":
+            steps = self.drive(request.get("steps"))
+            result = checked(player.request({"steps": steps, "trackSessions": True}))
+            if request.get("image"):
+                result["image"] = checked(player.session("observe", query={}))["image"]
+            return result
+        raise Problem("unknown_operation", "不支持的独立试播操作。")
+
     def rebuild(self, script):
         # Checkpoints are replayed separately. No scene, device, recording
         # cursor or live input is transferred back into the interactive host.
@@ -185,10 +245,66 @@ class NativeHost:
         with tempfile.TemporaryDirectory(prefix="review-", dir=self.binary.parent) as folder:
             return checked(_native(self.executable, replay, Path(folder), True, 90))
 
+    def discard_candidate(self):
+        if self.candidate:
+            self.candidate.close()
+            self.candidate = None
+
+    def preview_candidate(self, request):
+        source = self.s.pending_resources
+        require(
+            source and source.key == request.get("key") and source.revision == self.s.revision,
+            "候选资源已过期。",
+            "stale_resources",
+        )
+        self.discard_candidate()
+        host = NativeHost(self.s)
+        try:
+            result = host.mount(source, request.get("recording"))
+            require(
+                result["session"]["ticks"] == request["recording"]["recordedTicks"],
+                "更新后的试玩未能重播至原步数。",
+                "replay_failed",
+            )
+            if source.candidate:
+                require(
+                    result["session"]["scene"] == source.doc.scene, "重播切换了场景，请回到开局再保存。", "wrong_scene"
+                )
+                track = source.candidate.command
+                if source.candidate.kind == "input":
+                    host.observe({"inputTrack": {"recording": track["recording"]}})
+                else:
+                    scene = source.doc.docs[source.doc.scene]
+                    initial = {k: scene[k] for k in ("camera3d", "environment", "ocean") if k in scene}
+                    host.observe({"sequence": {"initial": initial, "keys": track["keys"]}, "image": False})
+        except Problem as error:
+            host.close()
+            if error.code in ("player_error", "stopped"):
+                raise Problem("resource_preview_failed", str(error), **error.details) from error
+            raise
+        except Exception:
+            host.close()
+            raise
+        self.candidate = host
+        return {"session": result["session"]}
+
+    def accept_candidate(self, key):
+        pending = self.s.pending_resources
+        require(
+            self.candidate and self.candidate.source == pending.binary and self.candidate.player.running(),
+            "原生候选玩家未就绪。",
+            "stale_resources",
+        )
+        pending.accept(self.s, key)
+        self.s.native, self.candidate = self.candidate, None
+        self.close()
+
     def command(self, request):
         kind = request.get("kind")
         if kind == "status":
             return {"status": self.status()}
+        if kind == "prepare":
+            return self.preview_candidate(request)
         if kind == "mount":
             if (
                 self.player
@@ -207,6 +323,8 @@ class NativeHost:
         require(self.content == self.s.doc.content, "玩家尚未载入当前草稿。", "preview_pending")
         if kind == "observe":
             return self.observe(request.get("query"))
+        if kind == "trial":
+            return self.trial(request)
         if kind == "rebuild":
             return self.rebuild(request.get("script"))
         if kind == "play":
@@ -227,9 +345,7 @@ class NativeHost:
                 require(type(frames) is int and 1 <= frames <= 216000, "请检查步数。")
                 steps = [{"op": "step", "frames": frames}]
             else:
-                rows = self.validate({"steps": request.get("steps")})["steps"]
-                require(all(row["op"] not in ("tap", "step") for row in rows), "只能驱动输入。", "unsupported_input")
-                steps = [{**row, "op": "step"} if row["op"] == "advance" else row for row in rows]
+                steps = self.drive(request.get("steps"))
             checked(self.player.session("hold", closePanel=True))
             checked(self.player.request({"steps": steps}))
             return self.hold()

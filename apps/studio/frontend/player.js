@@ -248,6 +248,13 @@ export class Player {
     if(!this.canvas||!this.last)return;
     this.observer.render();
   }
+  observe(query){return this.api.control(query);}
+  draw(query,canvas,crop=[0,0]){
+    const reply=this.observe(query);
+    if(!reply.ok)throw Error(reply.errors?.join(' ')||'无法预览，请检查参数。');
+    canvas.getContext('2d',{alpha:false}).drawImage(this.canvas,...crop);
+    return reply;
+  }
   replay(clip,quiet=false,mounted=false,draw=true){
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();

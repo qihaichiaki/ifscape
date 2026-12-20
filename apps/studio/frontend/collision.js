@@ -187,12 +187,14 @@ class CollisionDesk extends Trial{
     }
     return request;
   }
-  render(request,canvas){
+  async render(request,canvas){
     // Reuse the actual GL color buffer while dragging. No new readback or
     // simulation until the camera or the previewed transforms change.
     if(this.underCamera!==this.camera){
-      super.render(request,this.backdrop);
-      this.underCamera=this.camera;
+      const {camera,solo,follow}=this;
+      await super.render(request,this.backdrop);
+      if(!this.desk.isConnected||this.camera!==camera||solo!==this.solo||follow!==this.follow)return;
+      this.underCamera=camera;
     }
     const g=new Guides(this.player.observer,canvas);
     g.viewpoint(this.camera,canvas.width/(this.frame.clientWidth||canvas.width));
@@ -272,11 +274,11 @@ class CollisionDesk extends Trial{
     }
   }
   histogram(){}
-  pickAt(e){
+  async pickAt(e){
     const row=this.primary;
     if(!this.single||!row.draft)return;
     try{
-      const p=this.pickSamples(e)()?.surface?.world;
+      const p=(await this.pickSamples(e)())?.surface?.world;
       if(!p)throw Error('请点选模型表面。');
       const entity=this.entity(row),delta=sub(sub(p,entity.position),entity.body3d.offset);
       this.writeBody(row,{localOffset:round(inverseVec(rotation(entity.rotation),delta))});

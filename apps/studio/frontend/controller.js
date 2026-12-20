@@ -17,7 +17,7 @@ export async function showController(app,file=''){
     p.observer.exitFlight();p.observer.cancelPlace();
     await p.observer.finishView();
     await app.queue;
-    if(app.review.active)app.review.pause();else p.operate('pause');
+    if(app.review.active)app.review.pause();else if(!p.native||p.playing||p.stopped)await p.operate('pause');
     if(app.state.content!==p.content)throw Error('请等待当前草稿完成预览。');
     const desk=new ControllerDesk(app);
     desk.open(file);
@@ -156,7 +156,8 @@ class ControllerDesk{
       if(!Array.isArray(data)&&!Array.isArray(data?.steps))throw Error('需要输入指令数组，或含 steps 的录制文件。');
       const recording=Array.isArray(data)?data:{initial:data.initial,steps:data.steps};
       if(count(recording)>commandLimit)throw Error('请输入最多 8192 条指令。');
-      sampleInput(this.p.api,recording);
+      await sampleInput(this.p.api,recording);
+      if(this.guard())return;
       this.upload={name:file.name,recording};
       this.choices();
       await this.choose('upload');
@@ -187,11 +188,12 @@ class ControllerDesk{
         }
         if(this.guard())return;
         const {recording}=entry;
-        const {duration}=sampleInput(this.p.api,recording,{},this.p);
+        const {duration}=await sampleInput(this.p.api,recording,{},this.p);
         start=0;end=duration;
         Object.assign(source,{min:0,max:duration,recording});
       }
-      this.load(source,start,end);
+      await this.load(source,start,end);
+      if(this.guard())return;
       this.select.value=key;
       this.name.value=source.file?leaf(source.file):key==='last'?this.cached.name:this.availableName();
       this.availability();
@@ -204,12 +206,13 @@ class ControllerDesk{
       this.loading=false;this.desk.inert=false;
     }
   }
-  load(source,start,end,cursor=0){
+  async load(source,start,end,cursor=0){
     const {min,max,room}=source;
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<min||end>max||start>=end)
       throw Error('请选择 '+min+' 到 '+max+' 之间的非空区间。');
-    const {recording}=room?roomSlice(this.p,this.sourceEvents,room,start,end):
-      sampleInput(this.p.api,source.recording,{start,end},this.p);
+    const {recording}=room?await roomSlice(this.p,this.sourceEvents,room,start,end):
+      await sampleInput(this.p.api,source.recording,{start,end},this.p);
+    if(this.guard())return;
     this.original=!!room&&(this.source!==source||this.original);
     this.source=source;
     this.cut=recording;
@@ -231,16 +234,23 @@ class ControllerDesk{
     this.availability();
     this.seek(clamp(cursor,0,this.duration));
   }
-  trim(start,end,cursor=this.start+this.tick-start){
+  async trim(start,end,cursor=this.start+this.tick-start){
+    if(this.loading||this.saving)return;
     this.pause();
+    const focused=this.desk.contains(document.activeElement)?document.activeElement:null;
     try{
       if(!this.source||this.guard())return;
-      this.load(this.source,start,end,cursor);
+      this.loading=this.desk.inert=true;
+      await this.load(this.source,start,end,cursor);
+      if(this.guard())return;
       this.notice('已截取原第 '+start+' 步之后至第 '+end+' 步。原件未变。');
       return true;
     }catch(error){
       this.rail.refresh();
       this.notice(errorLabel(error),true);
+    }finally{
+      this.loading=this.desk.inert=false;
+      if(focused?.isConnected)focused.focus({preventScroll:true});
     }
   }
   mode(){
@@ -305,11 +315,12 @@ class ControllerDesk{
     if(!this.working)this.paint();
   }
   plot(){graph(this.graph,this.sliced,this.tick,this.duration);}
-  sample(tick){
+  async sample(tick){
     if(!this.cache.has(tick)){
       const length=this.playing?Math.min(24,this.duration-tick+1):1;
       const times=Array.from({length},(_,i)=>tick+i);
-      const {samples}=sampleInput(this.p.api,this.cut,{times},this.p);
+      const {cache}=this,{samples}=await sampleInput(this.p.api,this.cut,{times},this.p);
+      if(this.cache!==cache)return;
       if(this.cache.size>100)this.cache.clear();
       for(const row of samples)this.cache.set(row.frame,row);
     }
@@ -324,12 +335,13 @@ class ControllerDesk{
       }
       while(!this.guard()&&!this.saving){
         const {ticket,tick}=this;
-        const snapshot=this.sample(tick);
+        const snapshot=await this.sample(tick);
+        if(ticket!==this.ticket||!snapshot||this.guard()||this.saving)continue;
         inspector(snapshot);nearby(this.sliced,tick);
         const source=this.original?this.clip:this.cut;
         const state=await this.viewer.seek(source,this.original?this.start+tick:tick,
           ()=>this.ticket===ticket,(pos,end)=>this.notice('正在还原开局输入　'+pos+' / '+end));
-        if(!state||ticket!==this.ticket)continue;
+        if(!state||ticket!==this.ticket||this.guard()||this.saving)continue;
         const canvas=this.canvas,view=this.viewer.canvas;
         if(canvas.width!==view.width||canvas.height!==view.height){canvas.width=view.width;canvas.height=view.height;}
         canvas.getContext('2d',{alpha:false}).drawImage(view,0,0);
@@ -398,7 +410,7 @@ class ControllerDesk{
     }
   }
   async save(){
-    if(this.apply.disabled||this.saving||this.guard())return;
+    if(this.apply.disabled||this.saving||this.loading||this.guard())return;
     this.pause();
     const file=this.destination,replace=this.source.file===file;
     if(replace&&!this.armed){
@@ -409,6 +421,7 @@ class ControllerDesk{
     this.pendingFile=file;this.saving=true;this.dialog.inert=true;
     this.notice('正在试载并核对原输入…');
     this.viewer.close();
+    let published=false;
     try{
       const expected={scene:this.anchor.scene,generation:this.anchor.generation,ticks:this.p.ticks};
       const request={file,source:replace?this.source.digest:null,recording:this.cut,stamp:this.s.stamp,...expected};
@@ -425,16 +438,21 @@ class ControllerDesk{
       this.source={file,key:file,min:0,max:this.duration,digest:result.result.source,recording:this.cut};
       this.start=0;this.end=this.duration;
       this.choices();this.select.value=file;
-      this.notice('已保存 '+file+'。输入轨道已随新工程资源载入。');
+      published=true;
     }finally{
-      this.dialog.inert=this.saving=false;this.pendingFile=null;this.disarm();
-      if(this.desk.isConnected){
-        this.viewer=new ControllerPlayer(this.app);
-        if(!this.guard()){
-          this.load(this.source,this.start,this.end,this.tick);
-          this.availability();
+      this.saving=false;this.pendingFile=null;this.disarm();
+      try{
+        if(this.desk.isConnected){
+          this.viewer=new ControllerPlayer(this.app);
+          if(!this.guard()){
+            await this.load(this.source,this.start,this.end,this.tick);
+            if(this.guard())return;
+            this.availability();
+            if(published)this.notice('已保存 '+file+'。输入轨道已随新工程资源载入。');
+          }
         }
-      }
+      }catch(error){this.notice((published?'已保存，但无法试播。':'')+errorLabel(error),true);}
+      finally{this.dialog.inert=false;}
     }
   }
   close(){

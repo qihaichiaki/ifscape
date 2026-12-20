@@ -56,11 +56,11 @@ export class Scenes{
     const {player,review}=this.app;
     player.observer.exitFlight();
     if(review.active)review.pause();
-    else if(player.api&&player.playing)player.operate('pause');
+    else if(player.api&&player.playing)return player.operate('pause');
   }
   async picker(path){
     const app=this.app,s=app.state;
-    this.pause();
+    await this.pause();
     await this.ready();
     app.modal('场景　·　'+s.scenes.length,`<div class="scene-picker">
       <div class="filter"><label>${icon('search')}<input type="search" id="sceneSearch" autocomplete="off" placeholder="筛选路径　·　↑ ↓ 浏览　Enter 打开"></label></div>
@@ -168,7 +168,7 @@ export class Scenes{
   async open(scene,follow=false,arrival){
     const app=this.app,{state:s,review:r,player:p}=app;
     if(!s.scenes.includes(scene))return app.toast('现场未对应到工程内的场景。',true);
-    this.pause();
+    await this.pause();
     if(!await this.ready())return app.toast('现场已切换，请重新选择。',true);
     if(s.dirty){
       app.modal('请先保存当前修改',`<p class="wrap">${esc(s.editorScene)} 还有 ${s.changes.length} 项修改。保存或放弃后，可以打开另一个场景。</p>`,
@@ -204,7 +204,7 @@ export class Scenes{
       if(s.dirty){r.pause();r.seek(0);return;}
       await this.open(s.editorScene,false,s.editorArrival);
     }else{
-      p.operate('stop');
+      await p.operate('stop');
       this.app.syncSoon();
     }
   }
@@ -213,8 +213,8 @@ export class Scenes{
     if(app.review.active)return app.toast('请先结束回看。');
     try{
       await app.op('view',{mode:'game'});
-      app.player.replay({scene:s.entryScene,seed:s.document.files['game.json'].seed??1,steps:[],recordedTicks:0});
-      app.player.operate('play');
+      await app.player.replay({scene:s.entryScene,seed:s.document.files['game.json'].seed??1,steps:[],recordedTicks:0});
+      await app.player.operate('play');
     }catch(e){app.error(e);}
   }
 }

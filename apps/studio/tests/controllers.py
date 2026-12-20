@@ -5,9 +5,9 @@ import base64
 import json
 from pathlib import Path
 
-from browser import ROOT, browser, page_for, require, server, shot, write_json
+from browser import ROOT, before_resource_accept, browser, page_for, require, server, shot, write_json
 from editing import command, drag, inspect, press
-from fixtures import build_web
+from fixtures import build_player
 from apps.studio.examples import copy_game
 from toolchain.build.identity import digest
 
@@ -136,7 +136,9 @@ def open_desk(page):
 def close_desk(page):
     page.keyboard.press("Escape")
     page.wait_for_selector("#modal", state="hidden")
-    page.wait_for_function("()=>document.querySelectorAll('iframe').length===1")
+    page.wait_for_function(
+        "()=>document.querySelectorAll('iframe').length===(document.querySelector('#studio').dataset.target==='web'?1:0)"
+    )
 
 
 def frame(page, tick, original=True):
@@ -145,9 +147,11 @@ def frame(page, tick, original=True):
 
 
 def number(page, selector, value):
+    page.wait_for_selector(".controller-desk:not([inert])")
     field = page.locator(selector)
     field.fill(str(value))
     field.press("Enter")
+    page.wait_for_selector(".controller-desk:not([inert])")
 
 
 def verify_rooms(page, run):
@@ -186,7 +190,18 @@ def verify_cut(run, reports):
     cut = clip.pop("recording")
     require(clip == summary and clip["duration"] == 22, summary)
     original = query(run, "sample", recording=STEPS, start=12, end=34)
-    require(original["recording"] == cut and original["duration"] == 45, "CLI cut differs from the recorder")
+    require(original["duration"] == 45, original)
+    # The native input device reports pointer movement separately from the
+    # wheel and serializes actual float axis values. Compare every sampled
+    # edge and analog value as well as the exact slice of this host's trace.
+    recorded = query(run, "sample", recording=before["trace"]["steps"], start=12, end=34)
+    require(recorded["recording"] == cut, "CLI cut differs from the recorder")
+    times = list(range(23))
+    require(
+        query(run, "sample", recording=original["recording"], times=times)["samples"]
+        == query(run, "sample", recording=cut, times=times)["samples"],
+        "Input changed during capture",
+    )
     data = query(run, "sample", recording=cut, times=[0, 1, 12, 13, 19, 22], image=True, at=1)
     zero, first, held, release, clear, last = data["samples"]
     require(
@@ -264,8 +279,10 @@ def verify_review(page, run, cut, reports):
     graph.press("Shift+ArrowLeft")
     frame(page, 1, False)
     graph.press("i")
+    page.wait_for_selector(".controller-desk:not([inert])")
     require(page.input_value("#inputStart") == "13", "The in shortcut missed the cursor")
     graph.press("Control+z")
+    page.wait_for_selector(".controller-desk:not([inert])")
     require(page.input_value("#inputStart") == "12" and page.input_value("#inputAt") == "1", "Undo lost cursor")
     graph.press("Space")
     frame(page, 22, False)
@@ -307,7 +324,7 @@ def verify_save(page, run, game, cut, reports):
             stream.write(untouched)
         route.continue_()
 
-    page.route("**/reload/**/game/game.data", collide, times=1)
+    before_resource_accept(page, collide)
     page.click("#inputApply")
     page.wait_for_selector("#inputStatus.error", timeout=45000)
     require((game.path / NEW).read_bytes() == untouched and run.state()["stamp"] == before["stamp"], "Creation race")
@@ -320,7 +337,7 @@ def verify_save(page, run, game, cut, reports):
         and state["content"] == before["content"]
         and state["ticks"] == 45
         and state["runtime"]["state"] == before["runtime"]["state"]
-        and state["trace"]["steps"] == STEPS,
+        and state["trace"]["steps"] == before["trace"]["steps"],
         "Saving changed the draft or lost gameplay",
     )
     page.select_option("#inputSource", LIVE)
@@ -336,6 +353,7 @@ def verify_save(page, run, game, cut, reports):
     require(page.inner_text("#inputApply") == "确定更新" and (game.path / LIVE).read_bytes() == raw, "No confirmation")
     number(page, "#inputAt", 1)
     page.click("#inputIn")
+    page.wait_for_selector(".controller-desk:not([inert])")
     require(page.inner_text("#inputApply") == "更新轨道", "A different cut retained the confirmation")
     page.click("#inputApply")
     save(page, LIVE)
@@ -355,7 +373,7 @@ def verify_save(page, run, game, cut, reports):
         (game.path / LIVE).write_bytes(prior + b"\n")
         route.continue_()
 
-    page.route("**/reload/**/game/game.data", conflict, times=1)
+    before_resource_accept(page, conflict)
     number(page, "#inputEnd", 7)
     page.click("#inputApply")
     page.click("#inputApply")
@@ -392,6 +410,7 @@ def verify_save(page, run, game, cut, reports):
 
 def verify_handles(page):
     def expect(start, end):
+        page.wait_for_selector(".controller-desk:not([inert])")
         found = (page.input_value("#inputStart"), page.input_value("#inputEnd"))
         require(found == (str(start), str(end)), (found, start, end))
 
@@ -417,6 +436,7 @@ def verify_handles(page):
     expect(25, 26)
     require(page.locator("#inputRedo").is_disabled(), "Discarded branch was still redoable")
     page.locator("#inputLeft").press("Home")
+    expect(0, 26)
     page.locator("#inputRight").press("End")
     expect(0, 45)
 
@@ -488,14 +508,15 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--target", choices=("web", "windows"), default="web")
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    build = build_web(game, args.work, jobs=args.jobs)
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
-    with server(game.path, home, use_build=True, build_dir=build) as run, browser() as web:
+    with server(game.path, home, target=args.target, use_build=True, build_dir=build) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)
