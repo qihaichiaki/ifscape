@@ -450,7 +450,8 @@ def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log
         if checkpoint and platform == "windows":
             from toolchain.build.retry import remember
 
-            error.compiler_retry = remember(error, directory, *checkpoint)
+            dxc = prepared[0].get("IFSCAPE_DXC") if prepared else None
+            error.compiler_retry = remember(error, directory, *checkpoint, dxc=dxc)
         raise
     elapsed = round((time.perf_counter() - start) * 1000, 2)
     changed = [name for name, key in ninja_outputs(directory).items() if before.get(name) != key]
@@ -611,7 +612,7 @@ def build_project(project, build, platform, *, jobs=None, tests=False, clean=Fal
             if getattr(exc, "compiler_retry", False):
                 retry = {
                     "compilerRetry": True,
-                    "remedy": "请修复 C++ 编译错误后直接重试。保留现有构建目录可复用已完成的编译结果。",
+                    "remedy": "请修复源码或着色器编译错误后直接重试。保留现有构建目录可复用已完成的编译结果。",
                 }
             raise Problem("build_failed", str(exc), log=detail, **retry) from exc
 
