@@ -10,9 +10,11 @@ from unittest.mock import patch
 
 from tests.cli.test_dcc import model
 from tests.cli.test_fbx import binary
+from tests.support.workspace import isolated_home
 from toolchain.assets import art, blender, fbx_batch
+from toolchain.assets.relocate import Plan
 from toolchain.build.content import sha256
-from toolchain.projects.project import Problem, read_object, scratch_dir, write_json
+from toolchain.projects.project import Problem, Project, read_object, scratch_dir, write_json
 
 
 class Batch(unittest.TestCase):
@@ -39,7 +41,9 @@ class Batch(unittest.TestCase):
     def populate(self, names):
         write_json(self.index, {"imports": [name + ".json" for name in names]})
         for name in names:
-            write_json(self.folder / (name + ".json"), {"source": name + ".fbx", "output": f"assets/{name}.glb"})
+            write_json(
+                self.folder / (name + ".json"), {"source": Path(name).name + ".fbx", "output": f"assets/{name}.glb"}
+            )
             (self.folder / (name + ".fbx")).write_bytes(binary())
 
     def fake(self, binary_path, folder, job):
@@ -80,6 +84,89 @@ class Batch(unittest.TestCase):
         stamp = original.stat().st_mtime_ns
         original.write_bytes(binary(marker="revision"))
         os.utime(original, ns=(stamp, stamp))
+
+    def move_fixture(self):
+        workspace = self.home / "author"
+        isolated_home(workspace)
+        os.environ["IFSCAPE_HOME"] = str(workspace)
+        script = self.game / "assets/scripts/main.lua"
+        script.parent.mkdir(parents=True)
+        script.write_text("return {}\n", encoding="utf-8")
+        scene = "scenes/main.json"
+        write_json(
+            self.game / "game.json",
+            dict(id="handoff", title="交接", width=640, height=360, scene=scene, script="assets/scripts/main.lua"),
+        )
+        write_json(
+            self.game / scene, {"name": "main", "entities": [{"id": "first", "mesh": {"model": "assets/角色/一.glb"}}]}
+        )
+        self.populate(["角色/一", "角色/二"])
+        self.call("--reimport")
+        return Project.load(str(self.game))
+
+    def test_move_updates_portable_paths_in_one_lock_and_undo_restores_all_bytes(self):
+        project = self.move_fixture()
+        before = {name: row[0] for name, row in self.snapshot().items()}
+        plan = Plan(project, "assets/角色", "assets/models/cast")
+        self.assertFalse(plan.blocked)
+        rows = plan.edits["art/imports.lock.json"]
+        self.assertEqual([row["kind"] for row in rows].count("fbxLock"), 1)
+        self.assertIn("/entries/角色~1一.json/inputs/recipe", {row["at"] for row in rows})
+        saved = plan.apply(plan.hash)
+        self.assertEqual(
+            read_object(self.game / "scenes/main.json")["entities"][0]["mesh"]["model"], "assets/models/cast/一.glb"
+        )
+        clone = self.home / "另一份"
+        shutil.copytree(self.game, clone)
+        current = self.call("--reimport", file=clone / "art/imports.json")
+        self.assertEqual(current["summary"]["current"], 2)
+        self.assertEqual(self.process.call_count, 1)
+        undo = Plan(Project.load(str(self.game)), undo=saved["receipt"])
+        undo.apply(undo.hash)
+        self.assertEqual(before, {name: row[0] for name, row in self.snapshot().items()})
+
+    def test_move_preserves_a_dirty_source_and_reimports_only_the_new_target(self):
+        project = self.move_fixture()
+        self.change("角色/一")
+        old, new = "assets/角色/一.glb", "assets/models/主角.glb"
+        plan = Plan(project, old, new)
+        plan.apply(plan.hash)
+        self.assertEqual(self.call("--status")["changes"][0]["changes"], ["source"])
+        previous = sha256(self.game / new)
+        self.assertEqual(self.call("--reimport")["summary"]["current"], 1)
+        self.assertNotEqual(sha256(self.game / new), previous)
+        self.assertFalse((self.game / old).exists())
+
+    def test_move_rejects_untracked_or_modified_actors_and_custom_lookalikes(self):
+        project = self.move_fixture()
+        old, new = "assets/角色/一.glb", "assets/models/主角.glb"
+        recipe = self.folder / "角色/一.json"
+        for file, data in (
+            (self.lock, None),
+            (self.lock, read_object(self.lock) | {"digest": "0" * 64}),
+            (self.index, {"imports": ["角色/二.json"]}),
+            (recipe, read_object(recipe) | {"copyright": "edited"}),
+            (self.game / old, model(endpoint=1)),
+            (self.folder / "custom.json", {"output": old}),
+        ):
+            with self.subTest(file=file, missing=data is None):
+                saved = file.read_bytes() if file.exists() else None
+                if data is None:
+                    file.unlink()
+                elif isinstance(data, bytes):
+                    file.write_bytes(data)
+                else:
+                    write_json(file, data)
+                before = self.snapshot()
+                plan = Plan(project, old, new)
+                self.assertTrue(plan.blocked)
+                with self.assertRaises(Problem):
+                    plan.apply(plan.hash)
+                self.assertEqual(before, self.snapshot())
+                if saved is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(saved)
 
     def test_incremental_handoff_preserves_inputs_and_unchanged_outputs(self):
         before = self.snapshot()

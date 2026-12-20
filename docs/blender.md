@@ -118,6 +118,8 @@ if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw 
 
 把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
 
+已登记的模型可以用 [asset move](asset-audit.md) 移到 `assets/` 下的新位置。预演会列出配方、锁文件和场景中需要修改的字段。提交后请用**清单**运行 `--status`，单件配方的本机记录仍属于旧路径。若移动前已改过 FBX 或贴图，重导仍会检测到这些变化，只更新新路径的结果。源文件、授权和 `art/` 中的动作库留在原处。单件导入需要先加入清单并完成一次 `--reimport` 才能这样移动。
+
 - 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容，无法核对 Blender 版本或重导。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
 - `stale` 表示需要生成、更新或登记文件。`summary` 统计整份清单，`changes` 最多列 24 条，`changedTextures` 最多列 12 个贴图名。指定 Blender 后，`--reimport` 仅转换缺失和过期项。同一进程最多处理 16 件，按源文件和图片估算分组，每组约 192 MiB，单件超出时独立处理。`blenderRuns` 给出实际启动次数。
 - `blocked` 表示目标被改过或无法确认归属。先核查 `modified` 或 `untracked` 项，再改用新路径，或备份后在**单件配方**上用 `--replace` 确认旧摘要，最后更新整份清单。移出清单的配方列在 `detached`，已生成的文件仍保留。

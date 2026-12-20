@@ -49,6 +49,15 @@ def _values(document):
             yield path, node
 
 
+def _prefab_kind(document, at, target):
+    if at in ("/properties/locomotion/graph", "/properties/locomotion/ragdoll"):
+        config = document["properties"]["locomotion"]
+        suffix = "." + at.rpartition("/")[2] + ".json"
+        if config.get("schema") == "ifscape.locomotion/1" and target.endswith(suffix):
+            return "locomotion"
+    return "prefab"
+
+
 class Dependencies:
     def __init__(self, project: Project, *, inputs=None):
         self.project = project
@@ -126,7 +135,7 @@ class Dependencies:
                             elif name.endswith(".sound.json"):
                                 kind = "soundBank"
                             elif name.endswith(".prefab.json"):
-                                kind = "prefab"
+                                kind = _prefab_kind(doc, at, target)
                             else:
                                 kind = "data"
                             self._add(name, at, target, kind)
