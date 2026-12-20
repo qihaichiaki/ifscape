@@ -294,7 +294,12 @@ class NativeHost:
             return self.player.preview(action, (config["width"], config["height"]), **params)
         return self.player.session(action, **params)
 
-    def remount(self, source, preview, raw):
+    def entities(self, base):
+        if base is not None and not self.shown and self.player.supports_preview("entityDelta"):
+            return {"entityBase": base}
+        return {}
+
+    def remount(self, source, preview, raw, entity_base=None):
         # Preserve both sides of the transaction. C++ owns the old world
         # while we own the bytes that future seeks and F8 must read.
         files = [self.data / name for name in (*preview, "engine/playtest.json")]
@@ -306,7 +311,12 @@ class NativeHost:
             self.stage(source, preview)
             try:
                 reply = self.session_frame(
-                    "remount", raw, scene=source.doc.scene, arrival=self.s.editor_arrival, image=True
+                    "remount",
+                    raw,
+                    scene=source.doc.scene,
+                    arrival=self.s.editor_arrival,
+                    image=True,
+                    **self.entities(entity_base),
                 )
             except (OSError, Problem):
                 # The request may have reached the live process. Retire it
@@ -328,12 +338,12 @@ class NativeHost:
                 raise
             raise
 
-    def mount(self, source, recording=None, *, raw=False):
+    def mount(self, source, recording=None, *, raw=False, entity_base=None):
         self.prepare(source)
         doc = source.doc
         preview = doc.preview()
         if self.can_remount(source, recording):
-            reply = self.remount(source, preview, raw)
+            reply = self.remount(source, preview, raw, entity_base)
             if reply is not None:
                 self.content = doc.content
                 self.entry = doc.scene, self.s.editor_arrival
@@ -356,7 +366,7 @@ class NativeHost:
                     "arrival": self.s.editor_arrival,
                     "steps": [],
                 }
-            reply = self.seek(recording) if recording is not None else self.hold()
+            reply = self.seek(recording) if recording is not None else self.hold(entity_base=entity_base)
             self.content = doc.content
             self.entry = doc.scene, self.s.editor_arrival
             return reply
@@ -395,8 +405,18 @@ class NativeHost:
         )
         return {**reply, "image": view["image"], "pid": self.player.pid}
 
-    def hold(self, *, close_panel=False):
-        return self.picture(checked(self.player.session("hold", closePanel=close_panel)))
+    def hold(self, *, close_panel=False, entity_base=None):
+        return self.picture(checked(self.player.session("hold", closePanel=close_panel, **self.entities(entity_base))))
+
+    def full_snapshot(self, expected):
+        """Recover a lost delta by inspecting the same paused world. Never repeat a mount."""
+        frame = checked(self.player.request({"op": "inspect"}))["final"]
+        require(
+            frame.get("paused") is True and all(frame[k] == expected[k] for k in ("frame", "generation", "scene")),
+            "预览帧已改变，请重新获取现场。",
+            "stale_frame",
+        )
+        return frame
 
     def validate(self, recording, *, samples=False):
         require(
@@ -544,8 +564,8 @@ class NativeHost:
                 and self.content == self.s.doc.content
                 and self.entry == (self.s.doc.scene, self.s.editor_arrival)
             ):
-                return {**self.hold(), "attached": True}
-            return self.mount(self.s, raw=raw)
+                return {**self.hold(entity_base=request.get("entityBase")), "attached": True}
+            return self.mount(self.s, raw=raw, entity_base=request.get("entityBase"))
         if kind == "stop":
             released = self.stop()
             return {"released": released}
