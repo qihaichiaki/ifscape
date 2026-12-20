@@ -162,25 +162,23 @@ def coverage(job, warnings):
 
 
 def hands(job, roles):
-    """Same mapped hand for baking, direct shoulder/elbow chain for runtime IK."""
+    """Resolve anatomical pivots once for baked grips and runtime contact fitting."""
     src, dst = job.src, job.dst
 
     def points(rig, node):
         return [rig.label(i) for i in rig.nodes[node].get("children", []) if "mesh" not in rig.nodes[i]][:8]
 
     def runtime(row, shoulder, elbow, hand):
-        # contactFit3D rotates the two direct parents of node. Picking a
-        # palm one node too far down makes the solver bend its wrist as an elbow.
-        if dst.parents.get(elbow) != shoulder or not dst.under(hand, elbow):
+        spans = ((shoulder, elbow), (elbow, hand))
+        if not all(a in dst.ancestors(b) for a, b in spans):
             row["contactIssue"] = "Check the shoulder and elbow hierarchy before runtime IK."
             return
-        tip = hand
-        while dst.parents[tip] != elbow:
-            tip = dst.parents[tip]
-        if np.linalg.norm(job.b[tip].p - job.b[elbow].p) < 1.0e-7:
-            row["contactIssue"] = "The first joint below the elbow has zero length. Check the runtime IK chain."
+        if any(np.linalg.norm(job.b[b].p - job.b[a].p) < 1.0e-7 for a, b in spans):
+            row["contactIssue"] = "The upper arm or forearm has zero length. Check the runtime IK pivots."
             return
-        rule = {"node": dst.label(tip)}
+        rule = {"node": dst.label(hand)}
+        if any(dst.parents.get(b) != a for a, b in spans):
+            rule.update(root=dst.label(shoulder), joint=dst.label(elbow))
         slots = [
             key
             for key in row["targetPoints"]
@@ -188,8 +186,6 @@ def hands(job, roles):
         ]
         if len(slots) == 1:
             rule["point"] = slots[0]
-        elif tip != hand:
-            rule["point"] = dst.label(hand)
         row["contactFit"] = rule
 
     result = []
@@ -206,9 +202,8 @@ def hands(job, roles):
             "sourcePoints": points(src, origin[-1]),
             "targetPoints": points(dst, target[-1]),
         }
-        helpers = []
         try:
-            chain_indices(src, dst, job.map, row, helpers)
+            _, _, helpers = chain_indices(src, dst, job.map, row)
         except Problem as exc:
             row["gripIssue"] = str(exc)
         else:

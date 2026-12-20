@@ -6,7 +6,7 @@ import numpy as np
 
 from toolchain.projects.project import Problem
 from .retarget import valid
-from .retarget_pose import dot, interpolate, inverse, norm, product, rotate, shortest, slerp, unit
+from .retarget_pose import dot, interpolate, inverse, norm, product, rotate, shortest, slerp, span_helpers, unit
 from .skin_pose import vertex_samples
 
 
@@ -104,17 +104,14 @@ def filtered(delta, times, cyclic):
 
 
 class Shoe:
-    def __init__(self, leg, index, rig, bind, ankle):
+    def __init__(self, leg, index, rig, bind, ankle, mapped):
         rule = leg["shoe"]
         path = f"/legs/{index}/shoe"
         self.path = path
         self.ankle = ankle
         self.toe = rig.node(rule["toe"], code="invalid_retarget", path=path + "/toe")
-        valid(
-            self.toe in bind and rig.parents.get(self.toe) == ankle,
-            path + "/toe",
-            "Choose a mapped toe directly below the target ankle",
-        )
+        valid(self.toe in mapped, path + "/toe", "Map the target toe in the transfer")
+        self.helpers = span_helpers(rig, mapped, (ankle, self.toe), path + "/toe")
         self.label = rig.label(self.toe)
         self.foot, self.front = bind[ankle], bind[self.toe]
         self.sole = np.asarray(leg.get("targetSole", [0.0, 0.0, 0.0]))

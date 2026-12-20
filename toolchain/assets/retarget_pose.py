@@ -203,7 +203,27 @@ def mapping(src, dst, spec):
     return result, a, b
 
 
-def chain_indices(src, dst, mapped, rule, helpers=None):
+def span_helpers(rig, mapped, chain, path):
+    """The pivots drive each span. Other mapped joints need their own explicit chain."""
+    helpers = []
+    for a, b in zip(chain, chain[1:]):
+        skipped = []
+        for parent in rig.ancestors(b):
+            if parent == a:
+                break
+            valid(
+                parent not in mapped,
+                path,
+                f"{rig.label(parent)} has its own transferred rotation. Include it in the chain or --omit its source.",
+            )
+            skipped.append(rig.label(parent))
+        else:
+            valid(False, path, f"Expected {rig.label(a)} above {rig.label(b)}")
+        helpers.extend(reversed(skipped))
+    return helpers
+
+
+def chain_indices(src, dst, mapped, rule):
     source = [src.node(name) for name in rule["chain"]]
     valid(len(set(source)) == len(source), "/chain", "Use three distinct joints, by name or by #index")
     for i in source:
@@ -211,31 +231,17 @@ def chain_indices(src, dst, mapped, rule, helpers=None):
     target = [mapped[i] for i in source]
     for a, b in zip(source, source[1:]):
         valid(src.under(b, a), "/chain", f"{src.label(b)} must be below {src.label(a)}")
-    for a, b in zip(target, target[1:]):
-        if helpers is not None:
-            # Unmapped spacer bones (e.g. wrist before hand) retain their
-            # local transforms. The whole span rotates rigidly during IK.
-            for parent in dst.ancestors(b):
-                if parent == a:
-                    break
-                valid(
-                    parent not in mapped.values(),
-                    "/chain",
-                    f"{dst.label(parent)} has its own transferred rotation. Include it in the chain or unmap it.",
-                )
-                helpers.append(dst.label(parent))
-            else:
-                valid(False, "/chain", f"Expected {dst.label(a)} above {dst.label(b)}")
-            continue
-        valid(dst.parents.get(b) == a, "/chain",
-              f"Two-bone IK needs direct target joints. Expected {dst.label(a)} above {dst.label(b)}")
-    return source, target
+    return source, target, span_helpers(dst, mapped.values(), target, "/chain")
+
+
+def span_lengths(model, chain):
+    sizes = [norm(model[b].p - model[a].p)[:, 0] for a, b in zip(chain, chain[1:])]
+    valid(all(np.all(s > 1.0e-7) for s in sizes), "/chain", "A two-bone chain has a zero-length segment")
+    return sum(sizes)
 
 
 def lengths(model, chain):
-    sizes = [norm(model[b].p-model[a].p)[0, 0] for a, b in zip(chain, chain[1:])]
-    valid(min(sizes) > 1.e-7, "/chain", "A two-bone chain has a zero-length segment")
-    return float(sum(sizes))
+    return float(span_lengths(model, chain)[0])
 
 
 def reach(model, chain, goal, angles, pole, weight=None):
@@ -441,7 +447,11 @@ class Transfer:
                 "/pelvis",
                 "Map the source pelvis onto a target joint under the motion root",
             )
-        self.legs = [(leg, *chain_indices(src, dst, self.map, leg)) for leg in spec.get("legs", [])]
+        self.legs, self.leg_helpers = [], {}
+        for leg in spec.get("legs", []):
+            source, target, helpers = chain_indices(src, dst, self.map, leg)
+            self.legs.append((leg, source, target))
+            self.leg_helpers[target[-1]] = helpers
         valid(
             len({i for _, chain, _ in self.legs for i in chain}) == 3 * len(self.legs),
             "/legs",
@@ -472,8 +482,7 @@ class Transfer:
             leg_joints = {i for _, _, leg in self.legs for i in leg} if name in self.leg_clips else set()
             for slot, rule in enumerate(clip.get("grips", [])):
                 path = f"/clips/{name}/grips/{slot}"
-                helpers = []
-                arm, chain = chain_indices(src, dst, self.map, rule, helpers)
+                arm, chain, helpers = chain_indices(src, dst, self.map, rule)
                 anchor = dst.node(rule["anchor"])
                 socket = dst.node(rule["socket"]) if "socket" in rule else chain[-1]
                 valid(
@@ -522,8 +531,8 @@ class Transfer:
             if "shoe" in leg:
                 from .retarget_shoe import Shoe
 
-                shoe = Shoe(leg, index, dst, self.b, chain[-1])
-                valid(shoe.toe in reverse, f"/legs/{index}/shoe/toe", "Map the target toe in the transfer")
+                shoe = Shoe(leg, index, dst, self.b, chain[-1], reverse)
+                self.leg_helpers[chain[-1]].extend(shoe.helpers)
                 valid(
                     not any(shoe.toe in target for _, _, target in self.legs)
                     and not any(shoe.toe in grip.chain for clip in self.leg_clips for grip in self.grips[clip]),
@@ -668,7 +677,8 @@ class Transfer:
                     anchor[:, 1] += lift
             goal = locked - rotate(model[j].q, model[j].scale*np.asarray(sole))
             hip = model[target_chain[0]].p
-            extent = lengths(model, target_chain)
+            # Target base clips can animate an unmapped helper within a span.
+            extent = span_lengths(model, target_chain)
             diff = goal-hip
             depth = np.sqrt(np.maximum(0., extent**2-diff[:, 0]**2-diff[:, 2]**2))
             need = np.maximum(need, -diff[:, 1]-depth)
@@ -730,6 +740,8 @@ class Transfer:
                     penetration = max(penetration, float(np.max(heights-mid[:, 1])))
             report["legs"].append({"node": key, "slideBefore": slide0, "slideAfter": slide,
                                    "stanceError": contact, "reachError": error, "penetration": round(penetration, 7)})
+            if self.leg_helpers[end]:
+                report["legs"][-1]["helpers"] = self.leg_helpers[end]
             if shoe:
                 report["legs"][-1]["shoe"] = shoe_report[end]
             check_error(report, self.spec, name, key, max(error, contact, slide, penetration))

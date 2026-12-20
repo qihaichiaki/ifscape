@@ -70,10 +70,10 @@ end
 
 ## 从导入报告选手部节点
 
-[动作配对报告](retarget.md)的 `hands[].contactFit` 给出 `node` 和可选的 `point`。例如 KayKit 骑士的右臂层级为上臂、前臂、腕骨、手、握持槽。烘焙把动作配到 `hand.r`。运行时使用下列输入，肩和肘参与求解，手与握持槽会跟随腕骨。若运行时要从 `hand.r` 求解，请同时指定 `root="upperarm.r", joint="lowerarm.r"`，避免误把腕骨当成肘关节。此例展示一次求解，逐帧使用时先移除上一步的约束。
+[动作配对报告](retarget.md)的 `hands[].contactFit` 给出求解关节和可选的 `point`。例如 KayKit 骑士的右臂层级为上臂、前臂、腕骨、手、握持槽。烘焙和运行时都用 `hand.r`，显式指定 `root` 和 `joint` 让肩和肘参与求解。腕骨保留动画姿势。逐帧使用时先移除上一步的约束。
 
 ```lua
-local grip={node="wrist.r",point="handslot.r",target=worldTarget}
+local grip={root="upperarm.r",joint="lowerarm.r",node="hand.r",point="handslot.r",target=worldTarget}
 local fit=c.contactFit3D("knight",{grip},{maxShift=0})
 c.constraint3D("knight",1,fit.constraints[1])
 ```
