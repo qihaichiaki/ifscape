@@ -68,7 +68,6 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         expect(seen.insert(node).second, path, "duplicate pose node " + key);
         return node;
     };
-    std::array<size_t, 3> joints;
     for (size_t i = 0; i < 3; ++i) {
         const auto path = "/nodes/" + std::to_string(i);
         joints[i] = bind(label(nodes[i], path), path);

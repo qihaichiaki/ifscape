@@ -173,6 +173,83 @@ local function supportGap(c,id)
     return low*1000,math.min(low,tip)*1000
 end
 
+-- Alternate two drivers on one mesh. Measure local positions to exclude
+-- actual root movement, and separately inspect the locked sole in the world.
+local function handoff(c)
+    local s=c.state
+    local i=(c.frame-1)%96
+    local pass=1+math.floor((c.frame-1)/96)
+    local speed=({0,.4,.98172,5.862572,8.830779})[pass]
+    local first=({36,40,43,48,53})[pass]
+    local last=first+({22,1,30,28,8})[pass]
+    local air=i>=first and i<last
+    local prep=air and last-i<=7 and i>first
+    local actors={"graph","match","adjusted","locked"}
+    if s.feet then clear(c,"locked",s.feet) end
+    if i==0 then
+        s.feet={}
+        for _,id in ipairs(actors) do
+            c.animationGraph3D(id,false)
+            c.motionMatch3D(id,false)
+            if pass==1 then s[id]={count=0,foot=0,hand=0,land=0,peak=0} end
+        end
+    end
+    local y=air and 1.4*(i-first)*(last-i)/(last-first)^2 or 0
+    local z=i*speed/60
+    c.camera3D({eye={0,1.4,z+4.6},target={0,1,z}})
+    for n,id in ipairs(actors) do
+        local x=(n-2.5)*1.6
+        local row=s[id]
+        c.set(id,{position={x,y,z},rotation={0,0,0}})
+        if n==1 or air then
+            if n==4 then s.feet={} end
+            local lead=prep and n==4
+            local start=lead and last-i==7
+            local frame=c.animationGraph3D(id,"assets/actor.graph.json",{
+                speed=speed,grounded=not air,rest=speed==0,approach=lead,
+                plant=.5,seek=start and -1 or 1,travel=speed/60*(start and 6 or 1)})
+            if i==first and n>1 then
+                assert(frame.lastTransition.from==row.clip and frame.lastTransition.rule=="takeoff")
+            end
+        else
+            local frame=c.motionMatch3D(id,"assets/moves.match.json",{
+                velocity={0,speed},contactWeight=n==2 and 0 or 1},{output="full"})
+            if i==last then
+                assert(frame.decision.observed and frame.fadeWeight>0 and frame.fadeWeight<1)
+            end
+            row.clip=frame.clip
+            if n==4 then
+                ground(c,id,s.feet,frame,x,z)
+                local _,gap=supportGap(c,id)
+                if i>=last and i<last+10 then row.low=math.min(row.low or gap,gap) end
+            end
+        end
+        if (i>=first-1 and i<first+10) or (i>=last-1 and i<last+10) then
+            local current={}
+            for k,bone in ipairs({"ball_l","ball_r","hand_l","hand_r"}) do
+                local p=c.localPoint(id,c.socket(id,bone).position)
+                current[k]=p
+                if row.previous then
+                    local before=row.previous[k]
+                    local d=0
+                    for axis=1,3 do d=d+(p[axis]-before[axis])^2 end
+                    d=1000*math.sqrt(d)
+                    row.peak=math.max(row.peak,d)
+                    if i==first or i==last then
+                        local key=k<=2 and "foot" or "hand"
+                        row[key]=math.max(row[key],d)
+                        if i==last and k<=2 then row.land=math.max(row.land,d) end
+                    end
+                end
+            end
+            row.previous=current
+            if i==first or i==last then row.count=row.count+1 end
+        else
+            row.previous=nil
+        end
+    end
+end
+
 local function walking(c,s,i)
     local ids={"match","adjusted","locked"}
     local slow=c.held("S")
@@ -308,6 +385,7 @@ end
 local function afterPhysics(c)
     if c.frozen then return end
     if c.held("B") then return benchmark(c) end
+    if c.held("H") then return handoff(c) end
     local s=c.state
     if s.feet then clear(c,"locked",s.feet) end
     local i=(c.frame-1)%480

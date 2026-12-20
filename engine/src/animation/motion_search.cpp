@@ -96,7 +96,9 @@ enum class Travel { any, rest, moving, shortened };
 Travel intent(const MotionDatabase& db, const MotionTrack* current, Vec2 velocity, Vec2 future, bool rest) {
     if (db.factors[2] == 0 && db.factors[4] == 0)
         return Travel::any;
-    if (rest && current) {
+    // A graph handing off a landing has a pose but no active match.
+    // Prefer a real idle even when the airborne feet resemble a stride.
+    if (rest) {
         for (const auto& clip : db.clips)
             if (!clip.next && !clip.moves() && std::abs(clip.travel.yaw) < 1)
                 return Travel::rest;

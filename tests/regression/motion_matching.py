@@ -162,6 +162,28 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
+def transfer(project, binary, reports):
+    steps = [
+        dict(op="key", key="H", down=True),
+        dict(op="advance", frames=267),
+        dict(op="capture", name="approach", gameOnly=True),
+        dict(op="advance", frames=213),
+        dict(op="snapshot", name="handoff"),
+    ]
+    directory = reports / "handoff"
+    run = execute(project, "windows", binary, dict(steps=steps), directory, render=True, timeout=90)
+    require(run["ok"], run.get("errors"))
+    state = run["snapshots"][-1]["state"]["state"]
+    lanes = {name: state[name] for name in ("graph", "match", "adjusted", "locked")}
+    write_json(reports / "handoff.json", lanes)
+    for row in lanes.values():
+        require(row["count"] == 10 and 0 < row["foot"] < 120 and 0 < row["hand"] < 105, row)
+        # A smooth first tick followed by the same discontinuity a few
+        # ticks later still fails the whole-window threshold.
+        require(row["peak"] < 1.15 * lanes["graph"]["peak"], row)
+    require(lanes["adjusted"]["land"] < 45 and lanes["locked"]["low"] > -1, lanes)
+
+
 def walking(project, binary, reports, incline=None, label="walking"):
     slow = label == "creep"
     reverse = label == "reverse"
@@ -306,6 +328,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     walking(project, binary, reports)
     walking(project, binary, reports, label="creep")
     walking(project, binary, reports, label="reverse")
+    transfer(project, binary, reports)
     write_json(
         reports / "comparison.json",
         dict(model=index["sourceSha256"], samples=index["samples"], clips=index["clips"], routes=rows),
