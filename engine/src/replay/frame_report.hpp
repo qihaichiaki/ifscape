@@ -30,6 +30,16 @@ inline Json frameReport(const std::vector<FrameRecord>& records, const std::map<
                         {"waitMs", render.waitMs},
                         {"readbackMs", render.readbackMs},
                         {"phases", std::move(phases)}});
+        if (const auto& m = render.memory; m.objects) {
+            rows.back()["memory"] = {
+                {"defaultBytes", m.current},      {"peakBytes", m.peak},    {"objects", m.objects},
+                {"buffers", m.buffers},           {"textures", m.textures}, {"targets", m.targets},
+                {"acceleration", m.acceleration}, {"upload", m.upload},     {"readback", m.readback}};
+            if (m.budget) {
+                rows.back()["memory"]["localBudget"] = m.budget;
+                rows.back()["memory"]["localUsage"] = m.localUsage;
+            }
+        }
     }
     return {{"schema", "ifscape.frame-profile/1"},
             {"timestampBits", records.front().render.timestampBits},

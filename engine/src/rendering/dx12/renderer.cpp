@@ -33,6 +33,7 @@ class Renderer final : public FrameRenderer {
     std::shared_ptr<Output> target_;
     int calls_{};
     size_t uploaded_{};
+    bool drewStage_{};
     Stage& stage() {
         if (!stage_)
             stage_ = std::make_unique<Stage>(d_, assets_, images_);
@@ -118,6 +119,7 @@ class Renderer final : public FrameRenderer {
         if (continuous && images_.pump())
             d_.mark("streamUpload");
         frame.finish(finish);
+        drewStage_ = three;
         uploaded_ = d_.lastUpload();
         d_.latest = target_.get();
     }
@@ -142,13 +144,16 @@ class Renderer final : public FrameRenderer {
                        {"device", d_.capabilities}, {"glyphs", overlay_.glyphs()},
                        {"uploadBytes", uploaded_},  {"freeDescriptors", d_.available()}};
         images_.stats(result);
+        d_.describeMemory(result);
 #ifdef IFSCAPE_DEV
         result["previewReadbackBytes"] = d_.readbackBytes();
         if (picking_)
             result["picking"] = picking_->stats();
 #endif
-        if (stage_)
+        if (stage_ && drewStage_)
             result["stage"] = stage_->stats();
+        else if (stage_)
+            result["stage"] = stage_->scene.inventory();
         return result;
     }
     int drawCalls() const override { return calls_; }

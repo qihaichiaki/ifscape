@@ -85,6 +85,7 @@ void Device::select(bool automatic) {
         if (automatic && (!rays || architecture.UMA))
             continue;
         gpu = std::move(candidate);
+        card.As(&budget_);
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 mesh{};
         const bool meshShader =
             SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &mesh, sizeof(mesh))) &&

@@ -20,7 +20,7 @@ label,small,p,footer{font-size:13px;color:var(--muted)}
 .metrics section:first-child{padding-left:0;border:0}
 .metrics b{font-size:clamp(23px,2.2vw,33px);font-weight:500;letter-spacing:-.02em}
 .metrics small{margin-left:7px}
-#budgetCount.bad,#wall.bad{color:var(--warm)}
+#budgetCount.bad,#wall.bad,.warning{color:var(--warm)}
 .panel{border:1px solid var(--line);border-radius:12px;background:var(--ink);padding:18px 22px;margin-bottom:16px}
 .tools{justify-content:flex-start;gap:8px}
 button,select{color:var(--fg);background:#1a252f;border:1px solid #34424f;font:inherit;padding:5px 12px;border-radius:7px;cursor:pointer}
@@ -44,6 +44,10 @@ dl{margin:10px 0;display:grid;grid-template-columns:1fr 1fr;row-gap:8px}
 dt{color:var(--muted)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .stack{display:flex;width:100%;height:17px;background:#263640;overflow:hidden;border-radius:5px;margin:9px 0 17px}
 .stack div{height:100%}
+.ram dl{margin-bottom:7px}.ram .dot{margin-right:8px}
+.ram .stack{height:9px;margin:11px 0}
+.ram dt,.ram dd{font-size:13px}
+.ram p{line-height:1.75}.ram .peak{margin-top:10px}
 #hint{min-height:45px;line-height:1.7}
 footer{max-width:1100px;line-height:1.8}
 @media(max-width:875px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr;row-gap:15px}.metrics section:nth-child(3){border:0;padding-left:0}.panel{padding:16px 13px}}
@@ -69,17 +73,18 @@ footer{max-width:1100px;line-height:1.8}
 </div>
 <section class="panel">
  <div class="line">
-  <div><h2>帧耗时　<small>毫秒</small></h2></div>
+  <div class="tools"><h2 id="graphTitle">帧耗时　<small>毫秒</small></h2>
+   <button id="memoryMode" hidden>显存曲线</button></div>
   <div class="tools">
    <button id="previous" aria-label="上一帧">←</button><button id="next" aria-label="下一帧">→</button>
    <button id="worst">定位最慢帧</button>
+   <button id="peakAllocation" hidden>分配峰值</button>
+   <button id="largestGrowth" hidden>最大增量</button>
   </div>
  </div>
  <canvas id="curve" tabindex="0" aria-label="逐帧时间线。左右方向键选择样本"></canvas>
  <input type="range" id="position" min="1" aria-label="选择采样帧">
- <div class="line"><div><span class="key"><i class="dot" style="background:#d3dce5"></i>整帧</span><span class="key"><i class="dot" style="background:#7edebd"></i>GPU</span>
- <span class="key"><i class="dot" style="background:#93a8fb"></i>逻辑更新</span>
- <span class="key"><i class="dot" style="background:#f6ae76"></i>预算</span></div>
+ <div class="line"><div id="legend"></div>
  <output id="pointer"></output></div>
 </section>
 <div class="grid">
@@ -93,6 +98,13 @@ footer{max-width:1100px;line-height:1.8}
  <div class="line"><h2 id="frame"></h2><span id="elapsed" class="selected num"></span></div>
  <p id="scene"></p>
  <dl id="info"></dl>
+ <div id="memoryPanel" class="ram split" hidden>
+  <div class="line"><h2>引擎默认堆</h2><output class="selected" id="resident"></output></div>
+  <div id="allocations" class="stack"></div>
+  <dl id="categories"></dl>
+  <p id="systemRam"></p>
+  <p class="peak" id="peakNote"></p>
+ </div>
  <div class="split">
   <div class="line"><span id="stackTitle"></span><output id="total"></output></div>
   <div id="stack" class="stack"></div>
@@ -110,6 +122,10 @@ const data=JSON.parse(document.querySelector('#report').textContent),b=data.benc
 const $=id=>document.getElementById(id),put=(id,x)=>$(id).textContent=x;
 const fmt=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'—',ms=x=>fmt(x)+' ms';
 const names={clear:'清屏',gather:'收集场景',shadows:'阴影',sky:'天空',lights:'灯光分簇',planarReflection:'平面反射',oceanReflection:'海面反射',opaque:'不透明物体',ocean:'海面',transparent:'透明物体',effects:'特效',resolve:'多重采样解析',scattering:'体积散射',bloom:'泛光',grading:'调色与遮蔽',depthOfField:'景深',present:'输出',canvas:'画布与界面'};
+Object.assign(names,{visibility:'可见性剔除',ambientFilter:'遮蔽滤波',ambientRays:'环境遮蔽',clouds:'体积云',cloudShadow:'云影',
+ coverage:'多重采样解析',depthPrepass:'深度预绘制',diffuseGI:'漫反射光场',displayFilter:'显示滤镜',glassDepth:'透明景深',
+ lightGrid:'灯光分区',oceanSun:'海面日光',rayGeometry:'光追几何构建',rayInstances:'光追实例更新',rayScene:'光追场景构建',
+ reflectionFilter:'反射滤波',reflectionTrace:'反射追踪',sampleDepth:'多重采样深度',streamUpload:'分批上传',temporal:'时域重建'});
 const palette=['#67ceaf','#8a9af1','#ebb479','#5ab5cb','#bf8cea','#e28392','#b4c868','#5b86b2','#8bc2aa','#bb978c','#e8d88e','#479593','#df99cd','#5874ac','#a993a8','#769799','#55aea4','#d6996e'];
 const phases=d.phases.map((p,i)=>({...p,color:palette[i%palette.length],label:names[p.name]||p.name}));
 const totals=rows.map(r=>{
@@ -117,6 +133,16 @@ const totals=rows.map(r=>{
  return [pairs.reduce((a,x)=>a+x[0],0),pairs.every(x=>x[1]!=null)?pairs.reduce((a,x)=>a+x[1],0):null];
 });
 let at=d.worst.sample-1,column=d.validGpuFrames?1:0,selected=null,limit=b.budget?.limitMs||1000/60;
+let memoryMode=false;
+const MiB=1048576,mib=n=>fmt(n/MiB,1)+' MiB',memory=d.memory;
+const pools=[['targets','渲染目标','#77e0c2'],['textures','纹理','#91a8ff'],['buffers','缓冲区','#efbb7f'],['acceleration','光追加速结构','#c597eb']];
+if(memory){
+ $('memoryMode').hidden=$('peakAllocation').hidden=$('memoryPanel').hidden=false;
+ $('largestGrowth').hidden=!memory.growth;
+ $('memoryMode').onclick=()=>{memoryMode=!memoryMode;render()};
+ $('peakAllocation').onclick=()=>{memoryMode=true;select(memory.peak.sample-1)};
+ $('largestGrowth').onclick=()=>{memoryMode=true;select(memory.growth.sample-1)};
+}
 put('project',data.project+' · '+(d.viewport||[]).join(' × '));
 put('device',[d.device||'Windows',d.graphics?.path,'预热 '+b.warmup+' 帧'].filter(Boolean).join('　·　'));
 put('wall',fmt(b.p95Ms));put('median','中位数 '+ms(b.p50Ms));put('gpu',fmt(d.gpu?.p95Ms));
@@ -135,8 +161,9 @@ function plot(){
  canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);c.scale(ratio,ratio);
  const left=39,right=w-13,top=10,bottom=h-23,span=right-left;
  const x=i=>left+i*span/Math.max(rows.length-1,1);
- const values=rows.map(r=>r.elapsedMs),max=Math.max(...values,.1);
- const high=Math.max(Math.min(limit*1.1,max*2),max*1.1),y=v=>bottom-v/high*(bottom-top);
+ const values=rows.map(r=>memoryMode?r.memory.defaultBytes/MiB:r.elapsedMs),max=Math.max(...values,.1);
+ const local=memoryMode?rows.map(r=>r.memory.localUsage==null?null:r.memory.localUsage/MiB):[];
+ const high=memoryMode?Math.max(max,...local)*1.13:Math.max(Math.min(limit*1.1,max*2),max*1.1),y=v=>bottom-v/high*(bottom-top);
  function line(a,b,d,e,color){c.beginPath();c.strokeStyle=color;c.moveTo(a,b);c.lineTo(d,e);c.stroke();}
  c.lineWidth=1;c.font='11px system-ui';c.fillStyle='#98aab7';c.textAlign='right';
  for(let i=0;i<=4;++i){
@@ -144,21 +171,58 @@ function plot(){
  }
  c.textAlign='center';const ticks=Math.min(rows.length-1,Math.max(1,Math.floor(span/94)));
  for(let i=0;i<=ticks;++i){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks));c.fillText(k+1,x(k),bottom+18);}
- if(limit<=high){c.setLineDash([6,4]);line(left,y(limit),right,y(limit),'#f6ae76');c.setLineDash([]);}
+ if(memoryMode){
+  const budget=rows[at].memory.localBudget/MiB;
+  if(budget>high){c.textAlign='right';c.fillText('本帧系统预算 '+fmt(budget,0)+' MiB ↑',right,11);}
+  else if(budget>0){c.setLineDash([6,4]);line(left,y(budget),right,y(budget),'#f6ae76');c.setLineDash([]);}
+ }else if(limit<=high){c.setLineDash([6,4]);line(left,y(limit),right,y(limit),'#f6ae76');c.setLineDash([]);}
  else {c.textAlign='right';c.fillText('预算 '+ms(limit)+' ↑',right,11);}
  function trace(samples,color,width=1.3) {
   c.lineWidth=width;c.strokeStyle=color;c.beginPath();let pen=false;
   samples.forEach((v,i)=>{if(v==null){pen=false;return;} if(!pen)c.moveTo(x(i),y(v));else c.lineTo(x(i),y(v));pen=true;});
   c.stroke();const item=samples[at];if(item!=null){c.beginPath();c.arc(x(at),y(item),3.5,0,7);c.fillStyle=color;c.fill();}
  }
- trace(values,'#ced9e2');trace(totals.map(t=>t[1]),'#7edebd');trace(rows.map(r=>r.updateMs),'#93a8fb');
- if(selected)trace(rows.map(r=>r.phases[selected.name]?.[column]),selected.color,2.5);
+ if(memoryMode){
+  trace(local,'#ced9e2');trace(values,'#7edebd',2);
+  trace(rows.map(r=>r.memory.upload/MiB),'#93a8fb');
+ }else{
+  trace(values,'#ced9e2');trace(totals.map(t=>t[1]),'#7edebd');trace(rows.map(r=>r.updateMs),'#93a8fb');
+  if(selected)trace(rows.map(r=>r.phases[selected.name]?.[column]),selected.color,2.5);
+ }
  c.lineWidth=1;line(x(at),top,x(at),bottom,'#ffffff80');
 }
 function el(tag,txt,cls){const node=document.createElement(tag);if(txt!=null)node.textContent=txt;if(cls)node.className=cls;return node;}
+function resources(m){
+ const previous=rows[at-1]?.memory,change=m.defaultBytes-(previous?.defaultBytes??m.defaultBytes);
+ const signed=n=>n?(n>0?'＋':'−')+mib(Math.abs(n)):'';
+ put('resident',mib(m.defaultBytes)+'　'+m.objects+' 个资源');
+ $('allocations').replaceChildren();$('categories').replaceChildren();
+ for(const [key,title,color] of pools){
+  const part=el('div'),dot=el('i',null,'dot'),label=el('dt',title);
+  part.style.width=100*m[key]/(m.defaultBytes||1)+'%';part.style.background=dot.style.background=color;
+  part.title=title+' '+mib(m[key]);$('allocations').append(part);label.prepend(dot);
+  const delta=previous?m[key]-previous[key]:0;
+  $('categories').append(label,el('dd',mib(m[key])+(delta?'　'+signed(delta):'')));
+ }
+ put('systemRam','上传堆 '+mib(m.upload)+'　回读堆 '+mib(m.readback));
+ const budget=m.localBudget?'进程本地用量 '+mib(m.localUsage)+'，系统预算 '+mib(m.localBudget)+'。':'';
+ put('peakNote',budget+'本轮采样的帧末最高分配为 '+mib(memory.peak.defaultBytes)+'。设备创建以来分配峰值为 '+mib(m.peakBytes)+'。');
+ $('peakNote').classList.toggle('warning',m.localUsage>m.localBudget);
+ return mib(m.defaultBytes)+(change?'　'+signed(change):'');
+}
 function render(){
  const row=rows[at],key=column?'gpu':'cpu',all=totals[at][column];
- $('position').value=at+1;put('pointer','样本 '+(at+1)+' / '+rows.length+(selected?'　'+selected.label+' '+ms(row.phases[selected.name]?.[column]):''));
+ const ram=memory?resources(row.memory):'';
+ $('graphTitle').replaceChildren(memoryMode?'显存　':'帧耗时　',el('small',memoryMode?'MiB':'毫秒'));
+ put('memoryMode',memoryMode?'帧耗时曲线':'显存曲线');
+ $('legend').replaceChildren();
+ const labels=memoryMode?['进程本地用量','引擎默认堆','上传堆','本帧系统预算']:['整帧','GPU','逻辑更新','帧预算'];
+ labels.forEach((name,i)=>{
+  if(memoryMode&&!row.memory.localBudget&&(i===0||i===3))return;
+  const key=el('span',name,'key'),dot=el('i',null,'dot');
+  dot.style.background=['#ced9e2','#7edebd','#93a8fb','#f6ae76'][i];key.prepend(dot);$('legend').append(key);
+ });
+ $('position').value=at+1;put('pointer','样本 '+(at+1)+' / '+rows.length+(memoryMode?'　'+ram:selected?'　'+selected.label+' '+ms(row.phases[selected.name]?.[column]):''));
  put('frame','场景第 '+row.frame+' 步');put('elapsed',ms(row.elapsedMs));
  put('scene',row.scene+'　·　第 '+row.generation+' 次入场');
  $('info').replaceChildren();
@@ -176,7 +240,7 @@ function render(){
   const track=el('td'),bar=el('span',null,'bar');bar.style.width=100*(p[key]?.meanMs||0)/largest+'%';bar.style.background=p.color;track.append(bar);
   const value=row.phases[p.name]?.[column];
   tr.append(label,track,el('td',fmt(p[key]?.meanMs,3)),el('td',fmt(p[key]?.p95Ms,3)),el('td',fmt(value,3),'selected'));
-  tr.onclick=()=>{selected=selected===p?null:p;render()};tr.onkeydown=e=>{if(e.key==='Enter'){tr.onclick();$('passes').querySelector('[data-key="'+p.name+'"]')?.focus()}};
+  tr.onclick=()=>{selected=selected===p&&!memoryMode?null:p;memoryMode=false;render()};tr.onkeydown=e=>{if(e.key==='Enter'){tr.onclick();$('passes').querySelector('[data-key="'+p.name+'"]')?.focus()}};
   $('passes').append(tr);
   if(value==null)continue;
   if(value>peak){peak=value;lead=p;}
@@ -187,7 +251,7 @@ function render(){
  plot();
 }
 function select(i){at=Math.max(0,Math.min(rows.length-1,i));render();}
-$('position').oninput=e=>select(+e.target.value-1);$('previous').onclick=()=>select(at-1);$('next').onclick=()=>select(at+1);$('worst').onclick=()=>select(d.worst.sample-1);
+$('position').oninput=e=>select(+e.target.value-1);$('previous').onclick=()=>select(at-1);$('next').onclick=()=>select(at+1);$('worst').onclick=()=>{memoryMode=false;select(d.worst.sample-1)};
 $('target').onchange=e=>{limit=1000/(+e.target.value);target();plot()};
 $('showGpu').onclick=()=>{column=1;render()};$('showCpu').onclick=()=>{column=0;render()};
 function point(e){const r=$('curve').getBoundingClientRect();select(Math.round((e.clientX-r.left-39)/(r.width-52)*(rows.length-1)));}
