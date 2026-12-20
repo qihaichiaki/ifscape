@@ -1,5 +1,13 @@
 #pragma once
 
+std::array<Foot3D, 2> actorLegs() {
+    const auto leg = [](std::string side) {
+        return Foot3D{"thigh_" + side,   "calf_" + side,    "foot_" + side,     "ball_" + side,
+                      {0, .006f, .117f}, {0, .181f, .013f}, {0, .064f, -.015f}, .049f};
+    };
+    return {leg("l"), leg("r")};
+}
+
 // Exercise the same 65-joint rig, sole points and synchronized motion profile
 // as the third-person template. Omit intermediate pose reads to simulate a
 // 15 Hz display while the controller and IK still advance at 60 Hz.
@@ -8,11 +16,7 @@ void footLockReplay(Context& c) {
     auto& mesh = entity.mesh.emplace();
     mesh.model = "assets/models/actor.glb";
     const AnimationPlayer3D gait(c, mesh.model, c.readJson("assets/gait.motion.json"));
-    const auto leg = [](std::string side) {
-        return Foot3D{"thigh_" + side,   "calf_" + side,    "foot_" + side,     "ball_" + side,
-                      {0, .006f, .117f}, {0, .181f, .013f}, {0, .064f, -.015f}, .049f};
-    };
-    std::array legs{leg("l"), leg("r")};
+    auto legs = actorLegs();
     enum Course { Level, Blend, Uphill, Downhill, CrossSlope, UpSteps, DownSteps, Accelerate, Turn };
     struct Result {
         double slide = 0, gap = 0;

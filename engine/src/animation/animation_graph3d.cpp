@@ -7,14 +7,21 @@
 
 namespace ifscape {
 namespace animation {
-std::shared_ptr<const CapturedPose> capturePose(Sockets& sockets, Assets& assets, const Mesh& mesh) {
+std::shared_ptr<const CapturedPose> capturePose(Sockets& sockets, Assets& assets, const Mesh& mesh, const Mesh* prior,
+                                                double interval) {
     auto capture = std::make_shared<CapturedPose>();
-    capture->main = sockets.rig(assets, mesh.model).basePose(mesh);
+    const auto& main = sockets.rig(assets, mesh.model);
+    capture->main = main.basePose(mesh);
+    if (prior)
+        capture->drift.measure(main.basePose(*prior), capture->main, interval);
     if (!mesh.lodModel.empty() && !mesh.lodModel.starts_with("@")) {
         const auto& lod = sockets.rig(assets, mesh.lodModel);
         capture->lodModel = mesh.lodModel;
-        if (!lod.clips().empty())
+        if (!lod.clips().empty()) {
             capture->lod = lod.basePose(mesh, true);
+            if (prior && prior->lodModel == mesh.lodModel)
+                capture->lodDrift.measure(lod.basePose(*prior, true), capture->lod, interval);
+        }
     }
     return capture;
 }
@@ -77,6 +84,7 @@ std::shared_ptr<const AnimationTransition3D> evidence(const Graph& graph, const 
     info->startPhase = startPhase;
     info->duration = rule.fade;
     info->minEventWeight = rule.minEventWeight;
+    info->inertial = rule.inertial;
     info->interrupted = playback.transition != nullptr;
     for (const auto& test : rule.tests) {
         const auto& input = graph.inputs[test.input];
@@ -98,6 +106,32 @@ AnimationFrame3D advance(const Graph::State& state, Mesh& mesh, const AnimationT
     } catch (const std::exception& e) {
         throw std::invalid_argument("states." + state.name + ": " + e.what());
     }
+}
+
+Mesh atCursor(const Graph& graph, size_t state, AnimationTick3D tick, const std::string& lodModel) {
+    Mesh prior;
+    prior.model = graph.model;
+    prior.lodModel = lodModel;
+    tick.seconds = 0;
+    if (tick.distance)
+        tick.distance = 0;
+    advance(graph.states[state], prior, tick);
+    return prior;
+}
+
+std::shared_ptr<const CapturedPose> inertialSource(Sockets& sockets, Assets& assets, const Graph& graph,
+                                                   const Mesh& mesh, const GraphState& playback, bool fresh) {
+    if (fresh)
+        return capturePose(sockets, assets, atCursor(graph, playback.current, playback.tick, mesh.lodModel));
+    if (!playback.history || playback.tick.seconds < 1.e-6)
+        return capturePose(sockets, assets, mesh);
+    const auto& cursor = *playback.history;
+    auto previous = atCursor(graph, cursor.state, cursor.tick, cursor.lodModel);
+    if (cursor.transition) {
+        previous.graph = std::make_shared<GraphState>();
+        previous.graph->transition = cursor.transition;
+    }
+    return capturePose(sockets, assets, mesh, &previous, playback.tick.seconds);
 }
 
 void continueSource(PoseTransition& source, const Graph::State& state, const std::string& model, AnimationTick3D& tick,
@@ -210,7 +244,10 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
     if ((selected || playback->transition) && frame.elapsed + 1.e-12 < frame.lastTransition->duration) {
         transition = std::make_shared<PoseTransition>();
         transition->weight = frame.fadeWeight = float(weightAt(frame.elapsed, frame.lastTransition->duration));
-        if (selected && playback->transition) {
+        if (selected && selected->inertial) {
+            transition->capture =
+                inertialSource(c.session_->sockets, *c.session_->assets, graph, mesh, *playback, fresh);
+        } else if (selected && playback->transition) {
             // A nested chain of interrupted fades would grow unbounded.
             // Collapse the visible base once, excluding all gameplay overlays.
             transition->capture = capturePose(c.session_->sockets, *c.session_->assets, mesh);
@@ -218,6 +255,8 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
             transition->capture = playback->transition->capture;
         else
             continueSource(*transition, graph.states[previous], mesh.model, outgoing, seconds);
+        if (frame.lastTransition->inertial)
+            transition->drift = PoseDrift::progress(frame.elapsed);
     }
 
     // Player validation precedes all writes. Failing samples leave the mesh,
@@ -230,6 +269,15 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
             const double at = (frame.elapsed - seconds) + event.fraction * seconds;
             return weightAt(at, edge->duration) + 1.e-12 < edge->minEventWeight;
         });
+    if (graph.hasInertia && !fresh) {
+        if (!playback->history || playback->history.use_count() != 1)
+            playback->history = std::make_shared<GraphHistory>();
+        auto& cursor = *playback->history;
+        cursor.state = playback->current;
+        cursor.tick = playback->tick;
+        cursor.lodModel = mesh.lodModel;
+        cursor.transition = playback->transition;
+    }
     if (selected) {
         playback->bookmarks[previous] = old.phase;
         playback->interruptible = selected->interruptible;
