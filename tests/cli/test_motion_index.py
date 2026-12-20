@@ -87,6 +87,7 @@ class MotionIndex(unittest.TestCase):
             ("feet", {"left": "foot_l", "right": "calf_r"}),
             ("feet", {"left": "foot_l", "right": "foot_r", "maxShift": -1}),
             ("feet", {"left": "foot_l", "right": "foot_r", "lead": 0.5}),
+            ("feet", {"left": "foot_l", "right": "foot_r", "settle": 1}),
             ("feet", {"left": "foot_l", "right": "#9999999999999999999999"}),
             ("sampleRate", 9),
             ("left", "ball_r"),
@@ -111,6 +112,8 @@ class MotionIndex(unittest.TestCase):
         report = self.bake(profile, out)
         self.assertEqual(report["feet"], dict(left="foot_l", right="foot_r", lead=0.12, maxShift=0.24))
         self.assertEqual(json.loads(out.read_text(encoding="utf8"))["feet"], report["feet"])
+        profile["feet"]["settle"] = True
+        self.assertIs(self.bake(profile)["feet"]["settle"], True)
 
     def test_node_addresses_are_equivalent_and_aliases_do_not_claim_two_slots(self):
         profile = self.profile()

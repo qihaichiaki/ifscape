@@ -23,7 +23,7 @@ from toolchain.sessions.runner import execute
 
 SAMPLE = ROOT / "templates/locomotion"
 ORIGINAL = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
-ROUTES = ("walk", "jog", "starts", "brake", "turn", "redirect", "strafe")
+ROUTES = ("walk", "jog", "starts", "brake", "turn", "redirect", "spin", "strafe")
 
 
 def read(path):
@@ -117,6 +117,9 @@ def metrics(stats):
         peakSide=stats["side"],
         velocityError=round(stats["root"] / 480, 4),
         turnError=round(stats["turn"] / 480, 3),
+        turnFrames=stats["turning"],
+        stalled=stats["stalled"],
+        longestHold=stats["longest"],
         shinRms=round(math.sqrt(stats["knee"] / 958), 3),
         shinPeak=round(stats["angle"], 3),
     )
@@ -160,8 +163,10 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
-def walking(project, binary, reports):
+def walking(project, binary, reports, incline=None):
     steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name="walking")]
+    if incline:
+        steps.insert(0, dict(op="key", key=incline, down=True))
     run = execute(project, "windows", binary, dict(steps=steps), reports / "walking", render=False, timeout=90)
     require(run["ok"], run.get("errors"))
     state = run["snapshots"][0]["state"]["state"]
@@ -169,10 +174,16 @@ def walking(project, binary, reports):
     for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
         row = state[key]
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
-        summary[mode] = {**metrics(row), **flow}
+        summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
         require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
         require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
     write_json(reports / "walking.json", summary)
+    if not incline:
+        for row in summary.values():
+            require(row["peakMm"] < 30 and row["contacts"] > 520 and row["shinPeak"] < 23, row)
+    ground = summary["grounded"]
+    clearance = 25 if incline else 15
+    require(ground["peakMm"] < 8 and ground["minSoleMm"] > -1 and ground["maxSoleMm"] < clearance, ground)
 
 
 def benchmark(project, binary, reports):
@@ -272,6 +283,11 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         )
     require("Turn90_L" in rows["turn"]["clips"], rows["turn"])
     require(rows["turn"]["match"]["turnError"] < rows["turn"]["graph"]["turnError"], rows["turn"])
+    spin = rows["spin"]
+    repeats = [change for change in spin["changes"] if change["reason"] == "repeat"]
+    require(7 <= len(repeats) <= 9 and all(30 < item["tick"] < 430 for item in repeats), spin)
+    require(spin["match"]["turnFrames"] == 400 and spin["match"]["stalled"] < 5, spin)
+    require(spin["match"]["turnError"] < 2 and spin["locked"]["peakMm"] < 17, spin)
     require(rows["brake"]["switches"] >= 6, rows["brake"])
     require(rows["walk"]["switches"] <= 3 and rows["jog"]["switches"] <= 4, rows)
     # The small fixture has no lateral or backward footage. Checking its
@@ -288,12 +304,16 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         if scenario in ("brake", "redirect"):
             require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
+        turn = rows["turn"]["match"]
+        require(turn["turnFrames"] == 329 and turn["stalled"] <= 5 and turn["longestHold"] <= 2, turn)
+        require(turn["turnError"] < 2 and rows["turn"]["locked"]["peakMm"] < 17, rows["turn"])
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)
         require(rows["starts"]["match"]["shinPeak"] < rows["starts"]["graph"]["shinPeak"], rows["starts"])
     if slopes:
         for label, key in (("up", "U"), ("down", "D")):
+            walking(project, binary, reports / label, key)
             tilted = measure(project, binary, reports / label, True, key)
             write_json(reports / label / "comparison.json", tilted)
             for route in ("walk", "jog", "brake", "turn", "redirect"):

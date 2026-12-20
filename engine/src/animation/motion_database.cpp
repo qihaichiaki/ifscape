@@ -156,6 +156,28 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
                 expect(std::abs(row[k] * row[k] + row[k + 1] * row[k + 1] - 1) < .001f, at,
                        "expected a unit facing direction");
         }
+        // A turn may be authored with a standing tail before the next
+        // loop. Find its last double-support hold once. A pause between
+        // two steps in the same turn is not a safe point to restart.
+        if (track.next && track.root && !track.moves() && std::abs(track.travel.yaw) > 1 &&
+            !clips[*track.next].moves()) {
+            double phase = 1;
+            for (auto key = track.root->keys.rbegin(); key != track.root->keys.rend(); ++key) {
+                if (std::abs(key->pose.yaw - track.travel.yaw) > .001 ||
+                    std::hypot(key->pose.x - track.travel.x, key->pose.z - track.travel.z) > .001)
+                    break;
+                phase = key->phase;
+            }
+            for (size_t j = track.intervals; j > 0; --j) {
+                const auto& row = rows[track.first + j];
+                if (row[33] < .8f || row[34] < .8f) {
+                    phase = std::max(phase, double(j + 1) / track.intervals);
+                    break;
+                }
+            }
+            if (phase < 1)
+                track.turnHold = phase * track.duration;
+        }
         // The terminal sample supports interpolation, never a duplicate candidate.
         for (size_t j = track.first; j < track.first + track.intervals; j += blockLength) {
             auto& block = blocks.emplace_back();
@@ -173,10 +195,12 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     }
     if (index.contains("feet")) {
         const auto& config = index.at("feet");
-        fields(config, "/feet", {"left", "right", "lead", "maxShift"});
+        fields(config, "/feet", {"left", "right", "lead", "maxShift", "settle"});
         auto binding = std::make_shared<MotionFeet>();
         binding->lead = float(number(config, "lead", 0, .3, "/feet"));
         binding->maxShift = float(number(config, "maxShift", 0, 2, "/feet"));
+        expect(!config.contains("settle") || config.at("settle").is_boolean(), "/feet/settle", "expected boolean");
+        binding->settle = config.value("settle", false);
         std::vector<float> heights;
         for (size_t side = 0; side < 2; ++side) {
             const auto* key = side ? "right" : "left";

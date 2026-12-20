@@ -62,9 +62,9 @@ double playbackRate(const MotionDatabase& data, const MotionTrack& clip, const M
     if (std::abs(travel.yaw) > 1 && std::abs(query.turnRate) > 1) {
         // Some one-shots contain long holds. Match the turn in the active
         // part of the curve, not the average speed across the entire clip.
-        const auto at = std::min(time + .05, clip.duration);
+        const auto at = std::min(time + .05, clip.turnHold.value_or(clip.duration));
         const auto turn = clip.at(at).yaw - clip.at(time).yaw;
-        if (std::abs(turn) > .1)
+        if (at > time && std::abs(turn) > .1)
             return std::clamp(std::abs(query.turnRate * (at - time) / turn), data.minRate, data.maxRate);
     }
     if (clip.next)
@@ -223,6 +223,17 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     player.sourceRate = rate;
     player.sourceSupport = support;
     player.untilSearch = (frame.searched ? db.interval : player.untilSearch) - remaining;
+    // A sustained turn needs a new step when both feet plant. Keep the
+    // regular search cadence if the controller will stop before then.
+    if (clip.turnHold && time < *clip.turnHold && frame.time >= *clip.turnHold &&
+        query.turnRate * clip.travel.yaw > 0 && player.untilSearch > 0) {
+        const auto continuing = [&](float angle) {
+            return angle * query.turnRate > player.untilSearch * query.turnRate * query.turnRate;
+        };
+        if ((!query.goal || continuing(query.goal->yaw)) &&
+            (!query.trajectory || continuing(query.trajectory->front().z)))
+            player.untilSearch = 0;
+    }
     player.frame = std::move(frame);
     state->transition = std::move(transition);
     planContacts(*state, query, seconds);
