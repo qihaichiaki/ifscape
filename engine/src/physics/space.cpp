@@ -12,6 +12,11 @@ rp::Transform pose(Vec3 center, Vec3 rotation) {
     return {rv(center),rp::Quaternion(q.x,q.y,q.z,q.w)};
 }
 const std::string& id(rp::Body* b) { return *static_cast<const std::string*>(b->getUserData()); }
+Vec3 velocityAt(const rp::Body* object, Vec3 point) {
+    const auto& body = *static_cast<const rp::RigidBody*>(object);
+    const Vec3 center = gv(body.getWorldPoint(body.getLocalCenterOfMass()));
+    return gv(body.getLinearVelocity()) + glm::cross(gv(body.getAngularVelocity()), point - center);
+}
 bool changed(const Body3D& a,const Body3D& b) {
     return a.type!=b.type || a.shape!=b.shape || a.size!=b.size || a.sensor!=b.sensor ||
            a.density!=b.density || a.friction!=b.friction || a.restitution!=b.restitution ||
@@ -75,15 +80,41 @@ Physics::Space::ProbeIndex& Physics::Space::probeIndex() {
 void Physics::Space::onContact(const rp::CollisionCallback::CallbackData& data) {
     for (uint32_t i=0;i<data.getNbContactPairs();++i) {
         auto c = data.getContactPair(i);
-        if (c.getEventType()!=rp::CollisionCallback::ContactPair::EventType::ContactExit)
-            active.push_back({id(c.getBody1()),id(c.getBody2()),false});
+        using Event = rp::CollisionCallback::ContactPair::EventType;
+        if (c.getEventType() == Event::ContactExit)
+            continue;
+        auto& hit = active.emplace_back();
+        hit.a = id(c.getBody1());
+        hit.b = id(c.getBody2());
+        hit.spatial = true;
+        hit.began = c.getEventType() == Event::ContactStart;
+        hit.points = c.getNbContactPoints();
+        for (uint32_t k = 0; k < hit.points; ++k) {
+            const auto point = c.getContactPoint(k);
+            if (k && point.getPenetrationDepth() <= hit.depth)
+                continue;
+            hit.depth = point.getPenetrationDepth();
+            hit.normal = gv(point.getWorldNormal());
+            const auto a = gv(c.getCollider1()->getLocalToWorldTransform() * point.getLocalPointOnCollider1());
+            const auto b = gv(c.getCollider2()->getLocalToWorldTransform() * point.getLocalPointOnCollider2());
+            hit.point = (a + b) * .5f;
+        }
+        if (hit.points) {
+            // The native callback precedes the constraint solver. Include
+            // angular surface velocity at the contact, not just COM speed.
+            const auto v = velocityAt(c.getBody1(), hit.point) - velocityAt(c.getBody2(), hit.point);
+            const auto closing = glm::dot(v, hit.normal);
+            hit.closingSpeed = std::max(0.f, closing);
+            hit.slidingSpeed = glm::length(v - closing * hit.normal);
+        }
     }
 }
 void Physics::Space::onTrigger(const rp::OverlapCallback::CallbackData& data) {
     for (uint32_t i=0;i<data.getNbOverlappingPairs();++i) {
         auto c = data.getOverlappingPair(i);
-        if (c.getEventType()!=rp::OverlapCallback::OverlapPair::EventType::OverlapExit)
-            active.push_back({id(c.getBody1()),id(c.getBody2()),true});
+        using Event = rp::OverlapCallback::OverlapPair::EventType;
+        if (c.getEventType() != Event::OverlapExit)
+            active.push_back({id(c.getBody1()), id(c.getBody2()), true, true, c.getEventType() == Event::OverlapStart});
     }
 }
 void Physics::Space::sync(World& world) {
@@ -148,6 +179,9 @@ void Physics::Space::sync(World& world) {
         if (b.type!="static") {
             item.handle->enableGravity(b.gravity);
             item.handle->setLinearVelocity(rv(b.velocity));
+            item.handle->setAngularVelocity(rv(glm::radians(b.angularVelocity)));
+            item.handle->setLinearDamping(b.linearDamping);
+            item.handle->setAngularDamping(b.angularDamping);
         }
     }
 }
@@ -168,6 +202,8 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
         // on even a freely rotating dynamic body.
         e.position = gv(t.getPosition())-shift;
         e.body3d->velocity = gv(item.handle->getLinearVelocity());
+        e.body3d->angularVelocity =
+            e.body3d->lockRotation ? Vec3(0) : glm::degrees(gv(item.handle->getAngularVelocity()));
         updateProbe(item);
         item.lastPosition = e.position+shift; item.lastRotation = e.rotation;
     }

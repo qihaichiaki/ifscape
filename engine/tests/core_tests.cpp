@@ -797,6 +797,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "gamepads.hpp"
 #include "collision3d.hpp"
 #include "mesh3d.hpp"
+#include "dynamics3d.hpp"
 #include "character3d.hpp"
 #include "footing3d.hpp"
 #include "navigation3d.hpp"
@@ -1909,6 +1910,7 @@ int main() {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         collision3DTests();
         mesh3DTests();
+        dynamics3DTests();
         motionContactTests();
         character3DTests();
         footing3DTests();

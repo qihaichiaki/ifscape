@@ -55,6 +55,7 @@ add_library(ifscape_core STATIC
   src/core/hash.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
+  src/physics/dynamics3d.cpp
   src/physics/mesh3d.cpp
   src/physics/physics.cpp
   src/physics/plane.cpp
