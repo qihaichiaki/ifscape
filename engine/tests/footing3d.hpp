@@ -182,6 +182,22 @@ void footing3DTests() {
     f = boot;
     f.plant = 1;
     Footing3D pair;
+    {
+        Footing3D planted;
+        planted.locks.push_back({"ankle", {3.25f, 1.5f}, {.06f, -.04f}});
+        planted.carry({3, 0, 1}, {.2f, .1f, -.3f}, 90);
+        auto& lock = planted.locks.front();
+        check(glm::distance(lock.position, Vec2(3.7f, .45f)) < .00001f &&
+                  glm::distance(lock.shift, Vec2(-.04f, -.06f)) < .00001f,
+              "support rotates a planted position around previous feet and rotates its correction as a vector");
+        planted.carry({3.2f, .1f, .7f}, {-.2f, -.1f, .3f}, -90);
+        check(glm::distance(lock.position, Vec2(3.25f, 1.5f)) < .00001f &&
+                  glm::distance(lock.shift, Vec2(.06f, -.04f)) < .00001f,
+              "reverse platform transport restores foot locks");
+        planted.carry({}, {1, 2, 3});
+        check(glm::distance(lock.position, Vec2(4.25f, 4.5f)) < .00001f, "vertical travel does not move planar locks");
+        rejects([&] { planted.carry({}, {}, INFINITY); }, "invalid support turn is rejected");
+    }
     auto other = f;
     other.ankle = "other";
     other.ball.x = .1f;

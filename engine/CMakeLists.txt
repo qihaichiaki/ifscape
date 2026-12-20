@@ -41,6 +41,7 @@ add_library(ifscape_core STATIC
   src/animation/motion_contacts.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
+  src/animation/reaction3d.cpp
   src/animation/document.cpp
   src/animation/nodes.cpp
   src/animation/morph.cpp
@@ -131,6 +132,7 @@ add_library(ifscape_render STATIC
   src/rendering/shadow_cache.cpp
   src/rendering/stage.cpp
   src/rendering/temporal.cpp
+  src/rendering/ibl.cpp
   src/rendering/probes.cpp
 )
 if(NOT EMSCRIPTEN)

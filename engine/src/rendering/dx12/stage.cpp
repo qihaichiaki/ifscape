@@ -51,6 +51,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const auto bones = d_.put(scene.bones);
     const auto morphs = d_.put(scene.shapes);
     const auto lights = d_.put(scene.lights);
+    const auto probes = d_.put(scene.probes);
     d_.mark("gather");
     indirect_.build(scene, frame, draws);
     d_.mark("visibility");
@@ -65,6 +66,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(4, morphs);
     cmd->SetGraphicsRootShaderResourceView(5, indirect_.visible());
     cmd->SetGraphicsRootShaderResourceView(6, lights);
+    cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
     if (scene.opaque) {
         cmd->SetPipelineState(solid_.Get());

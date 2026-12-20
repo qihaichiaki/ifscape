@@ -2,6 +2,7 @@ import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
 import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
+import {acceptMedia} from './asset-desk.js';
 import {references} from './material-values.js';
 import {stats as jointStats} from './joint-fields.js';
 const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',irradiance:'sun',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
@@ -15,6 +16,14 @@ export class Panels{
     const assets=this.roots.get('assets');
     assets.innerHTML=`<div class="assetbar"><button id="paletteLink" hidden data-action="catalog" title="显示可拖入场景的模型、基本体和预制体">${icon('plus',14)} 布景</button>${btn('resources','reset','检查资源更新 (Ctrl+Shift+U)')}<span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
     this.catalog=new Catalog(app,assets);
+    $('[data-action="resources"]',assets).insertAdjacentHTML('afterend',
+      btn('assetDesk','assets','拖入素材、查看引用、移动资源与恢复原件','管理'));
+    acceptMedia(app,assets);
+    assets.addEventListener('contextmenu',e=>{
+      const button=e.target.closest('.asset[data-action^="asset:assets/"]');
+      if(!button)return;
+      e.preventDefault();this.app.action('assetDesk:'+button.dataset.action.slice(6),button);
+    });
     $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
     const inspector=this.roots.get('inspector');
     inspector.classList.add('scroll');
@@ -351,7 +360,9 @@ export class Panels{
     const kind=kinds[file?.type];
     const uses=Object.values(this.app.scenes.foreign?this.app.player.last?.entities||{}:this.app.state.document.values.entities).filter(e=>
       entry?.kind==='prefab'?e.prefab===entry.label:references(e).includes(path));
-    let html='';
+    const pathToFile=entry?.file||path;
+    let html=pathToFile.startsWith('assets/')?
+      btn('assetDesk:'+pathToFile,'link','在整个工程中查看依赖和引用','工程引用与移动…','stage-link'):'';
     if(file?.probe&&!this.app.scenes.foreign&&this.app.state.document.values.environment.ibl===path)
       html+='<p class="hint">当前场景的环境光照图</p>';
     if(file?.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+

@@ -4,6 +4,7 @@ SamplerState pointClamp : register(s1);
 SamplerState tiled : register(s2);
 static const float Pi = 3.14159265;
 static const float3 luma = float3(.2126, .7152, .0722);
+#include "ibl.hlsli"
 float3 linearColor(float3 c) {
     return select(c <= 0.04045, c / 12.92, pow((c + .055) / 1.055, 2.4));
 }
@@ -74,4 +75,19 @@ float3 localRadiance(SceneLight light, float3 world, out float3 l) {
 float3 skyProbe(float3 r) {
     float3 env = lerp(frame.ground.rgb * .48, frame.ambient.rgb, smoothstep(-.55, .65, r.y));
     return lerp(env, frame.horizon.rgb, .48 * exp(-abs(r.y) * 4.5));
+}
+float3 cookieFilter(SceneLight light, float3 world, float3 dx, float3 dy) {
+    if (light.volume.w <= 0) return 1;
+    float3 local = world - light.origin.xyz;
+    float depth = dot(local, light.axis.xyz);
+    if (depth <= 0.0001) return 0;
+    float2x3 basis = float2x3(light.cookieU.xyz, light.cookieV.xyz);
+    float2 uv = mul(basis, local) / depth;
+    // The cone loop may diverge per fragment. Differentiate the homogeneous
+    // divide from precomputed world derivatives to preserve mip filtering.
+    float2 du = (mul(basis, dx) - uv * dot(dx, light.axis.xyz)) / depth;
+    float2 dv = (mul(basis, dy) - uv * dot(dy, light.axis.xyz)) / depth;
+    Texture2D<float4> tex = ResourceDescriptorHeap[NonUniformResourceIndex(uint(light.volume.w))];
+    float4 c = tex.SampleGrad(linearClamp, uv + .5, du, dv);
+    return pow(max(0, c.rgb), 2.2) * c.a;
 }

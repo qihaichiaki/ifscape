@@ -114,22 +114,30 @@ def scan(session, args, versions=None):
     return result
 
 
+def referenced(value, removed):
+    if isinstance(value, str):
+        return value in removed
+    if isinstance(value, Addition):
+        return referenced(value.row, removed)
+    if isinstance(value, dict):
+        return any(referenced(v, removed) for v in value.values())
+    return isinstance(value, list) and any(referenced(v, removed) for v in value)
+
+
+def used_in_history(doc, removed):
+    return (
+        referenced(doc.first, removed)
+        or any(referenced(a.before, removed) for a in doc.undo)
+        or any(referenced(a.after, removed) for a in doc.redo)
+    )
+
+
 def check_history(doc, removed, *, scene_index=None, graph_changed=False):
     """Deleting an asset used only by an undo or redo must not strand that action."""
     doc.check(doc.docs, scene_index=scene_index)
     if not (removed or graph_changed) or not (doc.undo or doc.redo):
         return
-
-    def referenced(value):
-        if isinstance(value, str):
-            return value in removed
-        if isinstance(value, Addition):
-            return referenced(value.row)
-        if isinstance(value, dict):
-            return any(referenced(v) for v in value.values())
-        return isinstance(value, list) and any(referenced(v) for v in value)
-
-    initial = bool(removed) and referenced(doc.first)
+    initial = bool(removed) and referenced(doc.first, removed)
     checked = set()
     for actions, direction in ((doc.undo, "before"), (doc.redo, "after")):
         for action in reversed(actions):
@@ -137,7 +145,11 @@ def check_history(doc, removed, *, scene_index=None, graph_changed=False):
             # An empty patch can also restore a host after a saved removal.
             # Do not revalidate the same graph for every unrelated transform.
             graph = patch.get("/partition", doc.first[doc.scene].get("partition"))
-            if initial or (graph_changed and graph and id(graph) not in checked) or (removed and referenced(patch)):
+            if (
+                initial
+                or (graph_changed and graph and id(graph) not in checked)
+                or (removed and referenced(patch, removed))
+            ):
                 try:
                     doc.materialize(patch, scene_index=scene_index)
                     checked.add(id(graph))
@@ -154,8 +166,10 @@ def check_history(doc, removed, *, scene_index=None, graph_changed=False):
 class Pending:
     """The existing player and document remain authoritative until the browser can boot this pack."""
 
-    def __init__(self, session, args, candidate=None):
-        versions = self.versions = identify(session.project)
+    def __init__(self, session, args, candidate=None, *, preview=None, reset=()):
+        versions = self.versions = identify(preview or session.project)
+        self.management = None
+        self.preload = ()
         self.candidate = candidate
         if candidate:
             require(versions == session.versions, "工程已有外部改动，请先检查资源更新。", "source_conflict")
@@ -163,7 +177,9 @@ class Pending:
         plan = scan(session, {}, versions)
         self.target = plan["target"]
         self.revision = plan["revision"]
-        require(candidate or args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources")
+        require(
+            candidate or preview or args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources"
+        )
         require(self.target != session.stamp, "工程资源没有变化。", "unchanged_resources")
         if "blocked" in plan:
             error = plan["blocked"]
@@ -175,7 +191,7 @@ class Pending:
             scenes=plan["resetHistory"],
         )
         require(type(args.get("replay", False)) is bool, "重播选项无效。")
-        project = self.project = Project.load(str(session.project.path))
+        project = self.project = preview or Project.load(str(session.project.path))
         require(
             project.id == session.project.id and ("script" in project.game) == ("script" in session.project.game),
             "工程 ID 或脚本入口模式已变动。请重新构建并打开工作台。",
@@ -186,11 +202,11 @@ class Pending:
         self.index = SceneIndex(project, versions)
         self.doc = (
             session.doc
-            if session.doc.sources_match(versions)
+            if session.doc.scene not in reset and session.doc.sources_match(versions)
             else Document(project, session.doc.scene, scene_index=self.index)
         )
         require(self.doc.sources_match(versions), "装入资源期间场景或预制件已更改，请再次扫描。", "source_conflict")
-        self.cache = {k: d for k, d in session.library.cache.items() if d.sources_match(versions)}
+        self.cache = {k: d for k, d in session.library.cache.items() if k not in reset and d.sources_match(versions)}
         removed = session.versions["resources"].keys() - versions["resources"].keys()
         graph_changed = any(
             self.index.hashes[name] != session.versions["resources"].get(name) for name in self.index.names
@@ -258,7 +274,22 @@ class Pending:
 
     def accept(self, session, key):
         require(self.key == key and self.revision == session.revision, "候选包已过期。", "stale_resources")
-        if self.candidate:
+        if self.management:
+            # Commit the reviewed bytes only after the candidate drew a frame.
+            # Rebind document readers to the actual project, never the private copy.
+            session.asset_update = self.management.publish(session, self.target)
+            self.project = Project.load(str(session.project.path))
+            require(
+                identify(self.project) == self.versions,
+                "文件已写入，版本又有变化。请检查资源更新。",
+                "stale_resources",
+                change=session.asset_update,
+            )
+            self.index = SceneIndex(self.project, self.versions)
+            if self.doc is not session.doc:
+                self.doc = Document(self.project, self.doc.scene, scene_index=self.index)
+            recent = writeback.recent(self.project, self.target, session.folder)
+        elif self.candidate:
             recent = self.candidate.publish(session, self.target)
         else:
             require(identify(self.project) == self.versions, "试载期间源文件已变化，请重新检查。", "stale_resources")
@@ -267,6 +298,7 @@ class Pending:
         previous = session.bundle
         session.bundle, session.pending_resources = self.work, None
         session.binary, session.versions, session.stamp = self.binary, self.versions, self.target
+        session.asset_index = None
         session.project, session.doc = self.project, self.doc
         session.files, session.catalog = self.files, self.catalog
         library = SceneLibrary(session, self.index)

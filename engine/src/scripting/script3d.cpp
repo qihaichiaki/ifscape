@@ -5,6 +5,7 @@
 #include "scene/components.hpp"
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
+#include <ifscape/reaction3d.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -156,8 +157,9 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     controls.jump=input.value("jump",false);
     controls.jumpHeld=input.value("jumpHeld",true);
     controls.cancelled=input.value("cancelled",false);
-    fields(options,{"height","radius","skin","speed","accel","brake","airAccel","airBrake","gravity",
-                    "jump","fall","cut","slope","stepHeight","snap","inherit","coyote","buffer","mask","ignore"});
+    fields(options, {"height",          "radius", "skin",   "speed", "accel", "brake",      "airAccel", "airBrake",
+                     "gravity",         "jump",   "fall",   "cut",   "slope", "stepHeight", "snap",     "inherit",
+                     "turnWithSupport", "coyote", "buffer", "mask",  "ignore"});
     CharacterTuning3D t;
     t.radius=number(options,"radius",t.radius); t.height=number(options,"height",t.height);
     t.skin=number(options,"skin",t.skin); t.speed=number(options,"speed",t.speed);
@@ -167,6 +169,7 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     t.fall=number(options,"fall",t.fall); t.cut=number(options,"cut",t.cut);
     t.slope=number(options,"slope",t.slope); t.stepHeight=number(options,"stepHeight",t.stepHeight);
     t.snap=number(options,"snap",t.snap); t.inherit=number(options,"inherit",t.inherit);
+    t.turnWithSupport = options.value("turnWithSupport", false);
     t.coyote=int(integer(options,"coyote",t.coyote,3600));
     t.buffer=int(integer(options,"buffer",t.buffer,3600));
     t.mask=mask(options);
@@ -181,20 +184,40 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     if (actor.supportInstance) {
         actor.supportLocal=point(state.at("supportLocal"));
         actor.supportWorld=point(state.at("supportWorld"));
+        if (state.contains("supportRotation")) {
+            const auto& q = state.at("supportRotation");
+            if (!q.is_array() || q.size() != 4)
+                throw std::invalid_argument("expected supportRotation {x,y,z,w}");
+            actor.supportRotation = glm::quat(number(q[3]), number(q[0]), number(q[1]), number(q[2]));
+        }
     }
     actor.step(c.collision3D(),controls,t,options.value("ignore",""));
-    Json out={{"feet",vec(actor.feet)},{"velocity",vec(actor.velocity)},{"carried",vec(actor.carried)},
-              {"floorId",actor.floorId},
-              {"wallId",actor.wallId},{"ceilingId",actor.ceilingId},{"grounded",actor.grounded()},
-              {"floorNormal",vec(actor.floorNormal)},{"wallNormal",vec(actor.wallNormal)},
-              {"jumped",actor.jumped},{"landed",actor.landed},{"stepped",actor.stepped},{"stuck",actor.stuck},
-              {"sensors",actor.sensors},{"grace",actor.grace},{"queued",actor.queued},{"cutting",actor.cutting}};
+    Json out = {{"feet", vec(actor.feet)},
+                {"velocity", vec(actor.velocity)},
+                {"carried", vec(actor.carried)},
+                {"carriedYaw", actor.carriedYaw},
+                {"floorId", actor.floorId},
+                {"wallId", actor.wallId},
+                {"ceilingId", actor.ceilingId},
+                {"grounded", actor.grounded()},
+                {"floorNormal", vec(actor.floorNormal)},
+                {"wallNormal", vec(actor.wallNormal)},
+                {"jumped", actor.jumped},
+                {"landed", actor.landed},
+                {"stepped", actor.stepped},
+                {"stuck", actor.stuck},
+                {"sensors", actor.sensors},
+                {"grace", actor.grace},
+                {"queued", actor.queued},
+                {"cutting", actor.cutting}};
     if (!actor.floorMaterial.empty())
         out["floorMaterial"] = actor.floorMaterial;
     layers(out, actor.floorSurface, "floorSurface", "floorLayers");
     if (actor.supportInstance) {
         out["supportInstance"]=actor.supportInstance;
         out["supportLocal"]=vec(actor.supportLocal); out["supportWorld"]=vec(actor.supportWorld);
+        if (const auto& q = actor.supportRotation)
+            out["supportRotation"] = {q->x, q->y, q->z, q->w};
     }
     return out;
 }
@@ -202,7 +225,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     if (!feet.is_array() || feet.empty() || feet.size()>16)
         throw std::invalid_argument("expected 1..16 foot definitions");
     fields(options, {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed",
-                     "softness", "mask", "locks", "lockSpeed", "nearPlant", "minStance"});
+                     "softness", "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -254,6 +277,11 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
         }
     }
+    if (options.contains("support")) {
+        const auto& support = options.at("support");
+        fields(support, {"from", "travel", "yaw"});
+        fit.carry(point(support.at("from")), point(support.at("travel")), number(support, "yaw", 0));
+    }
     fit.step(c,id,std::span(legs).first(n),t);
     auto constraints=Json::array();
     for (const auto& control:fit.constraints) constraints.push_back(scene::snapshot(control));
@@ -261,6 +289,64 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     for (const auto& lock : fit.locks)
         result["locks"][lock.ankle] = {{"position", {lock.position.x, lock.position.y}},
                                        {"shift", {lock.shift.x, lock.shift.y}}};
+    return result;
+}
+Json reaction(const Context& c, const std::string& id, const Json& links, const Json& options) {
+    fields(options, {"joints", "hits", "seconds"});
+    if (options.contains("seconds") && !options.at("seconds").is_number())
+        throw std::invalid_argument("reaction3D seconds must be a number");
+    if (!links.is_array() || links.empty() || links.size() > 16)
+        throw std::invalid_argument("reaction3D needs 1..16 links");
+    std::array<ReactionLink3D, 16> chain;
+    for (size_t i = 0; i < links.size(); ++i) {
+        const auto& data = links[i];
+        fields(data, {"node", "inertia", "frequency", "limit"});
+        auto& link = chain[i];
+        link.node = data.at("node").get<std::string>();
+        link.inertia = number(data, "inertia", link.inertia);
+        link.frequency = number(data, "frequency", link.frequency);
+        link.limit = number(data, "limit", link.limit);
+    }
+    std::array<ReactionHit3D, 64> hits;
+    size_t count = 0;
+    if (options.contains("hits")) {
+        const auto& input = options.at("hits");
+        if ((!input.is_array() && !(input.is_object() && input.empty())) || input.size() > hits.size())
+            throw std::invalid_argument("reaction3D hits must be an array of up to 64 impacts");
+        for (const auto& hit : input) {
+            fields(hit, {"point", "impulse"});
+            hits[count++] = {point(hit.at("point")), point(hit.at("impulse"))};
+        }
+    }
+    Reaction3D response;
+    if (options.contains("joints")) {
+        const auto& joints = options.at("joints");
+        if (!joints.is_array() || joints.size() != links.size())
+            throw std::invalid_argument("reaction3D joints must match the chain");
+        const auto vector = [](const Json& a) {
+            if (!a.is_array() || a.size() != 3 || !a[0].is_number() || !a[1].is_number() || !a[2].is_number())
+                throw std::invalid_argument("reaction3D joint history needs 3D angles and velocities");
+            return glm::dvec3(a[0].get<double>(), a[1].get<double>(), a[2].get<double>());
+        };
+        response.joints.reserve(joints.size());
+        for (const auto& joint : joints) {
+            fields(joint, {"node", "angle", "velocity"});
+            response.joints.push_back(
+                {joint.at("node").get<std::string>(), vector(joint.at("angle")), vector(joint.at("velocity"))});
+        }
+    }
+    response.step(c, id, std::span(chain).first(links.size()), std::span(hits).first(count),
+                  options.value("seconds", 1. / 60));
+    Json result;
+    auto& constraints = result["constraints"] = Json::array();
+    for (const auto& rule : response.constraints)
+        constraints.push_back(scene::snapshot(rule));
+    for (const auto& joint : response.joints) {
+        auto& row = result["joints"].emplace_back();
+        row["node"] = joint.node;
+        row["angle"] = {joint.angle.x, joint.angle.y, joint.angle.z};
+        row["velocity"] = {joint.velocity.x, joint.velocity.y, joint.velocity.z};
+    }
     return result;
 }
 Json frame(const Frame3D& f,float bank) {

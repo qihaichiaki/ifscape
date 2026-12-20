@@ -174,6 +174,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
+    environmentMaps(c.world);
     for (const auto& [id, e] : c.world.entities()) {
         if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)
             continue;
@@ -185,7 +186,18 @@ void Scene::environment(const Context& c, Viewport viewport) {
         lights.push_back({Vec4(Vec3(world[3]), lamp.range),
                           Vec4(radiance(lamp.color) * lamp.intensity, cone > 0 ? std::cos(cone) : -2.f),
                           Vec4(axis, std::cos(cone * (1 - lamp.softness))),
-                          Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0)});
+                          Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0), Vec4(0), Vec4(0)});
+        if (!lamp.cookie.empty() && lamp.cone > 0) {
+            auto& light = lights.back();
+            Vec3 up(world[1]);
+            if (glm::length(glm::cross(axis, up)) < 1e-6f)
+                up = std::abs(axis.y) > .95f ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
+            const Vec3 right = glm::normalize(glm::cross(axis, up));
+            const float scale = .5f / std::tan(cone);
+            light.cookieU = Vec4(right * scale, 0);
+            light.cookieV = Vec4(glm::cross(axis, right) * scale, 0);
+            light.volume.w = float(images_.get(lamp.cookie)->id());
+        }
     }
 }
 void Scene::gather(const Context& c, Viewport viewport) {
@@ -270,6 +282,11 @@ Json Scene::stats() const {
                    {"reverseZ", true},
                    {"morphUploadBytes", shapes.size() * 4}};
     poses_.describe(result);
+    size_t probeBytes = dfg_ ? dfg_->bytes : 0;
+    for (auto& [name, map] : maps_)
+        probeBytes += map->bytes;
+    result["probeBytes"] = probeBytes;
+    result["probes"] = maps_.size();
     return result;
 }
 } // namespace ifscape::render::dx12

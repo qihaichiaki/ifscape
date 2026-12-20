@@ -12,25 +12,7 @@ Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, sha
     names_[{"", false}] = rgba(1, 1, white);
 }
 void Images::copy(Texture& image, unsigned level, const uint8_t* bytes, size_t size) {
-    const auto desc = image.data->GetDesc();
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
-    UINT64 total{}, rowSize{};
-    UINT rows{};
-    d_.gpu->GetCopyableFootprints(&desc, level, 1, 0, &layout, &rows, &rowSize, &total);
-    if (rowSize * rows != size || !size)
-        throw std::runtime_error("D3D12 invalid image payload size");
-    auto block = d_.upload(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-    for (size_t y = 0; y < rows; ++y)
-        std::memcpy(block.data + y * layout.Footprint.RowPitch, bytes + y * rowSize, rowSize);
-    D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
-    src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.pResource = block.buffer;
-    src.PlacedFootprint = layout;
-    src.PlacedFootprint.Offset = block.offset;
-    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    dst.pResource = image.data.Get();
-    dst.SubresourceIndex = level;
-    d_.cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    d_.copyImage(image.data.Get(), level, bytes, size);
     image.bytes += size;
 }
 void Images::mips(Texture& image) {

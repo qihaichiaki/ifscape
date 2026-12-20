@@ -22,6 +22,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"
   "${dx_dir}/scene.cpp"
+  "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/stage.cpp"
 )
@@ -44,7 +45,7 @@ ifscape_dxil(reduce ReduceCS cs)
 set(scene_headers "${dx_dir}/shaders/scene.hlsli" "${dx_dir}/shaders/objects.hlsli")
 ifscape_dxil(culling PrepareCS cs ${scene_headers})
 ifscape_dxil(culling PlaceCS cs ${scene_headers})
-list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli")
+list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(world MeshVS vs ${mesh_headers})

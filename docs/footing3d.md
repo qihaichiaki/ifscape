@@ -70,7 +70,25 @@ s.drop, s.locks = fit.drop, fit.locks
 
 [第三人称运动模板](../templates/locomotion/assets/scripts/pose.lua) 使用[同步步态](animation3d.md)的公共相位。左脚从 0 开始支撑，右脚从 0.5 开始。用 `asset gait` 检查模型的实际接触时长并转换为公共周期的比例。模板角色走路约为 0.40，慢跑约为 0.13。脚掌一旦开始抬起就应松开。混合时检查姿势，直接平均两段的时长可能把摆动中的脚也锁住。
 
-Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。锁定只在地面探测命中时保留。传送、换模型或跳跃时清空锁定和 `drop`。平移平台可在求解前给 `position` 加上平台的水平位移，有旋转的平台需要自行变换接触位置。
+Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。锁定只在地面探测命中时保留。传送、换模型或跳跃时清空锁定和 `drop`。
+
+平移或旋转平台可用 `support` 传递上一帧脚底位置与本步随动量。锁点跟随平台绕旧脚点转动后平移，水平修正向量只旋转。角色主动迈出的位移不应加到锁点上。C++ 在 `step` 或 `solve` 前调用 `fit.carry(previousFeet, actor.carried, actor.carriedYaw)` 即可。支撑面倾斜和竖向运动仍由落地探测处理。
+
+```lua
+local before = s.actor.feet
+s.actor = c.character3D(s.actor, input, tuning)
+-- 更新身体位置、朝向和当前的动画姿势，先移除上一帧的约束。
+if s.actor.grounded then
+    local fit = c.footing3D(id, {left, right}, {
+        drop=s.drop or 0, locks=s.locks,
+        support={from=before, travel=s.actor.carried, yaw=s.actor.carriedYaw}
+    })
+    s.drop, s.locks = fit.drop, fit.locks
+    -- 按上例应用 fit.drop 和 fit.constraints。
+else
+    s.drop, s.locks = 0, nil
+end
+```
 
 每个固定步调用一次，即使画面只显示部分步。水平修正受 `maxShift` 限制，超出范围时落点会跟着脚移动。快速转身时允许少量滑动，避免腿被拉到旧的落点。如果镜头靠近脚部，应同时检查台阶边缘和下坡时脚底的垂直间隙。
 
