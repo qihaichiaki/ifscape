@@ -210,6 +210,9 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         occlusion *= 1 - saturate(obscured);
     }
     float3 emission = surface.emission * (1-top);
+#ifdef IFSCAPE_SURFACES
+    float inputOcclusion = occlusion;
+#endif
 #ifndef IFSCAPE_BASIC
     [branch]
     if (item.flags.y & Illustrated) {
@@ -228,7 +231,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     result.baseMetal = float4(base, metal);
     result.normalRough = float4(n, rough);
     result.directVisibility = float4(unlit ? 0 : direct, visibility);
-    result.ambientVisibility = float4(unlit ? 0 : indirect * occlusion + transmitted, occlusion);
+    result.ambientVisibility = float4(unlit ? 0 : indirect * occlusion + transmitted, inputOcclusion);
     result.emissiveVisibility = float4(emission + (unlit ? base : 0), cloud);
     result.uv = i.uv;
 #else

@@ -39,6 +39,26 @@ float2 inkAndRim(float2 p, float z, float width, float2 key) {
     return float2(outline, rim * (1 - outline));
 }
 
+// A short, softened cast onto the upper face. Sample towards the projected
+// key, clipping out objects farther from the face than the chosen ray bias.
+float fringe(float2 p, float z, float2 key, float reach) {
+    Texture2D<float> depth = ResourceDescriptorHeap[frame.contact.x];
+    float nearZ = frame.lens.x, farZ = frame.lens.y;
+    float2 dist = max(nearZ, z - float2(.009,reach));
+    float2 limit = (farZ - dist) / (farZ - nearZ);
+    if (!frame.ground.w) limit *= nearZ / dist;
+    float scale = frame.screen.y * length(frame.vp[1].xyz) * .5 / (frame.ground.w ? 1 : max(.001,z));
+    float2 delta = key * min(reach*.026,.007) * scale;
+    float response = 0;
+    [unroll]
+    for (int j = 0; j < 4; ++j) {
+        float2 q = clamp(p + delta * (.58 + .205*j), frame.raster.xy, frame.raster.xy + frame.screen.xy - 1);
+        float d = depth[int2(q)];
+        response += float(d > limit.x && d < limit.y);
+    }
+    return response * .25;
+}
+
 float faceRamp(float3 front, float3 sun, float2 map, bool painted, float threshold, float softness) {
     // The basis follows the deformed geometry, so a head turn is independent
     // of the character root. A zenith light tends smoothly to full illumination.
@@ -91,18 +111,28 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     // the painted shadow tint already encodes the artist's colour choice.
     float sunY = dot(irradiance, luma);
     float skyY = dot(sky, luma);
-    float fill = .13 + .82 * sqrt(skyY) + .23 * sqrt(sunY);
+    float diffuseFill = .075 + .79 * sqrt(skyY);
+    float sunFill = .237 * sqrt(sunY);
+    float fill = diffuseFill + sunFill;
+    // A small part of the incident key wraps around a backlit form.
+    float back = smoothstep(.31,.965,-dot(v,sun)) * saturate(sunY*1.55);
+    fill += back * (portrait ? .215 : skin ? .126 : strands ? .117 : .065);
     float3 keyTint = lerp(1, irradiance / max(.15,sunY), .29);
     float3 airTint = lerp(1, sky / max(.10,skyY), skin ? .09 : .2);
     float light = visibility < 0 ? 1 : visibility;
     float shadow = light * (.46 + .54 * cloud);
-    float lightBand = lit * lerp(portrait ? .32 : .08, 1, shadow);
+    float lightBand = lit * lerp(portrait ? .32 : .08, 1, shadow) * saturate(sunY * 2);
     float3 cool = lerp(1, m.shade.rgb, m.shade.a) * airTint;
     float slope = portrait ? 1 : .90 + .14 * saturate(nl);
     float shade = portrait ? 1 : lerp(.86,1.04,saturate(.55 + .5 * n.y));
     float3 tint = lerp(cool * shade, keyTint * slope, lightBand);
-    float3 color = base * tint * fill;
-    color *= lerp(1, ao, portrait ? .055 : skin ? .27 : .52);
+    float ambientWeight = lerp(1, ao, portrait ? .055 : skin ? .27 : .52);
+    float3 color = base * tint * fill * ambientWeight;
+    if (mode == Face && m.illustration.y && m.accents.z > .009 && m.accents.x > 0 &&
+        !(item.flags.y & Transparent) && frame.contact.x) {
+        float shadowLine = fringe(i.clip.xy, z, screenKey, m.accents.z) * mask.a;
+        color *= lerp(1, cool, .72 * shadowLine);
+    }
     if (skin) {
         float warm = 4 * lit * (1 - lit);
         color += base * float3(.105,.012,.003) * warm * shadow * fill;
@@ -115,7 +145,7 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     // Two broad stylised lobes stay legible at distance. The narrow lobe
     // tracks the roughness map and its edge is integrated over the pixel.
     float tight = .995 - .11 * s.rough;
-    float gloss = .74 * band(tight,.011,nh) + .26 * band(tight - .14,.055,nh);
+    float gloss = .65 * band(tight,.011 + .039 * s.rough,nh) + .35 * band(tight - .14,.055,nh);
     if (strands) {
         float3 eyeHalf = safeUnit(v + float3(.28 * sun.x, .74 + .18 * sun.y, .28 * sun.z));
         float crown = dot(n, eyeHalf);
@@ -123,7 +153,18 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
         float highlight = band(.982,.015,crown);
         gloss = (.58 * stroke + .58 * highlight) * smoothstep(-.04,.34,n.y) * (.38 + .62 * nv);
     }
-    if (mode == Eye) gloss = band(.9975,.0018,nh);
+    if (mode == Eye) {
+        gloss = band(.9975,.0018,nh);
+        if (m.illustration.y) {
+            // Painted iris gradient and a masked mobile reflection.
+            color *= lerp(.41,1.17,mask.r);
+            float2 centre = .5 + float2(dot(v,right), dot(v,up)) * .12;
+            float2 delta = (i.uv - centre) * float2(1,1.12);
+            float caustic = (1 - band(.39,.049,length(delta))) * mask.g;
+            color += caustic * (base*.34 + float3(.012,.019,.035)) * fill;
+        }
+    }
+    if (mode == Face) gloss = .36 + .64 * smoothstep(.09,.48,nl);
     float metallic = s.metal;
     float3 sheen = lerp(float3(.88,.93,1), .42 + base * .84, metallic);
     float3 glint = sheen * gloss * (.26 + .74 * shadow) * (.5 + .5 * lit);
@@ -142,13 +183,24 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     float fresnel = 1 - band(.28,.135,nv);
     float edge = fresnel * saturate(.4 + nl) * (.48 + .52 * lit);
     edge = max(edge, strokeMask.y * .91);
+    float tangent = saturate(.51 + 2.12 * nl + .49 * n.y);
+    float contour = max(strokeMask.y, fresnel * tangent);
+    edge += contour * back * (1.65 + .94 * tangent) * (.42 + .58 * shadow);
     float3 rim = lerp(float3(.65,.83,1), float3(1,.89,.7), saturate(nl + .4));
-    float3 accents = rim * edge * m.ramp.w * mask.a + glint * m.ramp.z * mask.b;
-    float pen = strokeMask.x * m.ink.a;
+    rim = lerp(rim, clamp(irradiance / max(.12, sunY), .23, 2.1), .83 * back);
+    float3 accents = rim * edge * m.ramp.w * (mode == Face ? 1 : mask.a) + glint * m.ramp.z * mask.b;
+    float pen = strokeMask.x * m.ink.a * (1 - .42 * back * tangent);
     float3 ink = m.ink.rgb * (.75 + .25 * lightBand);
     Paint result;
-    result.ambient = lerp(color, ink * fill, pen);
-    result.direct = (accents * fill + local * .66 + min(env,1) * metallic * .12) * (1 - pen);
+    float3 pigment = lerp(color, ink * fill, pen);
+    float3 ambient = min(pigment, lerp(base * cool * shade * ambientWeight, ink, pen) * diffuseFill);
+    result.ambient = ambient + min(env,1) * metallic * .12 * (1 - pen);
+    // Compress a nearby lamp as a single RGB triplet. A specular peak
+    // cannot bleach the face or replace its painted terminator.
+    float strength = max(local.x,max(local.y,local.z));
+    float limit = portrait ? .17 : skin ? .39 : strands ? .57 : lerp(.84,2.8,metallic);
+    float3 lamps = local * ((portrait ? .29 : .68) / (1 + strength / limit));
+    result.direct = pigment - ambient + (accents * fill + lamps) * (1 - pen);
     return result;
 }
 #endif

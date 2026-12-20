@@ -31,6 +31,13 @@ float3 airLight(float3 ray) {
     float3 anchor = lerp(horizon, lerp(sky, horizon, .40 + .60 * forward), saturate(frame.sky.w));
     float3 high = lerp(sky, sky * float3(.39, .55, .73), smoothstep(.21, .91, altitude));
     float3 color = lerp(anchor, high, 1 - exp(-altitude * 10.4));
+    if (frame.cloudInk.w > 0) {
+        float3 zenith = sky * float3(.36,.49,.87);
+        float3 lower = lerp(horizon, sky * float3(.93,1.16,1.10), 1 - exp(-altitude * 8.2));
+        float3 wash = lerp(lower, zenith, smoothstep(.10,.64,altitude));
+        wash += forward * frame.sunLight.rgb * (.044 + .061*exp(-altitude*2));
+        color = lerp(color, wash, frame.cloudInk.w);
+    }
     float glare = .044 * pow(toward, 9) + .108 * pow(toward, 80) + .38 * pow(toward, 640);
     return color + frame.sunLight.rgb * glare;
 }

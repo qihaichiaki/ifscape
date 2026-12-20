@@ -58,7 +58,7 @@ uint Post::glow(Viewport v, uint hdr, uint reconstructed, uint meter) {
     return bloom_[0]->view.id();
 }
 int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint z, uint reconstructed, CpuView target,
-                 const SceneData& frame, bool traced, bool continuous) {
+                 const SceneData& frame, GpuAddress tlas, bool continuous) {
     const auto& env = c.world.environment;
     auto* cmd = d_.cmd.Get();
     calls_ = 0;
@@ -75,7 +75,12 @@ int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint 
     data.depth = z;
     data.reconstructed = reconstructed;
     data.meter = meter;
-    if (frame.traceSettings.w > 0) {
+    if (scattering(frame, tlas)) {
+        // Sorted particle draws also use t6, as a buffer of sort keys.
+        // Rebind the actual scene before issuing any inline ray query.
+        const bool traced = tlas != 0;
+        if (traced)
+            cmd->SetGraphicsRootShaderResourceView(8, tlas);
         auto& ps = traced ? shadowScatter_ : scatter_;
         if (!ps)
             ps = Pass{shader(dxil_ScreenVS), traced ? shader(dxil_RayScatterPS) : shader(dxil_ScatterPS), hdrFormat}

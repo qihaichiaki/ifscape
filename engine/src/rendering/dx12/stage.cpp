@@ -203,7 +203,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             d_.mark("glassDepth");
         }
     }
-    const bool readDepth = effects_.active() || post_.lens.active() || scene.state.traceSettings.w > 0;
+    const bool readDepth = effects_.active() || post_.lens.active() || Post::scattering(scene.state, tlas);
     if (readDepth)
         d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
     const auto effects = effects_.active() ? effects_.render(hdr, b.z.id(), focus, frame) : 0;
@@ -212,7 +212,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
     const auto post = post_.render(c, viewport, display, b.hdr.id(), b.z.id(), temporal_.reconstructed(), target,
-                                   scene.state, tracing_, continuous);
+                                   scene.state, tlas, continuous);
     if (continuous)
         coverage_.anticipate(temporal, tracing_);
     if (readDepth)

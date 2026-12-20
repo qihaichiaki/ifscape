@@ -1,5 +1,7 @@
 # 从一块石头做一组材质
 
+要调整角色不同部位的受光分区、面部遮罩、描线与 MatCap，见 [D3D12 风格化渲染](illustration.md)。
+
 `toolchain.assets` 提供可组合的 Python 几何、材质和动画接口。以下独立脚本在若境源码根目录或工作包的 Engine 目录运行。准备 Python、NumPy 和 Pillow 后执行。输出是带贴图的标准 GLB，可导入美术工具，也能直接放入游戏的 `assets/`。
 
 ```python

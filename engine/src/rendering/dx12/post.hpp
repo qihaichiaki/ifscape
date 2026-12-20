@@ -21,8 +21,11 @@ class Post {
   public:
     explicit Post(Device&);
     Lens lens;
+    static bool scattering(const SceneData& frame, GpuAddress tlas) {
+        return frame.traceSettings.w > 0 || (tlas && frame.night.w > 0 && frame.sunLight.w > 0);
+    }
     int render(const Context&, Viewport, Viewport display, uint hdr, uint z, uint reconstructed, CpuView target,
-               const SceneData&, bool traced, bool continuous);
+               const SceneData&, GpuAddress tlas, bool continuous);
     size_t bytes() const;
     Json stats() const;
 };

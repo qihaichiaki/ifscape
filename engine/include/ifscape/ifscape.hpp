@@ -445,6 +445,9 @@ struct Environment {
     float clusterPixels = 1; // projected error target for static cluster hierarchies. Zero forces the full mesh.
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
+    // Native illustrated cumulus. Shade is an sRGB sky-fill tint.
+    float cloudBands = 0;
+    Color cloudShade{.64f, .76f, .96f, 1};
     float haze = 0, sunSize = 1;
     // Extinction per metre at mistHeight, halved for every mistHalfHeight above.
     Color mistColor = hex("#a8b6cf");
@@ -472,6 +475,7 @@ struct Ocean {
     Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");
     float height = 0, waveHeight = .24f, waveScale = 1, speed = 1;
     float clarity = 5, foamWidth = 1.4f, reflection = 1;
+    float waveBands = 0; // graphic crests, broken specular lines and shallow patches
     // Camera-independent mean surface over a Gaussian footprint in world metres.
     // Radius zero follows the displaced vertices in the near field.
     WaterSample sample(Vec2 xz, double worldTime, float radius=0) const;

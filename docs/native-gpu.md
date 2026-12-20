@@ -1,5 +1,7 @@
 # Windows 高性能绘制实验
 
+[风格化渲染](illustration.md)介绍按材质着色、轮廓深度、云海分色，以及主光穿过场景形成的光束。
+
 Windows 的 `auto` 会优先在具备 DXR 1.1 的独立显卡上使用 Direct3D 12。用同一份工程、同一条输入回放检查画面和耗时。设备需支持 D3D12 特性级别 12_0、资源绑定层级 3 和 Shader Model 6.6。构建时会[用 Windows SDK 的 DXC 编译着色器](build.md)，玩家端无需安装开发工具。
 
 ```powershell

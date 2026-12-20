@@ -86,6 +86,20 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
                              {"clearcoatNormalScale", f.coat.z},
                              {"anisotropy", f.brush.x},
                              {"anisotropyRotation", std::atan2(f.brush.z, f.brush.y)}};
+            if (item.flags.y & Illustrated) {
+                auto& finish = row["finish"];
+                finish["shading"] = shadingNames.at(f.illustration.x);
+                // As on the other diagnostic planes, RGB values are scene-linear.
+                finish["shadeColor"] = {f.shade.x, f.shade.y, f.shade.z, f.shade.w};
+                finish["inkColor"] = {f.ink.x, f.ink.y, f.ink.z, f.ink.w};
+                finish["shadeThreshold"] = f.ramp.x;
+                finish["shadeSoftness"] = f.ramp.y;
+                finish["highlight"] = f.ramp.z;
+                finish["rimLight"] = f.ramp.w;
+                finish["inkWidth"] = f.accents.x;
+                finish["matcapStrength"] = f.accents.y;
+                finish["shadowStart"] = f.accents.z;
+            }
         }
         result.push_back(std::move(row));
     }

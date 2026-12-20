@@ -13,11 +13,13 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 60 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 61 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(FinishData) == 12 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 static_assert(sizeof(ClusterJob) == 16);
+static_assert(Cel == 1 && Skin == 2 && Face == 3 && Hair == 4 && Eye == 5 && Foliage == 6);
+inline constexpr std::array<std::string_view, 7> shadingNames{"pbr", "cel", "skin", "face", "hair", "eye", "foliage"};
 
 struct RawBuffer {
     explicit RawBuffer(Device&, size_t size);

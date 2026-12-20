@@ -106,6 +106,29 @@ float3 scatterLight(SceneLight lamp, float3 start, float3 ray, float limit, floa
     }
     return lamp.energy.rgb*lamp.volume.y*sum*(.06486*step/radial);
 }
+#ifdef IFSCAPE_RAYS
+// Reuse the local-light volume and its bilateral upsample. Sample the
+// near field more densely, where changes in visibility cover more pixels.
+float3 scatterSun(float3 start, float3 ray, float limit, float jitter) {
+    float3 sun = frame.sunDir.xyz;
+    float forward = saturate(dot(sun,ray));
+    float halo = .045 + .36 * pow(forward,4) + 1.12 * pow(forward,21);
+    float reach = min(limit, 38);
+    float mass = 0;
+    const uint steps = 12;
+    [loop]
+    for (uint k = 0; k < steps; ++k) {
+        float s = (k+jitter)/steps;
+        float d = reach * s * (.52 + .48*s);
+        float3 p = start + ray*d;
+        float3 cover = visibility(p,sun,frame.traceSettings.y);
+        float attenuation = exp2(-.082*d - .125*max(0,p.y-frame.mist.y));
+        mass += dot(cover,luma) * (.52+.96*s) * attenuation;
+    }
+    float weight = reach * mass / steps;
+    return sunIrradiance(start.y) * cloudShadow(start) * (weight * halo * .023 * frame.night.w);
+}
+#endif
 float4 ScatterPS(ScreenVertex i) : SV_Target {
     Texture2D<float> depth = ResourceDescriptorHeap[post.depth];
     uint2 pixel = uint2(i.uv*frame.screen.xy + frame.raster.xy);
@@ -119,6 +142,10 @@ float4 ScatterPS(ScreenVertex i) : SV_Target {
     float3 ray = segment/max(.00001,limit);
     float jitter = frac(52.982*frac(dot(i.pos.xy,float2(.06711056,.00583715))));
     float3 sum = 0;
+#ifdef IFSCAPE_RAYS
+    if (frame.night.w > 0 && frame.sunLight.w > 0 && any(frame.sunLight.rgb > 0))
+        sum += scatterSun(a,ray,limit,jitter);
+#endif
     uint3 cells = lightCells(pixel,frame.lens.x);
     cells.z = (frame.lightGrid.x+frame.lightGrid.y+DepthBands)*frame.lightGrid.z;
     [loop]

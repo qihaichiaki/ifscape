@@ -437,20 +437,19 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
         a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
         a("mirror",v.mirror);
-        if (reading || v.shading != "pbr" || !v.shadeMap.empty() || !v.matcapMap.empty()) {
-            a("shading", v.shading);
-            a("shadeMap", v.shadeMap);
-            a("matcapMap", v.matcapMap);
-            a("shadeColor", v.shadeColor);
-            a("shadeThreshold", v.shadeThreshold);
-            a("shadeSoftness", v.shadeSoftness);
-            a("inkColor", v.inkColor);
-            a("inkWidth", v.inkWidth);
-            a("highlight", v.highlight);
-            a("rimLight", v.rimLight);
-            a("matcapStrength", v.matcapStrength);
-            a("shadowStart", v.shadowStart);
-        }
+        // Preserve the artist's controls across a temporary switch to PBR.
+        a("shading", v.shading);
+        a("shadeMap", v.shadeMap);
+        a("matcapMap", v.matcapMap);
+        a("shadeColor", v.shadeColor);
+        a("shadeThreshold", v.shadeThreshold);
+        a("shadeSoftness", v.shadeSoftness);
+        a("inkColor", v.inkColor);
+        a("inkWidth", v.inkWidth);
+        a("highlight", v.highlight);
+        a("rimLight", v.rimLight);
+        a("matcapStrength", v.matcapStrength);
+        a("shadowStart", v.shadowStart);
     } else if constexpr (std::is_same_v<Type,AnimationLayer3D>) {
         a("animation",v.animation); a("root",v.root); a("exclude",v.exclude);
         a("time",v.time); a("speed",v.speed); a("weight",v.weight); a("loop",v.loop);
@@ -617,6 +616,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("renderScale", v.renderScale);
         a("clusterPixels", v.clusterPixels);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
+        a("cloudBands", v.cloudBands); a("cloudShade", v.cloudShade);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("mistDensity",v.mistDensity); a("mistHeight",v.mistHeight); a("mistHalfHeight",v.mistHalfHeight);
         a("mistColor",v.mistColor); a("mistSun",v.mistSun);
@@ -641,6 +641,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
         a("clarity",v.clarity); a("foamWidth",v.foamWidth); a("reflection",v.reflection);
+        a("waveBands", v.waveBands);
     } else if constexpr (std::is_same_v<Type, Particle>) {
         a("position",v.position); a("velocity",v.velocity); a("acceleration",v.acceleration);
         a("size",v.size); a("endSize",v.endSize); a("color",v.color); a("endColor",v.endColor);
@@ -1196,10 +1197,15 @@ void validateComponent(const Environment& environment) {
             env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
             env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,
             "invalid exposure, bloom, vignette, saturation or ambient occlusion");
+    require(env.cloudBands >= 0 && env.cloudBands <= 1 &&
+                glm::all(glm::greaterThanEqual(env.cloudShade, Color(0))) &&
+                glm::all(glm::lessThanEqual(env.cloudShade, Color(1))),
+            "expected cloudBands in [0,1] and a cloudShade color");
     require(env.clouds>=0 && env.clouds<=1 && env.cloudScale>0 && env.stars>=0 && env.shafts>=0 &&
             env.haze>=0 && env.sunSize>0 && env.intensity>=0,"invalid atmosphere or sunlight");
 }
 void validateComponent(const Ocean& ocean) {
+    require(ocean.waveBands >= 0 && ocean.waveBands <= 1, "expected waveBands in [0,1]");
     require(ocean.waveHeight>=0 && ocean.waveScale>0 && ocean.clarity>0 && ocean.foamWidth>=0 &&
                        ocean.reflection>=0 && ocean.reflection<=1,"invalid ocean surface parameters");
 }

@@ -14,6 +14,7 @@ struct WaterFrame {
     float4 deep;
     float4 shallow;
     float4 foam;
+    float4 style;
     float4 wave[4];
     float4 prior[4];
 };
@@ -217,6 +218,24 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
         float detail=lerp(b.x,.5,smoothstep(.12,.37,pixel))*.5+lerp(c.x,.5,smoothstep(.055,.16,pixel))*.36;
         float foam=smoothstep(0,.12,shore)*smoothstep(.4,.93,shore+detail-.31);
         water=lerp(water,sea[0].foam.rgb*irradiance,foam);
+    }
+    if (sea[0].style.x > 0) {
+        // Treat depth and wave crests as broad paint masses. Thin ripple
+        // strokes stay anchored to the sea, shrinking below a pixel with distance.
+        float band = .28 * smoothstep(.31,.38,bath) + .22 * smoothstep(.58,.67,bath);
+        band += .23 * smoothstep(.24,.51,crest) + .48 * shallow;
+        float3 pigment = lerp(sea[0].deep.rgb, sea[0].shallow.rgb, saturate(band));
+        float3 blocks = pigment * (.72*irradiance + .26*fill);
+        float ripple = .60*a.x + .28*b.x + .12*c.x;
+        float edge = (.50 + .21*sin(world.y*4.6 + t*.32));
+        float strokes = 1-smoothstep(.007,.021 + .021*min(1,pixel),abs(ripple - edge));
+        strokes *= smoothstep(.41,.64,b.x) * (1-smoothstep(.10,.48,pixel));
+        float trail = smoothstep(.53,.70,ripple) * (1-smoothstep(.05,.26,pixel));
+        float3 light = sea[0].foam.rgb * (.62*fill + .26*direct);
+        float spangle = smoothstep(.71,.93,a.x*c.x + .27*b.x) * (1-smoothstep(.085,.23,pixel));
+        float3 result = lerp(water,blocks,saturate(.64 - .55*shallow));
+        result += light * (strokes * .51 + trail*.13 + spangle * 2.3);
+        water = lerp(water,result,sea[0].style.x);
     }
     water = fog(clamp(water,0,128),-v,distance(frame.eyeTime.xyz,world));
     return cloudSurface(water,world,i.clip.xy);

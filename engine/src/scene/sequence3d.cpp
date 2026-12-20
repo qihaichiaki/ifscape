@@ -105,7 +105,7 @@ template<class T,class M> void fields(T& result,const T& a,const T& b,float t,st
 Environment blend(const Environment& a,const Environment& b,float t) {
     auto r=a;
     using E=Environment;
-    fields(r,a,b,t,{&E::sky,&E::horizon,&E::ground,&E::sun,&E::ambient,&E::mistColor});
+    fields(r,a,b,t,{&E::sky,&E::horizon,&E::ground,&E::sun,&E::ambient,&E::mistColor,&E::cloudShade});
     fields(r, a, b, t,
            {&E::intensity,
             &E::fogStart,
@@ -131,6 +131,7 @@ Environment blend(const Environment& a,const Environment& b,float t) {
             &E::clouds,
             &E::cloudScale,
             &E::cloudSpeed,
+            &E::cloudBands,
             &E::stars,
             &E::shafts,
             &E::haze,
@@ -165,7 +166,7 @@ Ocean blend(const Ocean& a,const Ocean& b,float t) {
     using O=Ocean;
     fields(r,a,b,t,{&O::deep,&O::shallow,&O::foam});
     fields(r,a,b,t,{&O::height,&O::waveHeight,&O::waveScale,&O::speed,&O::clarity,
-                    &O::foamWidth,&O::reflection});
+                    &O::foamWidth,&O::reflection,&O::waveBands});
     return r;
 }
 } // namespace

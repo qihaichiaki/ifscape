@@ -22,13 +22,10 @@ float property(float surface, float instance, float source) {
     return surface >= 0 ? surface : instance >= 0 ? instance : source;
 }
 uint illustrationMode(std::string_view name) {
-    if (name == "pbr") return 0;
-    if (name == "skin") return Skin;
-    if (name == "face") return Face;
-    if (name == "hair") return Hair;
-    if (name == "eye") return Eye;
-    if (name == "foliage") return Foliage;
-    return Cel;
+    const auto it = std::find(shadingNames.begin(), shadingNames.end(), name);
+    if (it == shadingNames.end())
+        throw std::invalid_argument("unknown shading model: " + std::string(name));
+    return uint(it - shadingNames.begin());
 }
 } // namespace
 void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& mat) {
@@ -375,6 +372,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.mist = {env.mistDensity, env.mistHeight, 1.f / env.mistHalfHeight, env.mistSun};
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
+    state.cloudInk = Vec4(radiance(env.cloudShade), env.cloudBands);
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
     state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, 0};

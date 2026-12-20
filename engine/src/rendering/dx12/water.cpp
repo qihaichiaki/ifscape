@@ -17,10 +17,10 @@ namespace {
 constexpr uint sides = 512, bands = 224, count = sides * bands * 6;
 constexpr auto sunFormat = DXGI_FORMAT_R16G16_FLOAT;
 struct WaterFrame {
-    Vec4 grid, tide, deep, shallow, foam;
+    Vec4 grid, tide, deep, shallow, foam, style;
     Vec4 wave[4], prior[4];
 };
-static_assert(sizeof(WaterFrame) == 13 * 16);
+static_assert(sizeof(WaterFrame) == 14 * 16);
 std::shared_ptr<RawBuffer> rings(Device& d) {
     std::vector<uint> indices;
     indices.reserve(count);
@@ -81,6 +81,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
     const float reach = std::hypot(eye.farPlane, half * diagonal) * 1.01f;
     WaterFrame data{};
     data.grid = {sides, bands, std::log2(1 + reach / 6), 0};
+    data.style = {sea.waveBands, 0, 0, 0};
     data.tide = {sea.height, sea.waveHeight, sea.waveScale, float(c.worldTime * sea.speed)};
     data.deep = Vec4(radiance(Vec3(sea.deep)), sea.clarity);
     data.shallow = Vec4(radiance(Vec3(sea.shallow)), sea.foamWidth);

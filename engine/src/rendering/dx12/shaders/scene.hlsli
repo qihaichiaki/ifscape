@@ -18,6 +18,7 @@ struct SceneData {
     float4 mist;
     float4 mistTint;
     float4 clouds;
+    float4 cloudInk;      // illustrated sky fill tint, amount
     uint4 weather;       // density volume, view, water, cloud shadow
     float4 cloudMap;     // solar projection centre xz, half width, sea height
     uint4 airLUT;        // sun transmittance, multiple scattering, view volume, path transmittance
