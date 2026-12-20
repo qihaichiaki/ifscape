@@ -2,6 +2,7 @@
 #include "assets/assets.hpp"
 #include <array>
 #include <functional>
+#include <span>
 
 namespace ifscape {
 struct Viewport {
@@ -46,16 +47,18 @@ struct Graphics {
     virtual void draw(const Context& ctx, int width, int height, bool finish, FrameSample* sample = nullptr,
                       bool continuous = false) = 0;
     virtual Bytes capture() const = 0;
-#ifndef IFSCAPE_RELEASE
     // Own a copy of this frame, without retaining a renderer or GL context.
     // The player can encode it after a short timing-sensitive interval.
     virtual std::function<Bytes()> deferPng() const { return {}; }
+#ifndef IFSCAPE_RELEASE
 #ifndef __EMSCRIPTEN__
     // A native authoring operation. The runtime never filters probes at play time.
     virtual Bytes probe(const Context&,const Json&,Json&) { return {}; }
 #endif
 #endif
 #ifdef IFSCAPE_DEV
+    // False means no frame of the requested dimensions is available.
+    virtual bool readPixels(int, int, std::span<uint8_t>) const { return false; }
     virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }
     virtual void reviewImages(const Bytes&,const Bytes&) {}
 #endif

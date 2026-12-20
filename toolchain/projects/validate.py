@@ -335,9 +335,16 @@ class Check:
                 self.issue(path + "/sprite/fps", "fps cannot be negative")
         if "light" in obj:
             light = self.obj(path, obj, "light")
-            self.fields(path + "/light", light, numbers="intensity range cone softness scatter",
-                        colors="color", flags="shadows")
-            self.ranges(path + "/light", light, nonnegative="intensity scatter", positive="range", unit="softness")
+            self.fields(
+                path + "/light",
+                light,
+                numbers="intensity range cone softness scatter sourceRadius",
+                colors="color",
+                flags="shadows",
+            )
+            self.ranges(
+                path + "/light", light, nonnegative="intensity scatter sourceRadius", positive="range", unit="softness"
+            )
             if number(light.get("cone")) and not 0 <= light["cone"] < 90:
                 self.issue(path + "/light/cone", "expected 0 for a point light or a half-angle below 90 degrees")
             if light.get("shadows") or light.get("cookie"):
@@ -489,7 +496,7 @@ class Check:
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
-            "screenReflections reflectionDistance reflectionThickness reflectionRoughness",
+            "reflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
         )
         self.ranges(
@@ -499,7 +506,7 @@ class Check:
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness lookStrength irradianceBlend screenReflections",
+            "temporalSharpness lookStrength irradianceBlend reflections",
         )
         for field, low, high in (
             ("warmth", -1, 1),

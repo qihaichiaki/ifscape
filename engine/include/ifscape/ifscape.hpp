@@ -163,12 +163,13 @@ struct Light3D {
     // Inverse-square falloff with a smooth cutoff. Cone half-angle in degrees,
     // zero for an omnidirectional light. A spot shines down local -Z.
     float intensity = 10, range = 8, cone = 0, softness = .3f;
-    // Omnidirectional shadows require the native GL 4.3 path. Only spots
+    // Omnidirectional shadows require native GL 4.3 or D3D12. Only spots
     // project a cookie, with RGB as a color filter and alpha for opacity.
     bool shadows = false;
     std::string cookie;
     int priority = 0; // greater values retain details first under saturation
     float scatter = 0; // single scattering strength per meter, zero skips the volume
+    float sourceRadius = 0; // DXR shadow emitter radius in metres. Zero uses environment shadow softness.
 };
 // Baked, oriented box volume. Its entity is the capture centre. The two
 // best matching volumes per primitive blend into the distant environment.
@@ -295,7 +296,7 @@ struct Environment {
     bool horizonOcclusion = false; // native depth and normal prepass, for indirect light only
     // Native screen-space reflection of opaque surfaces. At zero no
     // extra render attachments or tracing work are requested.
-    float screenReflections = 0, reflectionDistance = 35, reflectionThickness = .15f, reflectionRoughness = .56f;
+    float reflections = 0, reflectionDistance = 35, reflectionThickness = .15f, reflectionRoughness = .56f;
     bool fxaa = true;
     // Native temporal reconstruction during continuous play. The portable
     // sample count and FXAA remain the fallback for single-frame views.

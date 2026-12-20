@@ -21,7 +21,10 @@ float3 airLight(float3 ray) {
     float glare = .044 * pow(toward, 9) + .108 * pow(toward, 80) + .38 * pow(toward, 640);
     return color + frame.sunLight.rgb * glare;
 }
-float3 fog(float3 color, float3 ray, float distanceToEye) {
+float3 eyeVector(float3 p) {
+    return frame.ground.w ? normalize(frame.vp[2].xyz) : normalize(frame.eyeTime.xyz-p);
+}
+float3 fogFrom(float3 color, float3 ray, float distanceToEye, float eyeHeight) {
     float depth = saturate((distanceToEye - frame.fogWind.x) / max(.001, frame.fogWind.y - frame.fogWind.x));
     float t = smoothstep(.045, 1.0, depth);
     if (frame.sky.w > 0) {
@@ -32,7 +35,7 @@ float3 fog(float3 color, float3 ray, float distanceToEye) {
         color = lerp(lerp(color, mist, air), lerp(mist, boundary, t * t), t);
     } else color = lerp(color, frame.horizon.rgb, t);
     if (frame.mist.x > 0) {
-        float start = frame.mist.y - frame.eyeTime.y;
+        float start = frame.mist.y - eyeHeight;
         float dh = distanceToEye * ray.y * frame.mist.z;
         float mass = abs(dh) < .001 ? 1.0 : (1.0 - exp2(clamp(-dh, -30, 30))) / (.693147 * dh);
         float extinction = frame.mist.x * exp2(clamp(start * frame.mist.z, -30, 30)) * mass;
@@ -41,6 +44,9 @@ float3 fog(float3 color, float3 ray, float distanceToEye) {
         color = lerp(scatter, color, exp(-extinction * distanceToEye));
     }
     return color;
+}
+float3 fog(float3 color, float3 ray, float distanceToEye) {
+    return fogFrom(color,ray,distanceToEye,frame.eyeTime.y);
 }
 float fresnelWeight(float cosine) {
     float g = 1.0 - saturate(cosine);
@@ -76,6 +82,15 @@ float3 localRadiance(SceneLight light, float3 world, out float3 l) {
 float3 skyProbe(float3 r) {
     float3 env = lerp(frame.ground.rgb * .48, frame.ambient.rgb, smoothstep(-.55, .65, r.y));
     return lerp(env, frame.horizon.rgb, .48 * exp(-abs(r.y) * 4.5));
+}
+float3 environmentLight(float3 p, float3 n, float3 v, float3 diffuse, float3 f0, float rough,
+                        out float3 specular, out float3 gain) {
+    float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
+    float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
+    gain = f * (1.0 - .67 * rough);
+    specular = skyProbe(reflect(-v, n)) * gain;
+    float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
+    return probeLight(p, n, v, f0, diffuse, rough, indirect, specular, gain);
 }
 float3 cookieFilter(SceneLight light, float3 world, float3 dx, float3 dy) {
     if (light.volume.w <= 0) return 1;

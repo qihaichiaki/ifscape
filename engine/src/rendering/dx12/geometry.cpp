@@ -29,6 +29,9 @@ void RawBuffer::finish(Device& d) {
     d.barrier(data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead | D3D12_RESOURCE_STATE_INDEX_BUFFER);
 }
 Model::Model(Device& d, Assets& assets, Images& images, const std::string& path) {
+#ifdef IFSCAPE_DEV
+    file = path;
+#endif
     decodeModel(assets, path, *this,
                 [&](MeshPart&& base, MaterialSource&& material, std::span<const MeshVertex> vertices,
                     std::span<const uint32_t> indices) {
@@ -125,6 +128,10 @@ void Scene::prepare(const World& world) {
     }
 }
 void Scene::trim(const Assets::Names& keep) {
+#ifdef IFSCAPE_DEV
+    surfaces.clear();
+    alpha_.clear();
+#endif
     probes.clear();
     std::erase_if(looks_, [&](auto& row) {
         if (keep.contains(row.first))

@@ -3,6 +3,8 @@
 #include "MeshVS.dxil.hpp"
 #include "MeshPS.dxil.hpp"
 #include "RayMeshPS.dxil.hpp"
+#include "DepthPS.dxil.hpp"
+#include "MotionVS.dxil.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "SkyPS.dxil.hpp"
 #include <algorithm>
@@ -32,11 +34,11 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
     d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), scene(d, a, images) {
+    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), ambient_(d), reflections_(d), scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
-    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Sky}.build(d);
+    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Equal}.build(d);
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
@@ -47,21 +49,31 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     auto& b = *buffers_;
     const auto cmd = d_.cmd.Get();
     scene.gather(c, viewport);
-    tracing_ = scene.opaque && ((scene.state.sunLight.w > 0 && c.world.environment.intensity > 0) ||
+    reflections_.plan(scene, w, h);
+    const auto& env = c.world.environment;
+    const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
+                         std::any_of(scene.draws.begin(), scene.draws.begin() + scene.opaque,
+                                     [](const DrawData& item) { return !(item.flags.y & Unlit); });
+    tracing_ = scene.opaque && (reflections_.active() || contact || (scene.state.sunLight.w > 0 && env.intensity > 0) ||
                                 std::any_of(scene.lights.begin(), scene.lights.end(),
                                             [](const SceneLight& light) { return light.volume.x > 0; }));
     if (tracing_) {
         if (!d_.rays)
-            throw std::runtime_error("D3D12 shadows require DXR Tier 1.1");
+            throw std::runtime_error("D3D12 shadows and ambient visibility require DXR Tier 1.1");
         if (!rays_) {
             const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_RayMeshPS);
-            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            const auto prepass = shader(dxil_DepthPS);
+            depthOnly_ = Pass{vertex, prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            motionDepth_ =
+                Pass{shader(dxil_MotionVS), prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::Equal}.build(d_);
             shadowAlpha_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d_);
             rays_ = std::make_unique<RayScene>(d_);
         }
         tracing_ = rays_->plan(scene);
     }
     const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
+    ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     grid_.plan(scene.state);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
@@ -91,6 +103,27 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(6, lights);
     cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
+    if (tracing_) {
+        if (ambient_.active())
+            ambient_.bind(z, temporal);
+        else {
+            cmd->OMSetRenderTargets(0, nullptr, false, &z);
+            cmd->SetPipelineState(temporal ? motionDepth_.Get() : depthOnly_.Get());
+        }
+        indirect_.execute(0, scene.opaque);
+        ++passes_;
+        d_.mark("depthPrepass");
+        if (ambient_.active())
+            ambient_.shade(b.depth.Get());
+        if (reflections_.active()) {
+            reflections_.bind(z, temporal);
+            indirect_.execute(0, scene.opaque);
+            ++passes_;
+            reflections_.finish();
+        }
+        if (!temporal)
+            cmd->OMSetRenderTargets(1, &hdr, false, &z);
+    }
     auto* opaque = temporal ? temporal_.attach(hdr, z, tracing_) : (tracing_ ? shadowSolid_.Get() : solid_.Get());
     if (scene.opaque) {
         cmd->SetPipelineState(opaque);
@@ -123,12 +156,13 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    if (post_.lens.active())
+    const bool readDepth = post_.lens.active() || scene.state.traceSettings.w > 0;
+    if (readDepth)
         d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
-    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, temporal);
-    if (post_.lens.active())
+    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
+    if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + int(temporal) + post;
+    return passes_ + 1 + int(temporal) + post + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_);
 }
 Json Stage::stats() const {
     auto result = scene.stats();
@@ -136,12 +170,15 @@ Json Stage::stats() const {
     result["indirectPasses"] = passes_;
     result["temporal"] = temporal_.stats();
     result["post"] = post_.stats();
+    result["horizonOcclusion"] = ambient_.stats();
+    result["reflections"] = reflections_.stats();
     result["hdr"] = true;
     result["clusters"] = grid_.stats(scene.state);
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
-        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes() + post_.bytes();
+        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes() + post_.bytes() +
+                                ambient_.bytes() + reflections_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

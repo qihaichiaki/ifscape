@@ -1,6 +1,7 @@
 #pragma once
 #ifdef IFSCAPE_DEV
 #include "canvas.hpp"
+#include "pick_common.hpp"
 #include "stage.hpp"
 #include <algorithm>
 #include <cmath>
@@ -113,42 +114,6 @@ struct PickTarget {
     }
 };
 
-int samplePixel(float point,int size,int logical) {
-    // Undo Viewport::map without losing a pixel to a float round-trip.
-    const double p=double(point)*size/logical;
-    const double nearest=std::round(p);
-    const double tolerance=double(std::numeric_limits<float>::epsilon())*size;
-    return std::clamp(int(std::abs(p-nearest)<=tolerance?nearest:p),0,size-1);
-}
-
-// ID, depth, and candidate counts all refer to visible fragments. Never
-// infer a surface point from the object's origin, bounds or physics body.
-Json locate(const Context& c,const std::string& id,Viewport v,int x,int y,const uint8_t* depth) {
-    const auto& e=c.world.get(id);
-    const auto m=c.world.matrix(id);
-    const float u=(x+.5f)/v.width, t=(y+.5f)/v.height;
-    const Vec2 pixel(u*c.width,(1-t)*c.height);
-    Json result={{"sample",{pixel.x,pixel.y}}};
-    if (depth[3] && e.mesh) {
-        const double z=(depth[0]+256u*depth[1]+65536u*depth[2])/16777215.;
-        const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
-        const auto p=glm::inverse(glm::dmat4(vp))*glm::dvec4(2.*u-1,2.*t-1,2.*z-1,1);
-        if (std::abs(p.w)<1e-9 || !std::isfinite(p.w)) return nullptr;
-        const auto world=p/p.w;
-        const auto local=glm::inverse(glm::dmat4(m))*world;
-        result.update(Json{{"kind","mesh"},{"model",e.mesh->model},{"depth",z},
-                          {"world",{world.x,world.y,world.z}},{"local",{local.x,local.y,local.z}}});
-    } else if (e.sprite) {
-        const auto world=c.screenToWorld(pixel);
-        const glm::mat2 axes{Vec2(m[0]),Vec2(m[1])};
-        if (std::abs(glm::determinant(axes))<1e-10f) return nullptr;
-        const auto local=glm::inverse(axes)*(world-Vec2(m[3]));
-        result.update(Json{{"kind","sprite"},{"texture",e.sprite->texture},{"layer",e.sprite->layer},
-                          {"world",{world.x,world.y}},{"local",{local.x,local.y}}});
-    } else return nullptr;
-    return result;
-}
-
 Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& canvas,std::optional<Rect> area) {
     PickPalette ids;
     std::vector<const std::string*> names{nullptr};
@@ -198,7 +163,11 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
                     checkGL("read surface depth");
                 }
                 result.id=*names[selected];
-                result.surface=locate(c,result.id,v,px,py,depth);
+                const double z = (depth[0] + 256u * depth[1] + 65536u * depth[2]) / 16777215.;
+                std::optional<SurfaceDepth> sample;
+                if (depth[3])
+                    sample.emplace(c.world.camera3d.matrix(float(c.width) / c.height), 2. * z - 1, z);
+                result.surface = locate(c, result.id, v, px, v.height - 1 - py, sample ? &*sample : nullptr);
                 if (const auto& object = c.world.get(result.id); depth[3] && object.mesh && !result.surface.is_null()) {
                     const auto slot = target.pixels[(size_t(py - y) * w + px - x) * 4 + 3];
                     const auto& keys = ids.meshes.at(&*object.mesh).surfaces;
@@ -242,10 +211,7 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
     }
     if (selected) result.bounds={left*sx,(v.height-1-top)*sy,(right-left+1)*sx,(top-bottom+1)*sy};
     if (area) {
-        std::vector<size_t> order;
-        for (size_t k=1;k<counts.size();++k) if (counts[k]) order.push_back(k);
-        std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return counts[a]>counts[b];});
-        for (const auto k:order) result.coverage.push_back({{"id",*names[k]},{"pixels",counts[k]}});
+        appendCoverage(result, names, counts);
     }
     return result;
 }

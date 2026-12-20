@@ -129,12 +129,21 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             slots += stream->count;
         }
         triangles_ += uint64_t(section.count / 3) * item.range.x;
+#ifdef IFSCAPE_DEV
+        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node)};
+#endif
         if (alpha) {
             const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));
-            alpha_.push_back({item, distance});
+            alpha_.push_back({item, distance, owner_});
+#ifdef IFSCAPE_DEV
+            alpha_.back().surface = surface;
+#endif
         } else {
             draws.push_back(item);
             owners.push_back(owner_);
+#ifdef IFSCAPE_DEV
+            surfaces.push_back(surface);
+#endif
         }
     }
 }
@@ -195,6 +204,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
+    state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, 0};
+    state.reflected = uint4(0);
     state.raster = {viewport.x, viewport.y, 0, 0};
     state.previousWind = Vec4(0);
     state.lens = {camera.nearPlane, camera.farPlane, 0, float(c.frame % 4096)};
@@ -203,31 +214,44 @@ void Scene::environment(const Context& c, Viewport viewport) {
         if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)
             continue;
         const auto& lamp = *e.light;
-        const auto world = c.world.matrix(id);
-        const auto z = -Vec3(world[2]);
-        const auto axis = glm::length(z) > 1e-6f ? glm::normalize(z) : Vec3(0, 0, -1);
         const float cone = glm::radians(lamp.cone);
-        lights.push_back({Vec4(Vec3(world[3]), lamp.range),
+        Vec3 center = e.position, axis(0, 0, -1), up(0, 1, 0);
+        if (cone > 0 || !e.parent.empty()) {
+            const auto world = e.parent.empty() ? e.matrix() : c.world.matrix(id);
+            center = Vec3(world[3]);
+            const auto z = -Vec3(world[2]);
+            if (glm::length(z) > 1e-6f)
+                axis = glm::normalize(z);
+            up = Vec3(world[1]);
+        }
+        lights.push_back({Vec4(center, lamp.range),
                           Vec4(radiance(lamp.color) * lamp.intensity, cone > 0 ? std::cos(cone) : -2.f),
                           Vec4(axis, std::cos(cone * (1 - lamp.softness))),
                           Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0), Vec4(0), Vec4(0)});
-        if (!lamp.cookie.empty() && lamp.cone > 0) {
+        if (lamp.scatter > 0)
+            state.traceSettings.w += 1;
+        if ((!lamp.cookie.empty() || lamp.scatter > 0) && lamp.cone > 0) {
             auto& light = lights.back();
-            Vec3 up(world[1]);
             if (glm::length(glm::cross(axis, up)) < 1e-6f)
                 up = std::abs(axis.y) > .95f ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
             const Vec3 right = glm::normalize(glm::cross(axis, up));
             const float scale = .5f / std::tan(cone);
             light.cookieU = Vec4(right * scale, 0);
             light.cookieV = Vec4(glm::cross(axis, right) * scale, 0);
-            light.volume.w = float(images_.get(lamp.cookie)->id());
+            if (!lamp.cookie.empty())
+                light.volume.w = float(images_.get(lamp.cookie)->id());
         }
+        lights.back().cookieU.w =
+            lamp.sourceRadius > 0 ? lamp.sourceRadius : env.shadowSoftness * std::min(.1f, .02f * lamp.range);
     }
 }
 void Scene::gather(const Context& c, Viewport viewport) {
     time_ = c.worldTime;
     draws.clear();
     owners.clear();
+#ifdef IFSCAPE_DEV
+    surfaces.clear();
+#endif
     bones.clear();
     shapes.clear();
     lights.clear();
@@ -293,8 +317,13 @@ void Scene::gather(const Context& c, Viewport viewport) {
     opaque = uint(draws.size());
     std::stable_sort(alpha_.begin(), alpha_.end(),
                      [](const Alpha& a, const Alpha& b) { return a.distance > b.distance; });
-    for (auto& entry : alpha_)
+    for (auto& entry : alpha_) {
         draws.push_back(entry.data);
+        owners.push_back(entry.owner);
+#ifdef IFSCAPE_DEV
+        surfaces.push_back(entry.surface);
+#endif
+    }
     state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
 }
 Json Scene::stats() const {
@@ -315,6 +344,7 @@ Json Scene::stats() const {
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;
     result["probes"] = maps_.size();
+    result["scatteringLights"] = uint(state.traceSettings.w);
     size_t bytes = 0;
     for (const auto& [name, lut] : looks_)
         bytes += lut->bytes();

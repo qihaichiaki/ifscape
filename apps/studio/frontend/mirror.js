@@ -55,13 +55,16 @@ export class MirrorPlane{
     this.values=structuredClone(this.source);
     this.picking=this.grid=false;
   }
+  get viaRays(){
+    return this.trial.live.resources?.gpu?.stage?.reflections?.method==='dxr';
+  }
   mount(active){
     const t=this.trial;
     this.picking=false;
     t.frame.classList.remove('sampling');
     this.box=null;
     if(this.guides)this.guides.canvas.hidden=true;
-    if(!active)return;
+    if(!active||this.viaRays)return;
     const box=this.box=document.createElement('details');
     box.className='plane-editor';
     box.open=!!this.open;
@@ -129,6 +132,7 @@ export class MirrorPlane{
     return keys.filter(k=>JSON.stringify(this.source[k])!==JSON.stringify(this.values[k]));
   }
   prepare(plan){
+    if(this.viaRays)return;
     const keys=this.changed(),{changes,request}=plan;
     if(len(this.values.mirrorNormal)<=1e-6)throw Error('镜面法线不能为零。');
     if(keys.length){

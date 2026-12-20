@@ -4,6 +4,8 @@
 #include "temporal.hpp"
 #include "light_grid.hpp"
 #include "post.hpp"
+#include "ambient.hpp"
+#include "reflections.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -20,8 +22,11 @@ class Stage {
     Temporal temporal_;
     LightGrid grid_;
     Post post_;
+    Ambient ambient_;
+    Reflections reflections_;
     Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
+    Pipeline depthOnly_, motionDepth_;
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};
     int passes_{};

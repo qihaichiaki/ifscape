@@ -22,12 +22,11 @@ struct Graph {
         AnimationPlayer3D player;
         bool loop;
         Scalar speed, rate;
-        std::optional<Scalar> distance;
-        std::optional<double> phase;
+        std::optional<Scalar> distance, phase;
         std::set<std::string> markers;
         std::vector<size_t> rules;
 
-        AnimationTick3D tick(const Values& values, double seconds) const;
+        AnimationTick3D tick(const Values& values, double seconds, std::optional<double> cursor = {}) const;
     };
     struct Test {
         enum Op { Equal, Above, AtLeast, Below, AtMost } op;

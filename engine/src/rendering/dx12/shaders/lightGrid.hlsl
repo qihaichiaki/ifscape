@@ -18,7 +18,15 @@ bool overlap(float4 sphere, uint region) {
         float4 a = axis - lo * frame.vp[3], b = hi * frame.vp[3] - axis;
         return dot(a, center) >= -radius * length(a.xyz) && dot(b, center) >= -radius * length(b.xyz);
     }
-    float band = region - dimensions.x - dimensions.y;
+    uint band = region - dimensions.x - dimensions.y;
+    if (band > DepthBands) {
+        uint row = band - DepthBands - 1;
+        uint axis = row / WorldBands;
+        uint index = row % WorldBands;
+        float d = sphere[axis] - frame.eyeTime[axis];
+        radius += .0001 + abs(d)*.00001;
+        return index >= worldBand(d-radius) && index <= worldBand(d+radius);
+    }
     float ratio = frame.lens.y / frame.lens.x;
     float2 ends = frame.lens.x * pow(ratio, float2(band, band + 1) / DepthBands);
     float depth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, dot(frame.vp[2], center))
@@ -32,7 +40,8 @@ void MarkLightsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint light = group.x * 64 + lane;
     if (light < frame.counts.z) {
-        if (overlap(lights[light].origin, group.y))
+        bool medium = group.y == frame.lightGrid.x + frame.lightGrid.y + DepthBands;
+        if (medium ? lights[light].volume.y > 0 : overlap(lights[light].origin, group.y))
             InterlockedOr(bits[lane >> 5], 1u << (lane & 31));
     }
     GroupMemoryBarrierWithGroupSync();

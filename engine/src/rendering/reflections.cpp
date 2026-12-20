@@ -151,7 +151,7 @@ void Reflections::apply(const Context& c, const Pipeline& pipeline, Vec2 jitter,
     trace_.set("ortho", int(camera.ortho));
     trace_.set("offset", jitter);
     trace_.set("options",
-               Vec4(env.screenReflections, env.reflectionDistance, env.reflectionThickness, env.reflectionRoughness));
+               Vec4(env.reflections, env.reflectionDistance, env.reflectionThickness, env.reflectionRoughness));
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindBufferBase(NativeDevice::storage, 3, 0);
     rays_.unpair();

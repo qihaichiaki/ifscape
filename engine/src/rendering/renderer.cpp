@@ -4,15 +4,14 @@
 #include "stage.hpp"
 #ifdef IFSCAPE_DEV
 #include "pick.hpp"
-#include <tuple>
 #endif
 #include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::render {
 namespace {
-class Renderer final : public Graphics {
-public:
+class Renderer final : public FrameRenderer {
+  public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
     void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { textures_.prefetch(hints, limit); }
@@ -78,55 +77,22 @@ public:
     }
 #ifdef IFSCAPE_DEV
     Pick pick(const Context& c,Vec2 point,int w,int h,std::optional<Rect> area) override {
-        if (w<=0 || h<=0 || !c.screen().contains(point)) return {};
-        Pick result;
-        if (!area && !c.regions().empty()) {
-            const ScreenRegion* top=nullptr;
-            for (const auto& [id,region] : c.regions()) {
-                if (!region.bounds.contains(point)) continue;
-                if (top && std::pair{region.layer,region.order}<=std::pair{top->layer,top->order}) continue;
-                top=&region;
-                result.id=id;
+        return resolvePick(c, point, w, h, area, [&](Viewport viewport) {
+            Pick result;
+            {
+                PickState restore;
+                auto* meshes = needsStage(c) ? &stage() : nullptr;
+                result = pickVisible(c, viewport, point, meshes, canvas_, area);
             }
-            if (top) {
-                result.bounds=top->bounds;
-                result.region={{"layer",top->layer},{"order",top->order}};
-                return result;
-            }
-        }
-        {
-            PickState restore;
-            auto* meshes=needsStage(c)?&stage():nullptr;
-            result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_,area);
-        }
-        checkGL("restore picking state");
-        if (area) {
-            // Order by geometric intersection, then front-most layer and
-            // submission order. Do not add these to visible pixel counts.
-            struct Candidate { std::string id; double area; int layer,order; };
-            std::vector<Candidate> candidates;
-            for (const auto& [id,region] : c.regions()) {
-                const auto r=region.bounds;
-                const double x=std::min(double(r.x)+r.w,double(area->x)+area->w)-std::max(r.x,area->x);
-                const double y=std::min(double(r.y)+r.h,double(area->y)+area->h)-std::max(r.y,area->y);
-                if (x>0 && y>0) candidates.push_back({id,x*y,region.layer,region.order});
-            }
-            std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b) {
-                return std::tie(a.area,a.layer,a.order)>std::tie(b.area,b.layer,b.order);
-            });
-            for (const auto& item : candidates)
-                result.regionCandidates.push_back({{"id",item.id},{"area",item.area},
-                                                   {"layer",item.layer},{"order",item.order}});
-        }
-        return result;
+            checkGL("restore picking state");
+            return result;
+        });
     }
     void reviewImages(const Bytes& before,const Bytes& after) override {
         textures_.reviewImages(before,after);
     }
 #endif
-    Bytes capture() const override { return readFrame(width_,height_)(); }
 #ifndef IFSCAPE_RELEASE
-    std::function<Bytes()> deferPng() const override { return readFrame(width_,height_); }
 #ifndef __EMSCRIPTEN__
     Bytes probe(const Context& c,const Json& settings,Json& report) override {
         return stage().probe(c,settings,report);
@@ -154,6 +120,16 @@ public:
     }
     int drawCalls() const override { return calls_; }
 private:
+  std::pair<int, int> frameSize() const override { return {width_, height_}; }
+  void copyPixels(std::span<uint8_t> target) const override {
+      const size_t row = size_t(width_) * 4;
+      auto* raw = target.data();
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glReadPixels(0, 0, width_, height_, GL_RGBA, GL_UNSIGNED_BYTE, raw);
+      checkGL("capture");
+      for (size_t y = 0; y < size_t(height_) / 2; ++y)
+          std::swap_ranges(raw + row * y, raw + row * (y + 1), raw + row * (height_ - 1 - y));
+  }
     Stage& stage() {
         if (!stage_)
             stage_ = std::make_unique<Stage>(assets_, textures_, timer_);

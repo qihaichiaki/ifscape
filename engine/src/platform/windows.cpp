@@ -414,7 +414,7 @@ int launch(const Args& args,const Json& script) {
         writeJsonFile(args.record,runtime.recording());
     }
     runtime.stop();
-    live.finished(runtime);
+    live.finished(runtime, window.liveGpu());
     return 0;
 }
 #else

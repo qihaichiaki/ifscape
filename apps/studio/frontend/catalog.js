@@ -6,6 +6,7 @@ import {visual,visualGroup,groupBounds,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
 import {showMotion} from './motion.js';
 import {AssetGrid,batch,paintSheet,details,terms} from './thumbnails.js';
+import {showModelSwap} from './model-swap.js';
 
 const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图',collider:'独立碰撞体'};
 const studioLight={
@@ -330,6 +331,8 @@ export class Catalog{
     const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.file||entry.source;
     const parts=entry.memberCount?` · 含 ${entry.memberCount} 个子节点${entry.memberCount>=64?'，预览只显示前 64 个节点':''}`:'';
     const register=entry.kind==='prefab'&&!Object.hasOwn(s.document.files[s.editorScene].prefabs||{},entry.label);
+    const swap=(entry.kind==='model'||['@cube','@sphere'].includes(entry.source))&&s.selectedIds.length&&
+      s.selectedIds.every(id=>s.document.values.entities[id]?.mesh);
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
     app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
       <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
@@ -345,11 +348,13 @@ export class Catalog{
       <div id="placeError" class="error"></div>${extra}`,
       (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
       (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+
+      (swap?btn('modelSwap','cube','对比替换选中对象的模型，保留 ID','试换选中'):'')+
       btn('atOrigin','axis','将底面中心放在世界原点，保留抬高','放在原点')+
       btn('placeModel','plus','用场景视口定位',probe?'放置探针':'放置到场景','primary'));
     const canvas=$('#modelView'),error=$('#placeError'),apply=$('#modal [data-action="placeModel"]'),
       origin=$('#modal [data-action="atOrigin"]');
     const use=$('#modal [data-action="useEnvironment"]');
+    const swapButton=$('#modal [data-action="modelSwap"]');
     const openTrial=launch=>{
       // A dialog's close event is queued. Let it arrive before opening
       // another desk in that element, or it may tear down the new preview.
@@ -360,6 +365,13 @@ export class Catalog{
     if(use)use.onclick=()=>{
       if(app.state.copy!==s.copy||app.state.content!==s.content){error.textContent='工程内容已变动，请重新打开资源。';return;}
       openTrial(()=>showLighting(app,{tab:'ibl',map:entry.source}));
+    };
+    if(swapButton)swapButton.onclick=()=>{
+      if(app.state.copy!==s.copy||app.state.content!==s.content||app.state.stamp!==s.stamp||
+        JSON.stringify(app.state.selectedIds)!==JSON.stringify(s.selectedIds)){
+        error.textContent='资源或选择已变化，请重新打开。';return;
+      }
+      openTrial(()=>showModelSwap(app,entry.source));
     };
     let yaw=heading(entry),rise=15,zoom=1,panorama=false,request;
     const inspect=$('#modal [data-action="assetMotion"]');

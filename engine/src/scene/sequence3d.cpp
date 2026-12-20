@@ -121,7 +121,7 @@ Environment blend(const Environment& a,const Environment& b,float t) {
             &E::lookStrength,
             &E::ambientOcclusion,
             &E::temporalSharpness,
-            &E::screenReflections,
+            &E::reflections,
             &E::reflectionDistance,
             &E::reflectionThickness,
             &E::reflectionRoughness,

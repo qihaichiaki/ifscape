@@ -39,7 +39,8 @@ void DescriptorsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     DrawData item = draws[id];
     if (item.trace.z == NoOffset || instance >= item.range.x) return;
     float4x4 transform = item.object;
-    uint mask = 1;
+    // Opaque surfaces remain visible in mirrors even when casting is disabled.
+    uint mask = (item.flags.y & CastShadow) ? 3 : 2;
     if (item.flags.w) {
         if (index < regular) return;
         float4 tint;
@@ -56,6 +57,10 @@ void DescriptorsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     descriptors.Store4(base, asuint(transform[0]));
     descriptors.Store4(base + 16, asuint(transform[1]));
     descriptors.Store4(base + 32, asuint(transform[2]));
-    uint flags = 2u | (item.properties.x > 0 ? 0u : 4u);
+    // DXR tests winding in object space using the left-handed convention.
+    // Only deformed vertices have the object transform baked into the BLAS.
+    bool reversed = item.trace.w != NoOffset && (item.flags.y & Flipped);
+    uint flags = (reversed ? 2u : 0u) | ((item.flags.y & TwoSided) ? 1u : 0u)
+                 | (item.properties.x > 0 ? 0u : 4u);
     descriptors.Store4(base + 48, uint4(id | (mask << 24), instance | (flags << 24), item.trace.xy));
 }

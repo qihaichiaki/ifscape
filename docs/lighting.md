@@ -46,9 +46,9 @@ python ifscape.py validate $p --json
 
 Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片的八个方向估计可见范围，按法线投影和可见弧积分，再沿局部平面滤波。积分参考 [Jimenez 等人的地平线积分方法，第 2–3 节](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf#page=3)。开启时间抗锯齿后采样方向会逐帧旋转。遮蔽作用于不透明表面的间接光，保留直射光、自发光、平面镜像和界面亮度。镂空材质按阈值写入，混合透明物和水面不参与。单帧截图也能查看。
 
-`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。关闭时、Windows 3.3 及 Web 使用原有的屏幕后处理遮蔽，明亮表面可能有不同的明度。
+`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。[D3D12](native-gpu.md#间接光遮蔽) 使用几何射线，可包含屏外投影物，关闭时无额外遮蔽。OpenGL 4.3 通过屏幕深度搜索，屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。OpenGL 关闭时、Windows 3.3 及 Web 使用屏幕后处理遮蔽，明亮表面可能有不同的明度。
 
-在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。当前每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。
+在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。OpenGL 4.3 每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。D3D12 每像素 6 字节，独立验证使用 `tests/visual/horizon.py --renderer d3d12`，另给出工作目录和报告目录。
 
 ## 原生时间抗锯齿
 
@@ -83,6 +83,7 @@ Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片�
 ```
 
 - `intensity` 控制线性能量，随距离平方衰减，在 `range` 米内平滑衰减到零。`cone` 是半角，取值 0 到小于 90°，零代表点光。边缘从半角的 `1 - softness` 处开始渐暗。
+- D3D12 可设 `sourceRadius`（米）控制投影灯面的半径。例如 `{"intensity": 6, "range": 4, "shadows": true, "sourceRadius": 0.06}` 的发光面直径为 12 厘米。遮挡物越靠近接收面，影边越清晰。设为 0 或省略时按 `environment.shadowSoftness` 和灯光范围估算。GL 与 Web 不使用灯面半径。
 - 聚光灯可分别开启 `cookie` 和 `shadows`，半角至少 0.1°、范围至少 0.01 米。灯片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏开启阴影的聚光灯有独立的 1024² 深度层。
 - 点光和聚光灯均可设 `scatter` 控制单次散射，建议从 0.01 开始。零表示关闭。此效果在半分辨率上采样到不透明表面，再按深度合成。它不进入探针烘焙，不模拟多重散射、玻璃折射或透明物体遮挡。小灯前过亮时同时降低强度与散射。所有灯均关闭时不执行该通道。
 - 最多 8 盏聚光灯保留投影细节，另有 8 盏灯可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
@@ -103,7 +104,7 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 Windows GL 4.3 对每盏选中点光使用六个 512² 视图，每面留出四像素滤波边界。每层可排四面，四盏约占 24 MiB 深度纹理，另计静态缓存。灯光移动时六面一起失效。让少数影响轮廓的灯投影，装饰小灯保留直射和泛光即可。点光投影需要 `range` 至少 0.01 米，灯片仅适用于聚光灯。
 
-`environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。研读和原生灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。
+GL 的 `environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。GL 灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。D3D12 使用[光追阴影](native-gpu.md#光追阴影)，投影灯数量不受此预算限制。
 
 用 `python -B -m tests point_shadows shadow_refresh` 检查六面、棱角、动态挡板、优先级和整幅重绘对照。六面投影可参阅 [GPU Gems 第 12 章](https://developer.nvidia.com/gpugems/gpugems/part-ii-lighting-and-shadows/chapter-12-omnidirectional-shadow-mapping)，局部光阴影图集可对照 [Unity HDRP 的阴影预算](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.high-definition/Documentation~/Shadows-in-HDRP.md)。若境使用透视深度比较和解析选面，复用聚光灯的深度纹理数组。
 
@@ -128,6 +129,10 @@ Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false`
 运行 `python -B -m tests shadow_refresh` 对照缓存和完整绘制，覆盖静止、运动、删除、翻转、风力、相机、光源排序和存储扩容。结合[帧分析](frame-profile.md)查看实际耗时。刷新面积和绘制次数不等于 GPU 时间。
 
 ## 衡量每一盏灯的代价
+
+**D3D12** 在 `resources.gpu.stage` 报告 `lights`、`scatteringLights` 和 `probes`，分别统计局部灯、参与散射的灯和已加载的光照图。`clusters.method` 在 8 盏以内为 `direct`，更多灯时切换 `axes`。此时可查看 `columns`、`rows`、`depth` 和 `bytes`，详见[大量局部光源](native-gpu.md#大量局部光源)。
+
+**GL 预算**
 
 实机报告里的 `resources.gpu.stage.drawnTrianglesWithShadows` 统计主视图、倒影、海面和阴影通道提交的三角形，包含重复绘制。单独查看 `shadowTriangles` 和 `shadowDraws` 评估投影网格的成本。`frustumCulled` 统计各通道中被视锥排除的网格图元组，同一组可能计数多次。
 
@@ -172,7 +177,7 @@ Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储
 
 ## 地面与镜子
 
-需要看到正在移动的人物倒影时，在 `environment` 设置共享反射面。再在参与反射的材质槽内设置 `mirror`。这段场景可用于从上方观察一块抛光地板。
+需要看到正在移动的人物倒影时，在参与反射的材质槽内设置 `mirror`。Windows DXR 会从实际表面追踪倒影，适用于地板、车身和曲面。GL 路径还要在 `environment` 设置共享反射面。下面的场景可用于从上方观察一块抛光地板。
 
 ```json
 {
@@ -186,17 +191,21 @@ Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储
 }
 ```
 
+**DXR** 将材质 `mirror` 与全局 `reflections` 分别按粗糙度衰减，再取较强的一项。这里地板的倒影比例为 0.9，其他物体沿用默认全局强度 0。全局改为 0.5 时，这块抛光地板仍为 0.9。共享平面的朝向、位置和分辨率对 DXR 都没有影响。适用表面和设备要求见[真实几何反射](native-gpu.md#真实几何反射)。
+
+**GL** 使用一个共享平面。
+
 - 通过世界坐标中的一点和朝向相机一侧的法线确定反射面。竖直镜子可以用 `[0, 0, 1]`，让镜面朝 +Z。相机在背面时跳过这一遍渲染。多个共面网格可共用同一幅倒影。让实际反光表面和数学平面对齐，避免物体底部出现缝隙。
 - `mirrorScale` 是长宽相对屏幕的比例，0 关闭，1 全分辨率。开销包括一次场景重绘、深度和颜色贴图、逐级缩小。通常从 0.5 开始测试。每帧查看 `stage.reflectionDraws` 和 `stage.targetBytes`。镜头序列平滑移动平面点和法线，在关键帧切换分辨率。
 - 材质的 `mirror` 在 0 到 1 之间，决定用多少实时倒影替代环境镜面反射。金属度、观看角度、法线、粗糙度仍会影响实际表现。粗糙度对应的模糊在屏幕空间近似，斜面上的法线扰动限制在画面的 ±4.5%。镜像通道只绘制天空与不透明网格，在平面正面一厘米处裁切，避免反复绘制自身。不含屏幕空间效果、透明网格或递归镜像。海面的反射单独计算。
 
 ## 让金属映出近处的物体
 
-Windows 的 GL 4.3 路径可从当前画面追踪反射。例如在潮湿的石砖、光滑的金属和弯曲的盔甲上使用。主要反射面仍可单独用平面镜，画面之外的环境用全景或局部探针补充。在场景的 `environment` 中设置以下参数。
+调节潮湿的石砖、光滑的金属或弯曲的盔甲时，可在场景的 `environment` 中设置动态反射。Windows DXR 可以追踪相机画面以外的物体，GL 4.3 从当前画面追踪。四项都可用 `c.environment({...})` 调节或通过镜头序列插值。
 
 ```json
 {
-  "screenReflections": 0.85,
+  "reflections": 0.85,
   "reflectionDistance": 35,
   "reflectionThickness": 0.15,
   "reflectionRoughness": 0.56
@@ -205,14 +214,16 @@ Windows 的 GL 4.3 路径可从当前画面追踪反射。例如在潮湿的石�
 
 | 参数 | 取值及效果 |
 | --- | --- |
-| `screenReflections` | 0 到 1。默认 0，不分配专用目标。设为 1 可查看完整效果 |
+| `reflections` | 全局强度，0 到 1。默认 0，保留材质单独启用的倒影 |
 | `reflectionDistance` | 射线的最大世界长度，正数，默认 35 米。远端逐渐回到环境光 |
-| `reflectionThickness` | 射线与相机深度表面的允许误差，正数，默认 0.15 米。细栏杆或薄物体后方拖出长倒影时调低，倒影破碎时试着调高 |
-| `reflectionRoughness` | 0.1 到 1，默认 0.56。高于此粗糙度只使用已有镜面光。调低可减少追踪开销 |
+| `reflectionThickness` | 仅用于屏幕空间搜索。射线与相机深度表面的允许误差，正数，默认 0.15 米。细栏杆或薄物体后方拖出长倒影时调低，倒影破碎时试着调高 |
+| `reflectionRoughness` | 全局反射的粗糙度上限，0.1 到 1，默认 0.56。调低可减少追踪开销。单独指定的 DXR 材质倒影采用自己的粗糙度衰减 |
 
-四项都可用 `c.environment({...})` 调节或通过镜头序列插值。着色时保留材质实际法线、镜面响应与原有环境镜面光。命中后按距离和表面方向过滤反射光，仅替代未使用平面镜的镜面分量。天空、透明材质、水面、粒子和界面不参与追踪。背面、遮挡后和屏外没有完整信息，靠近屏幕边缘的反射会衰减。细小高光和遮挡交界仍可能抖动，可配合时间抗锯齿。严整的镜厅建议使用上面的共享平面镜。
+查看 `resources.gpu.stage.reflections`。`method` 在关闭时也能区分 `dxr` 和 `screen`。`requested` 表示本帧请求了动态反射，`supported` 表示设备支持，`enabled` 表示实际生效，`targetBytes` 统计专用渲染目标字节数。DXR 另报 `materialMirrors`，即本帧提交的带倒影材质且接受光照的不透明绘制批次数。全局为 0 且有此类材质时仍会请求反射，排查时也要查看材质槽和模型内置的 `mirror`。
 
-运行时查看 `resources.gpu.stage.screenReflections` 的 `requested`、`supported`、`enabled` 和 `targetBytes`。分辨率过高导致分层深度数据超过设备单个存储块上限时，该项不启用。帧分析中的 `reflectionGrid`、`reflectionTrace` 和 `screenReflections` 分别记录准备、追踪与过滤合成。多重采样会增加着色和显存成本。可用 `python -B -m tests reflections` 对照平面镜、球面、抛光与粗糙面、材质边界和动态物体。
+**屏幕空间反射**按距离和表面方向过滤反射光，仅替代未使用平面镜的镜面分量。天空、透明材质、水面、粒子和界面不参与追踪。背面、遮挡后和屏外没有完整信息，靠近屏幕边缘的反射会衰减。细小高光和遮挡交界仍可能抖动，可配合时间抗锯齿。严整的镜厅建议使用上面的共享平面镜。
+
+分辨率过高导致分层深度数据超过设备单个存储块上限时，屏幕空间反射不启用。GL 帧分析中的 `reflectionGrid`、`reflectionTrace` 和 `screenReflections` 分别记录准备、追踪与过滤合成。多重采样会增加着色和显存成本。可用 `python -B -m tests reflections` 对照平面镜、球面、抛光与粗糙面、材质边界和动态物体。
 
 实现参考 [McGuire 与 Mara 的屏幕空间射线步进](https://jcgt.org/published/0003/04/04/paper.pdf) 与 [AMD 的层次深度搜索](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/stochastic-screen-space-reflections/)。若境用六层深度区间跳过空白区域，在接收面上按反射距离和粗糙度做空间过滤。
 

@@ -13,6 +13,7 @@
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
 #include <ifscape/reaction3d.hpp>
+#include <ifscape/contact_fit3d.hpp>
 #include <ifscape/soundbank.hpp>
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
@@ -634,7 +635,7 @@ void worldTests() {
       "name":"coast","environment":{"shadowCascades":3,"bloom":0.23,"clouds":0.46,"haze":1.1},
       "ocean":{"height":4.8,"foam":"#effafe","reflection":0.65},
       "entities":[{"id":"pier","light":{"softness":0.5,"cone":38,"shadows":true,
-        "cookie":"assets/leaf.png","scatter":0.02,"priority":3},
+        "cookie":"assets/leaf.png","scatter":0.02,"priority":3,"sourceRadius":0.08},
         "mesh":{"model":"@cube","lodModel":"@sphere","lodDistance":19,"cullDistance":55}}]})");
     const auto scene=World::fromJson(outdoor);
     auto field = outdoor;
@@ -681,11 +682,12 @@ void worldTests() {
         lamp["environment"]["pointShadowLimit"] = bad;
         rejects([&] { World::fromJson(lamp); }, "invalid point shadow limit");
     }
-    check(spot.shadows && spot.cookie=="assets/leaf.png" && spot.scatter==.02f && spot.priority==3,
+    check(spot.shadows && spot.cookie == "assets/leaf.png" && spot.scatter == .02f && spot.priority == 3 &&
+              spot.sourceRadius == .08f,
           "projected spotlight parameters");
     for (const auto& patch : Json::parse(R"([{"cone":0},{"cookie":"assets/../leaf.png"},
                                           {"cookie":"assets/leaf.png.json"},{"cookie":"assets/leaf"},
-                                          {"priority":40000},{"scatter":-1},{"range":0.001}])")
+                                          {"priority":40000},{"scatter":-1},{"range":0.001},{"sourceRadius":-0.1}])")
                                  .get<std::vector<Json>>()) {
         auto invalid=outdoor;
         invalid["entities"][0]["light"].update(patch);

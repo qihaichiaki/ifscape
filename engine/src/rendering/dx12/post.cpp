@@ -5,6 +5,8 @@
 #include "DownPS.dxil.hpp"
 #include "UpPS.dxil.hpp"
 #include "PresentPS.dxil.hpp"
+#include "ScatterPS.dxil.hpp"
+#include "RayScatterPS.dxil.hpp"
 #include <algorithm>
 
 namespace ifscape::render::dx12 {
@@ -55,7 +57,7 @@ uint Post::glow(Viewport v, uint hdr) {
     d_.mark("bloom");
     return bloom_[0]->view.id();
 }
-int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target, bool temporal) {
+int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target, const SceneData& frame, bool traced) {
     const auto& env = c.world.environment;
     auto* cmd = d_.cmd.Get();
     calls_ = 0;
@@ -69,11 +71,29 @@ int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target,
     data.hdr = hdr;
     data.glow = bloom;
     data.depth = z;
+    if (frame.traceSettings.w > 0) {
+        auto& ps = traced ? shadowScatter_ : scatter_;
+        if (!ps)
+            ps = Pass{shader(dxil_ScreenVS), traced ? shader(dxil_RayScatterPS) : shader(dxil_ScatterPS), hdrFormat}
+                     .build(d_);
+        auto& image = resize(medium_, (v.width + 1) / 2, (v.height + 1) / 2, hdrFormat);
+        const auto rtv = image.write(d_);
+        d_.viewport({0, 0, image.width, image.height});
+        cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
+        passOptions(d_, data);
+        cmd->SetPipelineState(ps.Get());
+        cmd->DrawInstanced(3, 1, 0, 0);
+        ++calls_;
+        image.read(d_);
+        data.volume = image.view.id();
+        d_.mark("scattering");
+    } else if (medium_)
+        d_.retire(std::move(medium_));
     if (lens.active()) {
         lens.resolve(data);
         calls_ += 3;
     }
-    const bool filter = temporal ? env.temporalSharpness > 0 : env.fxaa;
+    const bool filter = frame.previousWind.w > 0 ? env.temporalSharpness > 0 : env.fxaa;
     if (!filter && display_)
         d_.retire(std::move(display_));
     const auto output = filter ? resize(display_, v.width, v.height, gradedFormat).write(d_) : target;
@@ -98,16 +118,15 @@ int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target,
 }
 size_t Post::bytes() const {
     size_t total = display_ ? size_t(display_->width) * display_->height * 4 : 0;
+    if (medium_)
+        total += size_t(medium_->width) * medium_->height * 8;
     for (const auto& image : bloom_)
         if (image)
             total += size_t(image->width) * image->height * 4;
     return total + lens.bytes();
 }
 Json Post::stats() const {
-    return {{"bloomLevels", bloom_[0] ? levels : 0},
-            {"lens", lens.stats()},
-            {"displayFilter", bool(display_)},
-            {"targetBytes", bytes()},
-            {"passes", calls_}};
+    return {{"bloomLevels", bloom_[0] ? levels : 0}, {"scattering", bool(medium_)}, {"lens", lens.stats()},
+            {"displayFilter", bool(display_)},       {"targetBytes", bytes()},      {"passes", calls_}};
 }
 } // namespace ifscape::render::dx12

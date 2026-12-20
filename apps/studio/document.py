@@ -98,7 +98,7 @@ ENVIRONMENT = {
     "mirrorPoint": [0, 0, 0],
     "mirrorNormal": [0, 1, 0],
     "mirrorScale": 0,
-    "screenReflections": 0,
+    "reflections": 0,
     "reflectionDistance": 35,
     "reflectionThickness": 0.15,
     "reflectionRoughness": 0.56,
@@ -125,6 +125,7 @@ LIGHT = {
     "cookie": "",
     "priority": 0,
     "scatter": 0,
+    "sourceRadius": 0,
 }
 PROBE = {"map": "", "size": [10, 10, 10], "intensity": 1, "fade": 1, "projected": True, "priority": 0}
 VOLUMES = {"light": LIGHT, "probe": PROBE}
@@ -415,13 +416,16 @@ class Document:
                 require(self.three, "请选择三维场景。", path=path)
                 return obj, name, body_fields(merge(prefab, obj)), self.scene
             section = fields[2]
+            if fields[2:] == ["mesh", "model"]:
+                active = merge(prefab, obj).get("mesh")
+                require(isinstance(active, dict) and "model" in active, "请选择带模型的对象。", path=path)
+                dest = obj.setdefault(section, {}) if write else obj.get(section, {})
+                return dest, name, active[name], self.scene
             if fields[2:] == ["mesh", "instances"] and not member and (obj.get("mesh") or {}).get("instances"):
                 return obj["mesh"], name, obj["mesh"][name], self.scene
             if len(fields) == 4 and name in COMPONENTS.get(section, {}):
                 active = merge(prefab, obj).get(section)
                 require(isinstance(active, dict), "只能调整已有组件。", path=path)
-                if section == "mesh":
-                    require(not active.get("model", "@").startswith("@"), "基本体没有动画。", path=path)
                 dest = obj.setdefault(section, {}) if write else obj.get(section, {})
                 return dest, name, active.get(name, COMPONENTS[section][name]), self.scene
             if material_slot(fields):
@@ -685,6 +689,17 @@ class Document:
         require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
         after = dict(self.patch)
         clips = {}
+        # Journal entries are leaf diffs and need not be ordered by dependency.
+        # Validate clips on the final model rather than on its saved predecessor.
+        restored_models = (
+            {
+                row["path"]: row.get("value")
+                for row in rows
+                if isinstance(row, dict) and isinstance(row.get("path"), str) and row["path"].endswith("/mesh/model")
+            }
+            if recovery
+            else {}
+        )
         targets = {}
         transforms = {}
         for change in rows:
@@ -693,6 +708,8 @@ class Document:
             fields = split(path)
             if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "instances"]:
                 raise Problem("read_only", "请通过重绘散布组替换实例资源。", path=path)
+            if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "model"]:
+                raise Problem("read_only", "请先用 plan.replace 检查模型依赖，再通过 compose.replace 试换。", path=path)
             if "file" in change:
                 expected = "game.json" if fields[0] == "config" else self.scene
                 require(change["file"] == expected, "这条修改属于其他源文件。", "wrong_scene", file=expected)
@@ -738,6 +755,11 @@ class Document:
                 require(
                     fields[1] in self.current["entities"], "该对象不在场景草稿中。", "generated_entity", id=fields[1]
                 )
+                if not recovery and len(fields) == 4 and fields[2] == "mesh" and fields[3] in ANIMATION:
+                    # A substituted mesh can have clips even when the saved
+                    # source was a primitive. Validate against the active draft.
+                    mesh = self.current["entities"][fields[1]].get("mesh", {})
+                    require(not mesh.get("model", "@").startswith("@"), "基本体没有动画。", path=path)
             _, _, old, _ = self.target(path, self.first, self.origins)
             if len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"):
                 transforms[path] = (fields[1], fields[2], old)
@@ -760,7 +782,9 @@ class Document:
                         break
             if value and fields[0] == "entities" and fields[2:] in (["mesh", "animation"], ["mesh", "blendAnimation"]):
                 mesh = self.current["entities"][fields[1]]["mesh"]
-                for file in filter(None, (mesh["model"], mesh.get("lodModel"))):
+                model = restored_models.get(entity_path(fields[1]) + "/mesh/model", mesh["model"])
+                require(isinstance(model, str) and not model.startswith("@"), "基本体没有动画。", path=path)
+                for file in filter(None, (model, mesh.get("lodModel"))):
                     if file not in clips:
                         source = self.project.path / file
                         require(

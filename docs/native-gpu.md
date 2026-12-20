@@ -24,7 +24,11 @@ python ifscape.py run $p --renderer d3d12
 
 8 盏以内逐灯处理。更多光源由计算着色器按 16 像素宽的列、16 像素高的行和 64 段对数深度分别生成位图。每个受光点取三者交集，按原顺序处理可能照亮它的光源。没有每个区域只保留前几盏灯的限制。`stage.clusters` 提供分区数量、实际位图大小和分配容量。缩小光源范围可以减少着色成本。大量覆盖全屏的灯仍然昂贵。
 
+反射射线可以命中视锥外的点。启用反射时，另按相机周围的三个世界坐标轴各划分 128 个区间。越靠近相机区间越短，最外的区间一直延伸到无穷远。用 `stage.clusters.reflectedBands` 确认这组分区。大量远处小灯聚集时，仍可能有多余的候选光源。
+
 ## 光追阴影
+
+`environment.shadowSoftness` 缩放日面投影半径和未指定半径的局部灯。局部灯可单独设 [`sourceRadius`](lighting.md)，只改变投影。两者均为 0 时使用单条阴影射线。柔和模式在灯面上取样，连续画面通过时序累积减小噪声，孤立截图使用更多采样。大半径、动态遮挡和极亮灯光会放大颗粒感与耗时。
 
 开启有投射物的太阳阴影或局部灯光阴影，需 `device.rayQuery` 为真，即 [DXR 1.1 内联光线查询](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)。平行光按相机远平面距离追踪。点光和聚光灯按实际距离追踪，所有设了 `shadows` 的灯均可投影，无需划分阴影贴图。单灯成本随照亮的像素增加。
 
@@ -32,11 +36,31 @@ python ifscape.py run $p --renderer d3d12
 
 `stage.dxr` 中的 `instances` 为光追实例数，`staticBuilds` 是本帧新建静态网格数，`deformedVertices` 是本帧重新构建的变形顶点数，`tlasReused` 代表整棵实例层次结构复用，`bytes` 含构建时工作区。用 `python -m tests d3d12` 在符合要求的 Windows 设备上核对相机背后的投影。
 
+## 间接光遮蔽
+
+同时设置 `horizonOcclusion: true` 和正数 `ambientOcclusion` 可以增强墙角、手指和道具接触面的立体感。`occlusionRadius` 以米为单位，建议从角色鞋长到两倍鞋长起调。D3D12 使用 DXR 1.1 的短射线，屏幕外的投影物也能遮蔽间接光。直射光、发光分量、无光照材质、半透明接收面和 UI 保持原值。
+
+深度预绘同时输出几何法线和着色法线。第一帧每个着色点发 10 条射线，持续时序重建时发 2 条。沿表面平面与法线去噪，动态细节仍可能出现颗粒。可参考 [Microsoft 的实时遮蔽样例](https://github.com/microsoft/DirectX-Graphics-Samples/blob/master/Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/readme.md)。若境复用主画面的时序历史。额外缓冲每像素 6 字节。检查 `stage.horizonOcclusion`、帧分析 `ambientRays` 和 `ambientFilter`。
+
+## 舞台灯光
+
+给点光或聚光灯设置正数 `light.scatter` 可照亮视线内的空气。聚光灯沿局部负 Z 轴照射，`cookie` 使用彩色灯片，`shadows` 控制光路遮挡。用 `stage.scatteringLights` 和 `stage.post.scattering` 核对状态，在帧分析中看 `scattering` 耗时。
+
+每条视线先与光源范围和投影面求交，按入射角积分。灯片细节与阴影分开采样。沿遮挡深度边缘重建半分辨率亮度，半透明物体不截断体积光。细至一个像素的线、紧贴灯头的物体和高速掠过的光束仍可能不稳定。
+
 ## 运动和重放
 
 使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧和分辨率变化自动清空历史。半透明物件与界面在重建后合成。当前为单次光栅采样，`samples` 不控制 D3D12 的多重采样。
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
+
+## 真实几何反射
+
+用 `environment.reflections` 控制场景中抛光表面的动态反射强度，范围 0 到 1。若只想让指定物件参与，把全局强度设为 0，在相应材质设置 `mirror`。两者取较强的一项。D3D12 使用 DXR 1.1，每个可见表面根据实际法线选择反射方向，能映出镜头后方的物件。无需设置平面位置。OpenGL 的 `mirrorScale` 和 `reflectionThickness` 对此路径无效。
+
+反射会替换一部分环境镜面光。命中后取三角形上实际的纹理、实例颜色、骨骼与材质，评估太阳、局部灯光和环境贴图。纹理采样使用[射线锥足迹](https://link.springer.com/chapter/10.1007/978-1-4842-7185-8_7)。`reflectionDistance` 以米为单位，超出范围或射线没有命中时保留原环境光。`reflectionRoughness` 为全局反射的粗糙度上限。专门指定的镜面使用材质粗糙度过滤，接触处更清晰。
+
+当前仅一次反射，支持不透明和镂空几何。透射、半透明和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
 
 ## 镜头
 
@@ -44,4 +68,4 @@ python ifscape.py run $p --renderer d3d12
 
 ## 当前边界
 
-已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、镜头、调色、2D 画面和界面。软阴影、体积光、水面、特效和 Studio 拾取仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。
+已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、动态反射、镜头、调色、2D 画面、界面和 Studio 拾取。水面和特效仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

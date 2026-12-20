@@ -5,7 +5,7 @@ import {Guides} from './guides.js';
 import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
 import {Irradiance,fieldRows,validateField} from './irradiance.js';
-import {ScreenReflections,screenRows,validateReflections} from './screen-reflections.js';
+import {Reflections,validateReflections} from './reflections.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -68,7 +68,7 @@ export const lightingTabs=[
   ['light','灯光','light',[
     '灯具',['color','灯色'],['intensity','强度',0,160,.1],['range','半径 m',.1,30,.1],
     ['scatter','体积散射',0,.08,.001],['priority','优先级',-10,10,1],
-    '投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['cookie','灯片']
+    '投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['sourceRadius','光源半径 m · DXR',0,.5,.001],['cookie','灯片']
   ]],
   ['probe','探针','probe',[
     '区域照明',['map','光照图'],['intensity','强度',0,4],['projected','盒投影'],['priority','优先级',-10,10,1],
@@ -120,7 +120,7 @@ export class Lighting extends Trial{
       this.pair=$('#lightPair');
       this.pair.onclick=()=>this.exportPair();
     }else this.environmentTab='panorama';
-    this.screen=new ScreenReflections(this);
+    this.reflections=new Reflections(this);
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -186,9 +186,10 @@ export class Lighting extends Trial{
   fields(tab){
     this.tab=tab;
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
-    const budget=this.writeCamera&&['sun','light'].includes(tab);
+    const lampPanel=this.writeCamera&&['sun','light'].includes(tab);
+    const budget=lampPanel&&this.live.resources?.gpu?.stage?.pointShadowSupported!==undefined;
     const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
-      this.field?.active?fieldRows:this.screen.active?screenRows:entries;
+      this.field?.active?fieldRows:this.reflections.active?this.reflections.rows:entries;
     this.section=section;
     const set=this.values[section];
     for(const button of $$('[data-light-tab]')){
@@ -225,7 +226,7 @@ export class Lighting extends Trial{
       else html+='<p class="hint">盒投影适合室内。实体原点是采集中心，尺寸随实体缩放。</p>';
     }
     if(tab==='ibl'){
-      const tabs=[['panorama','全景与镜面'],['screen','屏幕反射']];
+      const tabs=[['panorama',this.mirror.viaRays?'全景照明':'全景与镜面'],['reflections','动态反射']];
       if(this.field)tabs.push(['field','烘焙间接光']);
       html+=`<div class="field-tabs" role="group" aria-label="环境照明">${tabs.map(([id,label])=>
         `<button data-environment="${id}" aria-pressed="${id===this.environmentTab}">${label}</button>`).join('')}</div>`;
@@ -259,10 +260,12 @@ export class Lighting extends Trial{
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(budget)this.panel.insertAdjacentHTML('beforeend','<p id="pointShadowInfo" class="hint" role="status"></p>');
+    else if(lampPanel&&this.mirror.viaRays)this.panel.insertAdjacentHTML('beforeend',
+      '<p class="hint">DXR 按实际距离追踪灯光阴影。投影成本随覆盖的像素和灯数增加。</p>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
     this.field?.mount();
-    this.screen.mount();
+    this.reflections.mount();
     this.mirror.mount(panorama&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
@@ -308,7 +311,7 @@ export class Lighting extends Trial{
     const spot=$('#spotPreset',this.panel);
     this.grade?.refresh();
     this.field?.refresh();
-    this.screen.refresh();
+    this.reflections.refresh();
     if(spot){
       const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
       spot.hidden=!omni;point.hidden=omni;point.disabled=cookie;
@@ -370,10 +373,10 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.screen.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  referenceRequest(plan){return this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.grade.isolating||this.field.isolating||this.screen.isolating){
+      if(this.grade.isolating||this.field.isolating||this.reflections.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -407,23 +410,29 @@ export class Lighting extends Trial{
       }
       const overflow=lightOverflow||projectorOverflow||volumeOverflow||indirectOverflow||dropped;
       this.budget.classList.toggle('error',!!overflow);
-      const text=`灯光 ${localLights}　聚光投影 ${projectors}　散射 ${volumeLights}　探针 ${probeVolumes}`;
+      const counts=[['灯光',localLights??stats.lights],['聚光投影',projectors],['散射',volumeLights??stats.scatteringLights],
+        ['探针',probeVolumes],['光照图',stats.probes]];
+      const text=counts.filter(([,v])=>Number.isFinite(v)).map(([label,v])=>label+' '+v).join('　');
       const compute=c?.method==='compute';
-      const grid=!c?'':compute?`计算着色器 · 分区峰值 ${c.peakLights}/${c.lightsPerCell}`:
-        `纹理分区 · 每区上限 ${c.lightsPerCell}`;
+      const grid=compute?`计算着色器 · 分区峰值 ${c.peakLights}/${c.lightsPerCell}`:
+        c?.method==='texture'?`纹理分区 · 每区上限 ${c.lightsPerCell}`:
+        c?.method==='axes'?`三轴分区 ${c.columns} × ${c.rows} × ${c.depth}`:
+        c?.method==='direct'?'直接遍历':'';
       const alert=[compute&&c.droppedSources&&'舍弃光源 '+c.droppedSources,
         compute&&c.droppedLightLinks&&'舍弃分区引用 '+c.droppedLightLinks,
         !compute&&lightOverflow&&'灯光超限 '+lightOverflow,projectorOverflow&&'聚光投影舍弃 '+projectorOverflow,issue,
         volumeOverflow&&'散射舍弃 '+volumeOverflow,indirectOverflow&&'胶囊超限 '+indirectOverflow].filter(Boolean);
       this.budget.textContent=overflow?alert.join(' · '):[text,points?usage:grid].filter(Boolean).join('　');
-      this.budget.title=[text,usage,grid,c&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
-        c&&`本帧光照数据上传 ${stats.lightUploadBytes} 字节`,compute&&'同一盏灯可能在多个分区超限。'].filter(Boolean).join('\n');
+      this.budget.hidden=!this.budget.textContent;
+      this.budget.title=[text,usage,grid,c?.activeLimit&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
+        Number.isFinite(stats.lightUploadBytes)&&`本帧光照数据上传 ${stats.lightUploadBytes} 字节`,
+        c?.method==='axes'&&`光照分区占用 ${c.bytes} 字节`,compute&&'同一盏灯可能在多个分区超限。'].filter(Boolean).join('\n');
     }
     const show=this.volumeOn&&['light','probe'].includes(this.tab)&&this.live.entities[this.id]?.[this.tab];
     this.guides.canvas.hidden=!show;
     if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
     this.field?.render(stats);
-    if(!this.again||this.playClock)this.screen.render(stats);
+    if(!this.again||this.playClock)this.reflections.render(stats);
     return result;
   }
   proposal(){

@@ -45,6 +45,8 @@ def add_points(game, work):
 
 def fixture(work, reports, jobs):
     game = rooms(work / "rooms")
+    write_json(game.path / "game.json", {**game.game, "player": {"windowsRenderer": "gl43"}})
+    game = Project.load(str(game.path))
     (game.path / "assets/scripts/main.lua").write_text("return {update=function() end}", encoding="utf-8")
     directory = work / ("windows-" + game.copy_id)
     binary = build(game, "windows", directory, clean=False, no_build=False, quiet=True, jobs=jobs, dev=True)
@@ -247,6 +249,7 @@ def main():
     options.add_argument("--work", type=Path, required=True)
     options.add_argument("--reports", type=Path, required=True)
     options.add_argument("--jobs", type=int, default=3)
+    options.add_argument("--dxr", action="store_true", help="Also exercise DXR material and global reflection trials.")
     args = options.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
@@ -254,18 +257,30 @@ def main():
     home = args.work / "home"
     home.mkdir()
     with browser() as web:
-        for check in (exercise, fallback):
-            if check is fallback:
+        for renderer in ["gl43", "gl33", "d3d12"] if args.dxr else ["gl43", "gl33"]:
+            if renderer != "gl43":
                 config = game.path / "game.json"
-                write_json(config, {**read_object(config), "player": {"windowsRenderer": "gl33"}})
+                write_json(config, {**read_object(config), "player": {"windowsRenderer": renderer}})
                 game = Project.load(str(game.path))
             binary = build_player(game, args.work, "windows", jobs=args.jobs)
             with server(game.path, home, use_build=True, build_dir=binary, target="windows") as run:
                 page, errors = page_for(web, run)
                 try:
-                    check(page, run, game, args.reports)
-                    points(page, run, game, args.reports, supported=check is exercise)
-                    studio_reflections.exercise(page, run, game, args.reports, supported=check is exercise)
+                    reports = args.reports
+                    if renderer == "d3d12":
+                        reports = reports / "dxr"
+                        reports.mkdir()
+                    else:
+                        (exercise if renderer == "gl43" else fallback)(page, run, game, reports)
+                        points(page, run, game, reports, supported=renderer == "gl43")
+                    studio_reflections.exercise(
+                        page,
+                        run,
+                        game,
+                        reports,
+                        supported=renderer != "gl33",
+                        method="dxr" if renderer == "d3d12" else "screen",
+                    )
                 except Exception:
                     shot(page, args.reports / "failure.png")
                     print(errors)

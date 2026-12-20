@@ -19,6 +19,8 @@ python ifscape.py asset retarget $actor $actor --profile "$case/profile.json" --
 
 - `status` 为 `ready` 表示未发现预检问题。`review` 会生成可编辑配对表，先读 `warnings` 再决定如何烘焙。不能确定唯一映射、双足链缺失、祖先冲突、选中动作完全丢失或目标已有同名片段时，会报错并保留输出路径。
 - `pairs` 列出实际配对依据。工具识别同名骨骼、左右侧命名、常用关节别名和不同节数的脊柱。省去的辅助骨仍可能通过已配对的后代传递旋转。每段 `clips[].moving` 统计有明显变化的变换节点数，`contributing` 统计其中能传递某种运动的节点数。两项相等也要检查姿势、比例和接触点。
+- `hands` 按左右列出识别出的手臂。`chain` 是可供下文 `grips` 使用的源节点，`target` 是对应目标骨骼。`helpers` 表示中间辅助骨，`sourcePoints`、`targetPoints` 各取最多八个有唯一名称的直接子挂点。这里只列建议，不会自动添加握持约束。
+- `hands[].contactFit` 是[运行时多点接触](contact_fit3d.md)的节点建议。它选择肘部以下的第一个关节，确保由肩和肘参与求解。如果手下只有一个直接承载装备网格的槽，建议用该槽作为 `point`。使用前按实际道具确认接触位置。出现 `gripIssue` 或 `contactIssue` 时检查中间配对、父链和骨长。
 - 双腿完整时，工具用两侧大腿根的水平连线估算朝向，并按双腿总长度之比设置平移比例。`segments` 记录中立姿势中骨段长度、扣除统一缩放后的比例和方向角。方向差超过 12 度或相对比例偏差超过 8% 会提示复核。检查转向、鞋底和握持点后，可手动增加下文的参考帧、腿链和握持约束。
 - 自写配对表直接运行 `asset retarget` 也会检查常见双足骨架。当腿部动画漏配或骨盆平移被忽略时，查看 `transfer.warnings` 中的 `retarget_legs`、`retarget_pelvis`。明确用 `null` 跳过的节点不提示。
 
@@ -136,6 +138,40 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 
 `chain` 使用源骨名。`anchor` 必须是目标模型的节点名。`point` 为锚点局部坐标，`offset` 为目标手腕到掌心的手腕局部偏移，二者默认都为零。两点重合时握稳。若要控制手腕方向，给出相对锚点的单位四元数 `rotation`，顺序为 XYZW。`engage`、`release` 可选，各用归一化时间的开始、结束值控制接近和松开。省略时从首帧握到末帧。各条链依次求解，锚点不能依赖当前或后面的手。要保留目标武器自己的局部姿态，可在 `map` 中跳过源武器及其挂点。
 
+### 保留手相对身体的运动
+
+固定抓点适合握杖。饮水时手和杯子需要跟着头动，也要保留原片里手在嘴边微调的轨迹。用[跨角色示例](#跨角色复现)的两个 CC0 原件生成单片段配对表。
+
+```powershell
+python ifscape.py asset retarget-plan UAL1_RM.glb Knight.glb --clip Drink --prefix UAL_ --out drink.json --json
+```
+
+将 `drink.json` 里的 `clips.Drink` 换成下列对象。这里的偏移按骑士摘下头盔后的脸型选取，其他角色应重新量点。目标的肩宽和手长由目标骨架决定。
+
+```json
+{
+  "as": "UAL_Drink",
+  "grips": [{
+    "chain": ["upperarm_r", "lowerarm_r", "hand_r"],
+    "anchor": "head",
+    "follow": "middle_01_r",
+    "socket": "handslot.r",
+    "point": [-0.16, -0.145, 0.295],
+    "engage": [0.12, 0.2],
+    "release": [0.675, 0.74]
+  }]
+}
+```
+
+```powershell
+python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile drink.json --out drink.glb --json
+```
+
+- `socket` 可选，指定目标手腕或其后代，`offset` 此时相对该节点。工具逐帧测量实际点位，能跟随活动手指和装备。没有 `socket` 时仍以链末端为准。
+- `follow` 指向源手或其后代，不要求这根手指本身已配对。`anchor` 必须有对应的源骨骼。工具逐帧取源点相对源锚点的位置，按两套中立姿势和 `yaw` 对齐，再加上目标锚点局部的 `point`。可用 `followScale` 缩放这段相对运动，默认 1，采用原来的物理长度。腿长决定的行走比例不会改变手里的道具。省略 `follow` 时沿用固定抓点。
+- 握持链可以跨过未配对的辅助骨，例如骑士肘部与手之间的 `wrist.r`。这些节点保留目标局部姿势，随整段转动。如果中间骨也有独立配对，请把它纳入三段节点列表，或在 `map` 中明确放弃相应的源骨。
+- 这段动作中骑士的握持槽在全权重时间内，目标轨迹与烘焙姿势的采样偏差低于 0.1 毫米。戴盔时护颏仍会挡住手，可以通过[节点开关](model_nodes.md)临时隐藏 `Knight_Helmet`。挂点对齐不保证道具与脸部网格完全无穿插。模型里没有附带水杯。
+
 ## 用报告决定是否重烘
 
 `--json` 报告附带源、目标、配对表及输出的 SHA256。`transfer.map` 与 `transfer.unmapped` 用于核对配对情况。每段动作都会列出以下量，距离单位为米。
@@ -146,6 +182,7 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 | `legs[].stanceError`、`reachError` | 分别检查承重点与目标的最大距离、全片脚踝在烘焙键上的最大未达距离。 |
 | `legs[].penetration` | 设置 `floor` 或 `probes` 时检查最低点下探深度。 |
 | `grips[].before`、`after` | 当前握持强度对应的目标点距手掌的最大距离。 |
+| `grips[].heldError`、`peakPhase`、`helpers` | 全权重阶段的最大偏差、整段最大偏差所在相位、跨过的辅助骨。若全权重时准确但过渡误差大，检查接近和松开的时刻。 |
 | `drop`、`travel`、`velocity` | 最大骨盆下沉、目标每周期平移和每秒速度。 |
 
 校正后的滑移、承重误差、穿地和完全握稳后的偏差还会抽查相邻键的中点。超过 1 厘米会产生 `warnings`。顶层加入 `"maxError": 0.003` 可令超过 3 毫米的结果以 `retarget_reach` 失败。应结合实际控制器和相机检查连续播放，尤其是鞋尖、肘部、道具与衣摆。抽样不会检测所有时刻，也不处理关节限位、手指包覆或场景避碰。

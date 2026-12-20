@@ -49,6 +49,21 @@ python ifscape.py studio open ../MyGame --collaborate
 
 启动回执发出时可能还没有播放器。进入工作台后，用 `studio state --session ID --json` 或 `describe` 查询当前状态。连接了独立开发播放器时，`host.session` 会列出实际协商到的会话版本和能力。没有声明可选能力时，工作台使用已有控制和 PNG，并在场景修改时重新启动预览。
 
+### 在原生画面中选取表面
+
+在 `game.json` 的 `player.windowsRenderer` 选择 `"d3d12"` 时，场景、试玩、拾取、F8 和 F10 使用同一渲染器。工作台中单击模型可选中对象和命中的材质。AI 也可以读取同一个像素。将 `ID` 换成协作会话号，下例适用于 1280 × 720 的设计画布。
+
+```powershell
+$revision = (python ifscape.py studio state --session ID --json | ConvertFrom-Json).revision
+python ifscape.py studio op --session ID --base $revision --op pick --args '{"view":"scene","point":[640,360],"rect":[480,270,320,180]}' --json
+```
+
+`point` 和可选的 `rect` 都从设计画布左上角计，矩形为 `[左,上,宽,高]`。`result.id` 和 `bounds` 给出该点命中的实体和它在整个视口的可见外接矩形。`surface.sample` 是实际像素中心，`world` 和 `local` 分别为世界坐标和实体局部坐标。网格还会报告从近到远的 `depth`（0 到 1）、`usedModel`、`material` 和可用的 `node`。实例组按所属实体统计。框选的 `coverage` 按可见像素数降序排列，窗口缩放时计数随实际渲染分辨率变化。
+
+Direct3D 12 拾取复用动画、形变、风、远近模型和实例位置，按像素中心单次采样，镂空部分可选中后方物体。半透明表面达到 1/255 时可选，二维精灵在网格上方。后期光晕、时间抗锯齿的历史残影、普通 HUD 和粒子不参与。使用 `"view":"game"` 单点选取时，作者声明的 `c.region` 交互区优先。框选会把区域列在 `regions` 中，独立于像素计数。只请求拾取时无需传输全帧图像。
+
+`studio state --full` 的 `runtime.resources.gpu.device.path` 标明实际渲染器。Direct3D 12 开发版的 `previewReadbackBytes` 记录复用的图像读回缓冲大小，上限 64 MiB。首次拾取后，`picking` 记录图块尺寸、目标字节和读回字节。它们随下一次游戏画面统计更新，暂停期间的观察保留原游戏帧统计。
+
 ### 无编辑器的本地控制
 
 独立 `live` 会话可直接驱动 Windows 开发播放器，不需要浏览器或 Studio。以下 PowerShell 示例启动隐藏窗口，从初始状态重演按住 W 的四步输入，观察屏幕中心并释放播放器。
@@ -90,6 +105,37 @@ Windows Lua 工程暂停时按需为可见模型、基本体和带网格的预�
 预制体作为独立、可见的根实例放置，保留预制体引用。拖入裸模型只创建网格。碰撞、逻辑和属性可从已有预制体继承，或通过复制现有实例保留。复制与删除不重写脚本和自定义属性中的 ID。原始资源文件和预制体定义不受影响。
 
 若删除了启动脚本依赖的对象，工作台可能显示上一次有效画面。顶部会提示预览失败并暂停保存。查看原因后可直接撤销，再核对开局。重新连接时未保存的草稿仍可恢复。启动通过后，请继续试玩核对只在后续剧情、物理或动态生成中使用的引用。
+
+### 从白盒试换成正式模型
+
+先在场景里选中 1 到 64 个直接带网格的对象，再打开资源栏中的模型、方块或球体卡片，点「试换选中」。拖动中间的分界线，比较同一镜头下的开局外观。金色圆点标明固定位置，浅绿色轮廓显示实体碰撞。Alt 单击可切换辅助线。保留对象 ID 和预制件引用，子节点也能单独选择。父对象与后代请分两批操作。
+
+- **固定位置**默认保留世界包围盒底面中心，适合路灯、桌椅。门轴或挂件可选「对象原点」。悬浮物也可对齐包围盒中心。
+- **调整大小**默认等比匹配世界高度。「按原长宽高拉伸」按模型局部三轴分别匹配，保留镜像，可能改变比例。「保留原缩放」沿用对象已有变换的缩放数值。包围盒基于开局绑定数据，角色动作和风摆后的轮廓需要另行核对。
+- **碰撞体**默认保持开局位置，必要时补偿世界偏移。原先直接引用可见模型的三角网格会将原模型保留为独立碰撞代理。要保持网格碰撞原形须同时保留缩放。也可选择跟随对象变化，或把盒、球、胶囊重新贴合新模型。重新贴合只计算当前网格，不含子对象。关节锚点不变。
+- **材质与动作**默认保留已有槽和片段名。缺失时可选「清除实例覆盖」或「停止开局动作与过渡」，核对即将停用的名称。不会重命名动作，也不改写素材和预制件源文件。实例组、节点选择、变形、分层动画、约束及遮挡体绑定需要单独迁移。请在试玩中核对远景模型、脚本挂点、子对象及实际接触位置。
+
+检查警告并勾选确认后点「应用」。Ctrl + Z 整批撤销，Ctrl + S 查看差异再保存。有错误时整批保持原状。
+
+AI 先向 `plan` 传入以下参数。可选值和默认顺序见 `describe` 的 `catalog.replace.choices`。
+
+```json
+{
+  "replace": {
+    "ids": ["lamp", "gate"],
+    "source": "assets/props/lantern.glb",
+    "anchor": "base",
+    "fit": "height",
+    "collision": "preserve",
+    "materials": "keep",
+    "motion": "keep"
+  }
+}
+```
+
+核对 `items[].before`、`after`、`collision` 与 `issues`。`canApply` 为真时，把返回的 `replace` 和 `planHash` 交给同一版本的 `compose`。有警告时须明确传 `acceptWarnings: true`。遇到 `stale_plan` 请重新试算。已使用该模型的对象列在 `skipped`，不会被重置。
+
+离线 `studio project` 的试换计划还返回 `candidateContent`。确认写入时用 `transaction`，将上述应用参数放在 `compose` 里，外层传 `stamp`、`content`（填 `candidateContent`）和 `save: true`。离线只验证场景数据，脚本和动画仍需试玩。
 
 ### 批量排座、铺街区和沿路布灯
 
@@ -271,12 +317,16 @@ F8 点选反馈记录实际取样的模型和材质名。细节层级交替时�
 
 ## 让地面或墙面映出实时倒影
 
+**DXR 光线追踪**下，选中地板、墙面或弯曲的金属，进入「试调材质 → 表面」设置「倒影比例」。可先试 0.9，再把粗糙度降至 0.1。播放器从真实表面追踪倒影，无需取面。这里会同时显示材质倒影比例和全局反射强度。若调低倒影比例看不出变化，检查全局强度是否更高。
+
+**GL 共享平面镜**适合平坦的反射面。
+
 1. 在实体表面选中想用的材质。在「试调材质」的「表面」页展开「场景共享反射面」，点「取面并启用」，再单击画面内平坦、无遮挡的一处。取面时会检查中心和周围八个位置的可见深度、对象、模型、材质及共面程度。曲面、边缘或被另一对象挡住时会提示重选。
 2. 用格网检查平面位置，短线指向取面时的镜头一侧。可以手填世界坐标点和非零法线，或点「翻面」。镜头在背面时跳过该反射视图。平面固定在世界中，物体移动或变形后不会自动跟随。
 3. 若尚未启用，取面会把反射分辨率设为画面宽高的 50%，并将当前材质的倒影比例设为 0.9。试试将粗糙度降至 0.1，再打开「对比」检查细节。提高分辨率时留意额外绘制和显存开销。显示的倒影绘制次数也包括海面的反射。
 4. 点「应用到草稿」可将材质和共享平面作为一次编辑，Ctrl + Z 一起撤销。「镜头与光照」的「环境」页也能单独取面和调节平面，材质保持不变。
 
-一个场景只有一个共享反射面。仅对共面的材质打开倒影，平行但高度不同的地板也会产生错位。分辨率为 0 时关闭平面镜。曲面或其他高度的表面可试用[屏幕反射](#让金属映出画面中的物体)，屏外环境可用全景光照和区域探针。
+一个场景只有一个共享反射面。仅对共面的材质打开倒影，平行但高度不同的地板也会产生错位。分辨率为 0 时关闭平面镜。曲面或其他高度的表面可试用[动态反射](#让金属映出画面中的物体)，屏外环境可用全景光照和区域探针。
 
 ## 同一时刻比较两种光线
 
@@ -352,15 +402,15 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 3. 要让光照只覆盖一间屋，拖动光照图卡片到地板，或点「放置探针」。新探针宽 8、高 4、深 8 米，采集中心在底面上方 2 米。将其移动、旋转到原采集位置和方向。选中它，点检查器「调整探针」。打开「范围」可看到蓝色外框和过渡带内缘的虚线。框体继承实体及父级缩放，过渡带以米计。盒投影适合室内。较高优先级先占用混合权重。一个模型图元只会选两个相交探针，横跨多间屋的模型建议拆开。
 4. 从「布景」放置聚光灯，再点检查器「调整灯光」。灯片接受 `assets/` 下的 PNG 或 JPEG。局部 −Z 是投影方向，+Y 对应图像上方。使用聚光阴影或灯片时，半锥角至少 0.1°、半径至少 0.01 米。体积散射可从 0.01 试起。点「范围」显示光锥、光程和半径截止处，画面中金色圆点标出灯片上方。
 5. 点「转为点光源」或将半锥角设为 0°，灯会向四周发光。转换前先移除灯片。开启点光阴影时，半径至少 0.01 米。原生 GL 4.3 每盏点光需要六面 512² 阴影图，若不透明灯罩包住灯源，可关闭灯罩的投影。GL 3.3 和 Web 保留点光照明，省略阴影。
-6. 「灯光」与「日光」页底部都有场景共用的点光阴影上限。默认 4 盏，0 为停用，最多 8 盏。此设置独立于太阳阴影开关。聚光投影和体积散射各有 8 盏的独立上限。查看试调窗顶部的实际用量，超过预算时可提高关键灯优先级，或关闭装饰灯的阴影。「对比」模式下辅助线只显示在试调一侧。点「应用到草稿」后跨页修改可整体撤销。
+6. D3D12 使用光追阴影，投影成本随覆盖的像素和灯数增加。可调「光源半径」控制柔和程度。GL 的「灯光」与「日光」页底部有场景共用的点光阴影上限。默认 4 盏，0 为停用，最多 8 盏。此设置独立于太阳阴影开关。GL 的聚光投影和体积散射各有 8 盏的独立上限。查看试调窗顶部的实际用量，超过预算时可提高关键灯优先级，或关闭装饰灯的阴影。「对比」模式下辅助线只显示在试调一侧。点「应用到草稿」后跨页修改可整体撤销。
 
 ### 让金属映出画面中的物体
 
-1. 让镜头同时看见抛光金属和附近的明亮物体。进入「镜头与光照 → 环境 → 屏幕反射」，点「试用 80%」，勾选「只对比屏幕反射」。左图关闭屏幕反射，右图显示试调结果。两侧沿用同一机位、时刻和其他试调参数。拖动分隔线查看差别。
+1. 让镜头同时看见抛光金属和附近的明亮物体。进入「镜头与光照 → 环境 → 动态反射」，点「试用 80%」，勾选「只对比全局强度」。左图全局强度为 0，右图显示试调结果。两侧沿用同一机位、时刻和其他试调参数。拖动分隔线查看差别。
 2. 打开「对比」后可点工具栏里的 **PNG**。工作台会把左右两幅原尺寸画面并排下载为一张图，不带辅助线、文字或分隔线。请先暂停动态预览，等画面更新完成。这项功能也适用于镜头、调色和其他光照试调。
-3. 差异图把缩略图各颜色通道的差值绝对值放大四倍。变化占比按任一通道相差至少 3 级计算，范围为 0 到 255。画面没有变化时，先检查播放器状态，再检查材质粗糙度和反射物是否在镜头中。透明物体、水面和粒子不参与追踪。已用平面镜的表面优先使用平面倒影。
-4. 追踪距离按米计。倒影断开时可略增厚度容差，薄片后方出现拖影时调低。粗糙度上限控制哪些表面参与。参数和性能限制见[屏幕空间反射](lighting.md#让金属映出近处的物体)。
-5. 支持的播放器会报告本帧反射缓冲占用。未支持或资源不足时沿用探针和原环境光，可继续编辑与保存。点「应用到草稿」后，Ctrl + Z 一次撤销整批修改，Ctrl + S 写入场景。镜头序列的「环境 → 屏幕反射」也支持四项参数插值，在序列窗口点「对比」时仍以首帧为参照。
+3. 差异图把缩略图各颜色通道的差值绝对值放大四倍。变化占比按任一通道相差至少 3 级计算，范围为 0 到 255。没有变化时，先看播放器报告的方式和状态。DXR 下两侧都保留材质单独开启的倒影。屏幕空间反射只追踪画面内的不透明物体，平面镜优先。
+4. 追踪距离按米计，粗糙度上限控制哪些表面参与。仅屏幕空间反射提供厚度容差。倒影断开时可略增，薄片后方出现拖影时调低。参数和性能限制见[动态反射](lighting.md#让金属映出近处的物体)。
+5. 播放器会报告本帧反射缓冲占用，DXR 还会提示材质倒影的批次数。D3D12 动态反射需要 DXR 1.1。GL 3.3 可保存参数，画面省略屏幕空间反射。点「应用到草稿」后，Ctrl + Z 一次撤销整批修改，Ctrl + S 写入场景。镜头序列中的「环境 → 动态反射」支持参数插值，在序列窗口点「对比」时仍以首帧为参照。
 
 ### 核对烘焙间接光
 
@@ -713,29 +763,31 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 
 将该路径的 `value` 设为 `null` 可移除覆盖。环境的 `/environment/wind` 接受两个数，`/environment/samples` 接受整数 1、2 或 4。
 
-`lighting` 返回 `environment` 下的 `screenReflections`、`reflectionDistance`、`reflectionThickness`、`reflectionRoughness`。`runtime.screenReflections` 报告现场的请求、支持、实际启用状态和缓冲字节数。要在不改变草稿的前提下试算画面，暂停后用 `sequence.sample` 传入以下参数。把示例中的 `ticks`、`generation` 和 `scene` 换成当前现场值。再将强度设为 0 采样一次，比较两次 `result.png`。采样不会改变 `runtime`。
+`lighting` 返回 `environment` 下的 `reflections`、`reflectionDistance`、`reflectionThickness`、`reflectionRoughness`。`runtime.reflections` 报告现场的请求、支持、实际启用状态和缓冲字节数。用 `method` 区分 `dxr` 与 `screen`，只有后者使用 `reflectionThickness`。要在不改变草稿的前提下试算画面，暂停后用 `sequence.sample` 传入以下参数。把示例中的 `ticks`、`generation` 和 `scene` 换成当前现场值。再将全局强度设为 0 采样一次，比较两次 `result.png`。采样不会改变 `runtime`。
 
 ```json
 {
   "basis": "live", "at": 0, "image": true,
   "scene": "scenes/main.json", "ticks": 0, "generation": 1,
-  "keys": [{"at": 0, "environment": {"screenReflections": 0.8}}]
+  "keys": [{"at": 0, "environment": {"reflections": 0.8}}]
 }
 ```
 
-实时倒影使用 `/environment/mirrorPoint` 和 `/environment/mirrorNormal` 两个世界空间三维向量，`/environment/mirrorScale` 为 0 至 1。将 `mirror` 写进材质槽覆盖，取值 0 至 1，表示用实时倒影替换环境镜面反射的比例。可在 `lighting` 的 `environment` 核对共享面设置，在 `runtime` 查看倒影绘制次数 `reflectionDraws` 和渲染目标用量 `targetBytes`。
+将 `mirror` 写进材质槽覆盖，取值 0 至 1。DXR 将倒影比例与全局强度分别按粗糙度衰减后取较强项。`runtime.reflections.materialMirrors` 统计提交的带材质倒影的绘制批次。计数大于 0 时，即使全局强度为 0 仍会请求追踪。
+
+GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNormal` 两个世界空间三维向量，`/environment/mirrorScale` 为 0 至 1。可在 `lighting` 的 `environment` 核对共享面设置，在 `runtime` 查看倒影绘制次数 `reflectionDraws` 和渲染目标用量 `targetBytes`。
 
 用 `ifscape studio op --session ID --op lighting --json` 查看编辑场景的全景设置、局部灯光和探针。`items` 包含源对象的局部变换、有效设置和转义后的 `path`。可用 `query` 按 ID、预制体名、`light`、`probe` 或资源路径查找，用 `offset` 和 `limit` 分页。已有该场景草稿的运行快照时，`runtime` 返回最近采样的游戏帧和渲染用量。试调窗里的数字跟随试调镜头，二者可能不同。`catalog` 的 `query` 可设为 `probe` 查找可放置的光照图。
 
 同一操作传 `{"only":"looks","query":"srgb","limit":12}`，可按路径和色彩空间查找已挂载的查色表。`items[].look` 给出网格边长、色彩空间和输入范围。`environment` 是场景草稿中的调色参数。修改时用 `edit` 一次提交 `/environment/filmic`、`/environment/warmth`、`/environment/tint`、`/environment/contrast`、`/environment/look` 或 `/environment/lookStrength`。省略 `only` 查询常规灯光列表时，`runtime.color` 可核对实际启用的表和资源用量。脚本可能在运行中覆盖设置。
 
-打开点光源 `/entities/lantern/light/shadows` 后，可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，`runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 则反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。不支持时实际预算为零，略过数包含全部可见点光的投影请求。
+打开点光源 `/entities/lantern/light/shadows` 后，D3D12 可用 `/entities/lantern/light/sourceRadius` 设置灯面半径，单位为米。GL 可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，GL 下的 `runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 分别反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。GL 3.3 实际预算为零，略过数包含全部可见点光的投影请求。
 
 传 `{"only":"irradiance","query":"双室"}` 可查场景可用的光场和采样网格。传 `{"only":"irradiance","file":"assets/双室.irradiance","layer":1,"offset":0,"limit":24}` 可查看第二个 Y 层。省略 `layer` 可跨层查询，采样点按 X 最快、再 Y、最后 Z 排列。`items` 中的 `index`、`cell` 从 0 开始，`position` 为世界坐标，`rgb`、`near`、`distance` 分别为线性平均入射光、最近和平均可视距离。单次默认返回 24 点，最多 8192 点。若磁盘版本不同于当前挂载内容，请先核对资源更新。
 
 用 `edit` 合并修改 `/environment/irradiance`、`/environment/irradianceBlend`、`/environment/irradianceIntensity` 和 `/environment/irradianceBias`。文件路径为空即停用。再查询不带 `only` 的 `lighting`，从 `runtime.irradiance` 的 `supported`、`requested` 和 `enabled` 确认播放器是否支持、场景是否请求以及当前帧是否启用。
 
-在灯光试调面板悬停渲染统计可查看候选光源、胶囊阴影与本帧上传字节数。`runtime.clusters.method` 区分计算着色器与纹理分区路径。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md)。
+在灯光试调面板悬停渲染统计可查看当前播放器的灯光预算。D3D12 的 `runtime.clusters.method` 为逐灯遍历 `direct` 或三轴分区 `axes`。`runtime.lights`、`scatteringLights`、`probes` 给出局部灯、参与散射的灯和已加载光照图数。GL 的 `method` 为 `compute` 或 `texture`。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md#衡量每一盏灯的代价)。
 
 例如，先用 `plan` 和 `compose` 放置 `{"source":"assets/light/window.ibl","id":"hall","position":[0,2.5,-4]}`，再对草稿提交以下 `changes`。已有对象可直接更改 `/entities/hall/probe/map`。全景引用改 `/environment/ibl`，灯片改 `/entities/灯具ID/light/cookie`。这两个字段允许空字符串，局部探针必须始终引用有效光照图。
 
