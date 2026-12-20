@@ -175,12 +175,8 @@ export class MaterialLibrary{
       }
       if(this.keep)m.alter((_,entry,local)=>({...local,source:d.bind}));
       else m.replace({source:d.bind});
-    }else if(d.inherit){
-      m.alter((raw,entry,local)=>{
-        if(!raw.source||!(d.inherit in raw))return local;
-        const next={...raw};delete next[d.inherit];return next;
-      });
-    }else if('unlink' in d)m.alter((raw,entry,local)=>raw.source?m.resolve(raw):local);
+    }else if(d.inherit)m.inherit(d.inherit,true);
+    else if('unlink' in d)m.alter((raw,entry,local)=>raw.source?m.resolve(raw):local);
     else return;
     t.refresh();
   }
