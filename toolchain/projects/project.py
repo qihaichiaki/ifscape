@@ -112,6 +112,7 @@ def check_folder_name(value: str) -> str:
 
 def _library():
     from toolchain.workspace.locations import game_library
+
     return game_library()
 
 
@@ -295,8 +296,9 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
             raise Problem("create_failed", "父目录被文件占用，请选择其他位置。", path=str(dest.parent)) from exc
         raise Problem("exists", "文件或文件夹已存在，请换名称或位置。", path=str(dest)) from exc
     except OSError as exc:
-        raise Problem("create_failed", "无法写入工程。请检查父目录权限、路径长度和磁盘空间。", path=str(dest),
-                      reason=str(exc)) from exc
+        raise Problem(
+            "create_failed", "无法写入工程。请检查父目录权限、路径长度和磁盘空间。", path=str(dest), reason=str(exc)
+        ) from exc
     return {"project": name, "id": name, "copy": Project(dest, game).copy_id,
             "path": str(dest), "template": template, "title": game["title"]}
 
@@ -319,15 +321,18 @@ def _populate(dest, source, game, rules):
     # Independent Git checkouts should preserve the exact scripts and JSON
     # seen by the player, including on machines with core.autocrlf=true.
     (dest / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+
     # A learning project can have local state after opening it. Only bring its
     # authored inputs along and check each child before entering a directory.
     def populate(folder):
         for file in folder.iterdir():
             if file.name in {".git", "__pycache__"} or file == source / "game.json":
                 continue
-            if source.parent == EXAMPLES and folder == source and file.name not in {
-                "assets", "scenes", "tests", "art", "src", "cover.png", "README.md"
-            }:
+            if (
+                source.parent == EXAMPLES
+                and folder == source
+                and file.name not in {"assets", "scenes", "tests", "art", "src", "cover.png", "README.md"}
+            ):
                 continue
             rules.guard_project(file)
             if file.is_dir():

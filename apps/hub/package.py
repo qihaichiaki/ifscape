@@ -19,7 +19,13 @@ sys.path.insert(0, str(HERE.parents[1]))
 from scripts import export
 from toolchain.paths import TOOLS
 from toolchain.workspace.installation import (
-    AUTHORING, PACKAGE_TOOLS, RUNTIME_FILES, _studio_files, authoring_files, core_files, engine_input,
+    AUTHORING,
+    PACKAGE_TOOLS,
+    RUNTIME_FILES,
+    _studio_files,
+    authoring_files,
+    core_files,
+    engine_input,
 )
 from toolchain.workspace.locations import linked, protect_generated
 from toolchain.build.package import sha256
@@ -71,6 +77,7 @@ def extract_engine(source, studio, engine):
 def copy_tree(source, target, skip=(), *, copied=None):
     """Copy only the selected runtime roots, rejecting redirects and local state."""
     require(source.exists() and not linked(source), f"Missing or redirected dependency: {source}")
+
     def copy(src, dst):
         result = shutil.copyfile(src, dst)
         if copied is not None:
@@ -109,36 +116,53 @@ def python_packages(wheels):
         require((TOOLS / "python" / name).exists(), f"Missing installed package: {name}")
         if name.endswith(".dist-info"):
             notices = TOOLS / "python" / name / "licenses"
-            require(not linked(notices) and any(path.is_file() for path in notices.glob("LICENSE*")),
-                    f"Missing license for {name}. Restore the locked Python wheels before packaging.")
+            require(
+                not linked(notices) and any(path.is_file() for path in notices.glob("LICENSE*")),
+                f"Missing license for {name}. Restore the locked Python wheels before packaging.",
+            )
     return modules, versions
 
 
 def startup_guide(revision: str, *, standalone: bool) -> str:
     sdk = "工作包自带" if standalone else "本机共享"
-    note = ("可在准备好系统工具的电脑上离线使用。" if standalone
-            else "本机版依赖原有 SDK。换电脑请使用包含 Web SDK 的完整工作包。")
-    return (f"# 若境中心 · Ifscape Hub\n\nWindows x64 工作包 v{VERSION} · {revision[:7]} · "
-            f"Web SDK {SDK_VERSION}（{sdk}）\n\n{note}\n\n" +
-            (HERE / "WORKSHOP.md").read_text(encoding="utf-8"))
+    note = (
+        "可在准备好系统工具的电脑上离线使用。"
+        if standalone
+        else "本机版依赖原有 SDK。换电脑请使用包含 Web SDK 的完整工作包。"
+    )
+    return (
+        f"# 若境中心 · Ifscape Hub\n\nWindows x64 工作包 v{VERSION} · {revision[:7]} · "
+        f"Web SDK {SDK_VERSION}（{sdk}）\n\n{note}\n\n" + (HERE / "WORKSHOP.md").read_text(encoding="utf-8")
+    )
 
 
 def portable_zip(root, archive, expected):
     """Write only this assembly's explicit inputs. Never walk project libraries or local state."""
-    require(archive.suffix.casefold() == ".zip" and not archive.exists() and not archive.is_relative_to(root)
-            and not any(linked(path) for path in (archive, *archive.parents)), "Choose a new ZIP outside the kit.")
+    require(
+        archive.suffix.casefold() == ".zip"
+        and not archive.exists()
+        and not archive.is_relative_to(root)
+        and not any(linked(path) for path in (archive, *archive.parents)),
+        "Choose a new ZIP outside the kit.",
+    )
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".ifscape-zip-", dir=archive.parent) as tmp:
         staged = Path(tmp) / archive.name
         written = {}
         with zipfile.ZipFile(staged, "x") as output:
             for name, digest in sorted(expected.items()):
-                require(not personal(name) and "\\" not in name and ":" not in name
-                        and all(p not in ("", ".", "..") and not p.endswith((".", " ")) for p in name.split("/")),
-                        f"Unsafe workbench member: {name}")
+                require(
+                    not personal(name)
+                    and "\\" not in name
+                    and ":" not in name
+                    and all(p not in ("", ".", "..") and not p.endswith((".", " ")) for p in name.split("/")),
+                    f"Unsafe workbench member: {name}",
+                )
                 source = root / name
-                require(source.is_file() and not linked(source) and source.resolve() == source,
-                        f"Missing or redirected workbench file: {name}")
+                require(
+                    source.is_file() and not linked(source) and source.resolve() == source,
+                    f"Missing or redirected workbench file: {name}",
+                )
                 entry = zipfile.ZipInfo("Ifscape/" + name)
                 entry.compress_type = zipfile.ZIP_DEFLATED
                 entry.compress_level = 3
@@ -172,9 +196,12 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
         require(standalone and workspace_config is None, "A portable ZIP needs --standalone and no --workspace-config.")
         archive = rules.guard(archive)
         protect_generated(archive)
-        require(archive.suffix.casefold() == ".zip" and not archive.exists()
-                and not any(archive.is_relative_to(path) for path in (dest, library)),
-                "Choose a new ZIP outside the kit and project library.")
+        require(
+            archive.suffix.casefold() == ".zip"
+            and not archive.exists()
+            and not any(archive.is_relative_to(path) for path in (dest, library)),
+            "Choose a new ZIP outside the kit and project library.",
+        )
     require(not dest.exists() and not any(linked(p) for p in (dest, *dest.parents)),
             "Choose a new directory without junctions or symbolic links.")
     protect_generated(dest)
@@ -210,8 +237,10 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
         for name in desktop_parts:
             path = HERE / name
             member = export.PREFIX + "/" + path.relative_to(ROOT).as_posix()
-            require(not linked(path) and member in inputs.namelist() and path.read_bytes() == inputs.read(member),
-                    f"Desktop input differs from Source: {path.name}. Re-export from a matching checkout.")
+            require(
+                not linked(path) and member in inputs.namelist() and path.read_bytes() == inputs.read(member),
+                f"Desktop input differs from Source: {path.name}. Re-export from a matching checkout.",
+            )
     for root, parts in ((runtime, runtime_parts), (sdk, sdk_parts), (HERE, desktop_parts)):
         for name in parts:
             require((root / name).exists() and not linked(root / name), f"Missing or linked {root / name}")
@@ -235,8 +264,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     (packages / "ifscape.pth").write_text("../../../Engine\n../../../Engine/.local/tools/python\n", encoding="ascii")
     tools = engine / PACKAGE_TOOLS
     for name in modules:
-        copy_tree(TOOLS / "python" / name, tools / "python" / name,
-                  {"direct_url.json", "RECORD"}, copied=inputs)
+        copy_tree(TOOLS / "python" / name, tools / "python" / name, {"direct_url.json", "RECORD"}, copied=inputs)
     names = {file.relative_to(dest).as_posix() for file in inputs} - set(core_files())
     receipt = {"version": VERSION, "files": {name: sha256(dest / name) for name in sorted(names)}}
     authoring_files(receipt)
@@ -244,7 +272,11 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     sdk_files = set() if archive is not None else None
     if standalone:
         # The activation config computes paths relative to EM_CONFIG. Keep the prebuilt sysroot.
-        for notice in ("upstream/emscripten/LICENSE", "node/22.16.0_64bit/bin/LICENSE", "python/3.13.3_64bit/LICENSE.txt"):
+        for notice in (
+            "upstream/emscripten/LICENSE",
+            "node/22.16.0_64bit/bin/LICENSE",
+            "python/3.13.3_64bit/LICENSE.txt",
+        ):
             require((sdk / notice).is_file(), f"Missing SDK license: {notice}")
         for name in sdk_parts:
             skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt", "symbol_lists"}

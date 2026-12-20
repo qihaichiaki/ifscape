@@ -24,6 +24,12 @@ $window.ShowInTaskbar = $false
 $window.ShowActivated = $false
 
 function Get-HubControl([string]$id) { $window.FindName($id) }
+function Get-HubDigest([string]$path) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try { [BitConverter]::ToString($hash.ComputeHash($stream)) }
+    finally { $stream.Dispose(); $hash.Dispose() }
+}
 function Wait-HubReady([scriptblock]$predicate, [int]$seconds=15) {
     $until = [datetime]::UtcNow.AddSeconds($seconds)
     do {
@@ -73,7 +79,50 @@ try {
     Wait-HubReady { (Get-HubControl Refresh).IsEnabled -and (Get-HubControl Projects).Items.Count -gt 0 }
     [Console]::WriteLine('READY ' + $clock.ElapsedMilliseconds)
     $list = Get-HubControl Projects
-    if ($Mode -eq 'create') {
+    if ($Mode -eq 'export') {
+        # workshop.py supplies a newly extracted kit and a single test project.
+        Select-HubRow Projects $env:IFSCAPE_TEST_GAME
+        Export-HubView 'library'
+        Invoke-HubButton SetupNav
+        Wait-HubReady { (Get-HubControl Diagnose).IsEnabled -and (Get-HubControl UseLibrary).IsEnabled } 90
+        Export-HubView 'diagnostics'
+        Invoke-HubButton LibraryNav
+        Invoke-HubButton ExportGame
+        Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate -and (Get-HubControl Export).IsVisible }
+        if (!(Get-HubControl ExportSource).Text.Contains($env:IFSCAPE_TEST_GAME)) { throw 'Wrong export origin' }
+        (Get-HubControl ExportWindows).IsChecked = $true
+        (Get-HubControl ExportDev).IsChecked = $true
+        if (!(Get-HubControl StorageNote).Text.Contains('F8')) { throw 'Missing playtest storage hint' }
+        (Get-HubControl ExportRetail).IsChecked = $true
+        (Get-HubControl OutputParent).Text = $list.SelectedItem.Folder
+        Invoke-HubButton StartExport
+        Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+        if (!(Get-HubControl ExportIssue).IsVisible) { throw 'Expected rejection inside the source project' }
+        Export-HubView 'invalid-output'
+        (Get-HubControl OutputParent).Text = Join-Path $Work 'deliveries'
+        $window.Width = 900
+        $window.Height = 586
+        Export-HubView 'compact'
+        $first = $null
+        foreach ($attempt in 1, 2) {
+            Invoke-HubButton StartExport
+            Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 900
+            if (!(Get-HubControl ExportResult).IsVisible) {
+                throw ('Export failed. ' + (Get-HubControl Status).ToolTip)
+            }
+            Export-HubView ('export-' + $attempt)
+            Invoke-HubButton CopyOutput
+            $path = (Get-HubControl ArchivePath).Text
+            if ($script:copied -ne $path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Wrong ZIP path' }
+            if ($first -eq $path) { throw 'Reused earlier ZIP' }
+            if ($attempt -eq 1) {
+                $first = $path
+                $digest = Get-HubDigest $first
+            } elseif ((Get-HubDigest $first) -ne $digest) { throw 'Replaced first export' }
+            [Console]::WriteLine('ZIP ' + $path)
+        }
+        Invoke-HubButton ExportBack
+    } elseif ($Mode -eq 'create') {
         $title = $env:IFSCAPE_TEST_TITLE
         foreach ($kind in 'Flat', 'Depth') {
             Invoke-HubButton NewProject
@@ -267,9 +316,9 @@ try {
         Invoke-HubButton OtherSpace
         Export-HubView others
         Invoke-HubButton SetupNav
-        Wait-HubReady { (Get-HubControl EnvironmentInfo).Children.Count -gt 0 }
+        Wait-HubReady { (Get-HubControl Diagnose).IsEnabled -and (Get-HubControl EnvironmentInfo).Children.Count -gt 1 } 90
         Invoke-HubButton Verify
-        Wait-HubReady { (Get-HubControl Verify).IsEnabled }
+        Wait-HubReady { (Get-HubControl Verify).IsEnabled } 120
         if (!(Get-HubControl VerifyDetails).Text.Contains(' ' + $env:IFSCAPE_TEST_VERIFIED + ' ')) {
             throw 'Installation verification disagrees with CLI'
         }

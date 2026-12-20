@@ -29,6 +29,7 @@ internal partial class Launcher {
     };
 
     private void WireViews() {
+        WireExport();
         foreach (var kind in new[] { "All", "Game", "Install", "Other" }) {
             string choice = kind;
             Btn(kind + "Space").Click += delegate { FilterSpace(choice, null); };
@@ -266,6 +267,93 @@ internal partial class Launcher {
                 Line(panel, "修改 " + Get(check, "changedFiles") + "    缺失 " + Get(check, "missingFiles") +
                     "    新增 " + Get(check, "extraFiles"), 12, "Gold");
         }
+    }
+
+    private Json exportPlan, exported;
+    private string ExportPlatform() { return Find<RadioButton>("ExportWindows").IsChecked == true ? "windows" : "web"; }
+    private bool ExportDev() { return Find<RadioButton>("ExportDev").IsChecked == true; }
+    private void WireExport() {
+        Btn("ExportGame").Click += async delegate { await Work(PrepareExport, "正在核对工程来源与导出设置…"); };
+        Btn("ExportBack").Click += delegate { Go("Library"); };
+        Btn("ChooseOutput").Click += delegate { Choose("OutputParent"); };
+        foreach (string id in new[] { "ExportWeb", "ExportWindows", "ExportRetail", "ExportDev" })
+            Find<RadioButton>(id).Checked += delegate { ExplainExport(); };
+        Field("OutputParent").TextChanged += delegate { ExplainExport(); };
+        Btn("StartExport").Click += async delegate { await Work(ExportPlayer, "正在构建游戏…"); };
+        Btn("ShowOutput").Click += delegate {
+            try {
+                string path = Get(exported, "output");
+                CheckAbsolute(path);
+                if (!Directory.Exists(path)) throw new Exception("导出目录已移动，请检查上方路径。");
+                openAddress(path);
+            } catch (Exception ex) { Error(ex); }
+        };
+        Btn("CopyOutput").Click += delegate {
+            try { copyText(Get(exported, "archive")); Note("已复制 ZIP 路径。"); }
+            catch (Exception ex) { Error(ex); }
+        };
+    }
+    private async Task PrepareExport() {
+        var row = List("Projects").SelectedItem as Row;
+        if (row == null) return;
+        string expected = Get(row.Data, "id") + "/" + Get(row.Data, "copy");
+        exportPlan = await Query("hub", "export", row.Folder, "--preview", "--expect", expected);
+        if (closed) return;
+        Go("Export");
+        Label("ExportTitle").Text = Get(exportPlan, "title");
+        Label("ExportSource").Text = "ID " + Get(exportPlan, "project") + "   ·   副本 " +
+            Get(exportPlan, "copy") + "\n" + Get(exportPlan, "source");
+        Field("OutputParent").Text = Get(exportPlan, "parent");
+        Find<RadioButton>("ExportRetail").IsChecked = true;
+        Find<ScrollViewer>("ExportScroll").ScrollToTop();
+        ExplainExport();
+        Note("先确认平台、版本和保存位置。首次编译可能需要几分钟。");
+    }
+    private void ExplainExport() {
+        if (exportPlan == null) return;
+        Show("ExportIssue", false);
+        Show("ExportResult", false);
+        string parent = Field("OutputParent").Text;
+        bool ready = !String.IsNullOrWhiteSpace(parent);
+        Btn("StartExport").IsEnabled = ready;
+        Label("ExportDestination").Text = ready ? "导出到    " + CompactPath(parent) : "请选择导出父目录";
+        Label("ExportDestination").ToolTip = Field("OutputParent").ToolTip = parent;
+        Json choices = Child(Child(exportPlan, "storageOptions"), ExportPlatform());
+        Label("StorageNote").Text = Get(choices, ExportDev() ? "dev" : "release");
+        if (!busy && page == "Export") Note("每次都会生成一份新的本地游戏包。");
+    }
+    private async Task ExportPlayer() {
+        ExplainExport();
+        string platform = ExportPlatform(), parent = Field("OutputParent").Text;
+        string flavor = ExportDev() ? "共创体验版" : "正式版";
+        string title = (platform == "web" ? "Web" : "Windows") + " " + flavor;
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += delegate {
+            if (!closed && page == "Export")
+                Note("正在构建并导出 " + title + "    ·    " + (int)elapsed.Elapsed.TotalSeconds + " 秒");
+        };
+        try {
+            CheckAbsolute(parent);
+            var args = new List<string> { "hub", "export", Get(exportPlan, "source"),
+                "--expect", Get(exportPlan, "expected"), "--platform", platform, "--dest", parent, "-j", "3" };
+            if (ExportDev()) args.Add("--dev");
+            clock.Start();
+            exported = await Query(args.ToArray());
+            if (closed) return;
+            Label("ExportSummary").Text = title + " 已导出    ·    " + Size(Count(exported, "bytes")) +
+                "    ·    " + Get(exported, "files") + " 个文件";
+            Label("ArchivePath").Text = Get(exported, "archive");
+            Label("ArchiveDigest").Text = "SHA-256    " + Get(exported, "sha256");
+            Show("ExportResult", true);
+            Find<Border>("ExportResult").BringIntoView();
+            Note("已生成独立 ZIP 和校验清单。", false, Get(exported, "archive") + "\n" + Get(exported, "storage"));
+        } catch (Exception ex) {
+            Label("ExportIssue").Text = String.Join("\n", ex.GetBaseException().Message.Split('\n').Take(2));
+            Show("ExportIssue", true);
+            Label("ExportIssue").BringIntoView();
+            throw;
+        } finally { clock.Stop(); }
     }
 
     private async void VerifyInstallation() {

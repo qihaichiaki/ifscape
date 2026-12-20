@@ -199,7 +199,7 @@ internal partial class Launcher {
                 else return;
             } else if (e.Key == Key.Escape && page == "Library") Field("Search").Clear();
             else if (e.Key == Key.Escape && !busy) Go("Library");
-            else if (e.Key == Key.F5 && page != "Create" && page != "Guide") {
+            else if (e.Key == Key.F5 && page != "Create" && page != "Guide" && page != "Export") {
                 var action = Btn(page == "Library" ? "Refresh" : page == "Run" ? "Poll" : page == "Space" ? "Measure" : "Diagnose");
                 if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             } else if (e.Key == Key.Enter && !busy && !(Keyboard.FocusedElement is Button)) {
@@ -229,11 +229,12 @@ internal partial class Launcher {
             filterSpace = "All";
         }
         page = name;
-        foreach (string key in new[] { "Library", "Create", "Run", "Space", "Setup", "Guide" }) {
+        bool projectAction = name == "Create" || name == "Export";
+        foreach (string key in new[] { "Library", "Create", "Export", "Run", "Space", "Setup", "Guide" }) {
             Show(key, key == page);
-            if (key != "Create") Active(key + "Nav", key == page || (page == "Create" && key == "Library"));
+            if (key != "Create" && key != "Export") Active(key + "Nav", key == page || (projectAction && key == "Library"));
         }
-        Show("Actions", name != "Create");
+        Show("Actions", !projectAction);
         if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
         if (page == "Run") SelectRuns(RunView.Web);
         if (page == "Space") Measure();
@@ -244,8 +245,8 @@ internal partial class Launcher {
     private void Choose(string field) {
         try {
             using (var dialog = new System.Windows.Forms.FolderBrowserDialog()) {
-                dialog.Description = "选择工程的父目录";
-                dialog.SelectedPath = library;
+                dialog.Description = field == "OutputParent" ? "选择导出父目录" : "选择工程的父目录";
+                dialog.SelectedPath = field == "OutputParent" ? Field(field).Text : library;
                 if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     Field(field).Text = dialog.SelectedPath;
             }
@@ -399,6 +400,7 @@ internal partial class Launcher {
         Label("GameIssue").ToolTip = warning.Length > 0 ? warning :
             String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
+        Btn("ExportGame").IsEnabled = ok && !busy;
         Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
         Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
         Show("Forget", issue.Length > 0 && Get(data, "recent").Length > 0);
@@ -534,7 +536,7 @@ internal partial class Launcher {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);
@@ -542,7 +544,7 @@ internal partial class Launcher {
         } catch (Exception ex) { if (!closed) Error(ex); }
         finally {
             busy = false;
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Export", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
             Find<ProgressBar>("Busy").IsIndeterminate = measuring;
             ShowPath(); Details(); SessionDetails();
         }
@@ -554,9 +556,10 @@ internal partial class Launcher {
         if (!Yes(result, "ok")) {
             var error = Child(result, "error");
             var reason = Get(error, "message", "本机命令失败。");
-            foreach (string key in new[] { "remedy", "reason", "path", "file", "log" }) {
+            foreach (string key in new[] { "remedy", "reason", "source", "path", "file", "log" }) {
                 string value = Get(error, key);
-                if (value.Length > 0) reason += "\n" + value.Substring(0, Math.Min(1600, value.Length));
+                if (value.Length > 0) reason += "\n" + (key == "log" && value.Length > 1600
+                    ? "…\n" + value.Substring(value.Length - 1600) : value.Substring(0, Math.Min(1600, value.Length)));
             }
             throw new Exception(reason);
         }

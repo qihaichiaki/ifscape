@@ -48,8 +48,7 @@ class EvidenceTests(unittest.TestCase):
         self.dest.mkdir()
         self.reports.mkdir()
         self.kit = self.root / "offline-kit.zip"
-        self.args = SimpleNamespace(ref="HEAD", source_only=False, reports=self.reports,
-                                    kit=self.kit)
+        self.args = SimpleNamespace(ref="HEAD", source_only=False, reports=self.reports, kit=self.kit)
         self.component = {}
         self.png = (ROOT / "templates/2d/assets/pilot.png").read_bytes()
 
@@ -92,8 +91,11 @@ class EvidenceTests(unittest.TestCase):
             return "2026-12-12T12:00:00+00:00"
         self.assertIn("archive", args)
         selected = args[args.index("--")+1:]
-        source = {export.PREFIX + "/" + p: self.component.get(p, b"source") for p in tracked
-                  if any(p == root or p.startswith(root + "/") for root in selected)}
+        source = {
+            export.PREFIX + "/" + p: self.component.get(p, b"source")
+            for p in tracked
+            if any(p == root or p.startswith(root + "/") for root in selected)
+        }
         target = Path(next(s.removeprefix("--output=") for s in args if s.startswith("--output=")))
         self.zip(target, source, REVISION.encode("ascii"))
         return ""
@@ -136,8 +138,9 @@ class EvidenceTests(unittest.TestCase):
                 record = json.loads(archive.read(export.REVIEW + "/EVIDENCE.json"))
                 for stem in (export.SOURCE, export.STUDIO):
                     actual = sha256(self.dest / (stem + ".zip"))
-                    self.assertEqual(record["sourceSha256"] if stem == export.SOURCE else record["studio"][stem + ".zip"],
-                                     actual)
+                    self.assertEqual(
+                        record["sourceSha256"] if stem == export.SOURCE else record["studio"][stem + ".zip"], actual
+                    )
             self.assertFalse((self.dest / self.kit.name).exists())
             self.args.reports = None
             self.reports.rename(self.root / "unavailable")
@@ -170,9 +173,18 @@ class EvidenceTests(unittest.TestCase):
 
     def test_profiles_share_inputs_but_not_archives(self):
         from scripts.release import players
+
         info = {
-            stem: {"project": game, "platform": host, "profile": profile, "identity": "c" * 64,
-                   "sha256": f"{i:064x}", "manifestSha256": "a" * 64, "bytes": 1, "buildSeconds": 1}
+            stem: {
+                "project": game,
+                "platform": host,
+                "profile": profile,
+                "identity": "c" * 64,
+                "sha256": f"{i:064x}",
+                "manifestSha256": "a" * 64,
+                "bytes": 1,
+                "buildSeconds": 1,
+            }
             for i, (stem, game, host, profile) in enumerate(players())
         }
         evidence.check_players(info)
@@ -189,8 +201,9 @@ class EvidenceTests(unittest.TestCase):
             evidence.check_players(info)
 
     def test_review_requires_every_step_and_registered_bytes(self):
-        rows = [{"id": step, "exitCode": 0, "seconds": 1, "logSha256": "a" * 64, "files": {}}
-                for step in evidence.STEPS]
+        rows = [
+            {"id": step, "exitCode": 0, "seconds": 1, "logSha256": "a" * 64, "files": {}} for step in evidence.STEPS
+        ]
         files = {"frame.png": {"bytes": 10, "sha256": "b" * 64}}
         rows[0]["files"] = files
         evidence.check_steps({"steps": rows}, files)
@@ -204,8 +217,17 @@ class EvidenceTests(unittest.TestCase):
 
     def test_unpaired_replay_and_incomplete_assertions(self):
         case = {"assertions": 2, "checkpoints": 1, "values": 4}
-        data = {"version": VERSION, "project": "demo", "ok": True, "pairs": 1,
-                "cases": {"route.json": case}, "changed": 0, "tolerance": 0, "maxAbsoluteDelta": 0, **case}
+        data = {
+            "version": VERSION,
+            "project": "demo",
+            "ok": True,
+            "pairs": 1,
+            "cases": {"route.json": case},
+            "changed": 0,
+            "tolerance": 0,
+            "maxAbsoluteDelta": 0,
+            **case,
+        }
         evidence.parity(data, "demo", {"route.json"})
         with self.assertRaisesRegex(ValueError, "Unpaired"):
             evidence.parity(data, "demo", {"route.json", "missed.json"})
@@ -214,8 +236,11 @@ class EvidenceTests(unittest.TestCase):
 
     def test_offline_requires_the_exact_tested_export(self):
         for revision, hashed in ((REVISION, "b" * 64), ("e" * 40, "a" * 64)):
-            offline = {"version": VERSION, "ok": True,
-                       "source": {"empty": True, "revision": revision, "sourceSha256": hashed}}
+            offline = {
+                "version": VERSION,
+                "ok": True,
+                "source": {"empty": True, "revision": revision, "sourceSha256": hashed},
+            }
             with self.assertRaisesRegex(ValueError, "Untested source"):
                 evidence.check_offline(self.reports, offline, {}, {}, "a" * 64, "f" * 64, REVISION)
 

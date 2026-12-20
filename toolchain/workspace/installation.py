@@ -29,8 +29,15 @@ def packaged_studio_launcher(source: bytes) -> bytes:
 
 
 AUTHORING = "Engine/Authoring.json"
-RUNTIME_FILES = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
-                 "vcruntime140_1.dll", "LICENSE.txt")
+RUNTIME_FILES = (
+    "python.exe",
+    "pythonw.exe",
+    "python3.dll",
+    "python314.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "LICENSE.txt",
+)
 SOURCE_TREES = (
     "engine/",
     "templates/",
@@ -53,7 +60,9 @@ SOURCE_FILES = {
 
 
 def engine_input(name):
-    return name in SOURCE_FILES or name.startswith(SOURCE_TREES) or bool(re.fullmatch(r"docs/[a-z][a-z0-9_-]*\.md", name))
+    return (
+        name in SOURCE_FILES or name.startswith(SOURCE_TREES) or bool(re.fullmatch(r"docs/[a-z][a-z0-9_-]*\.md", name))
+    )
 
 
 def core_files():
@@ -76,9 +85,10 @@ def core_files():
         "Engine/third_party/recastnavigation/Recast/Include/Recast.h",
         "Engine/third_party/recastnavigation/Detour/Include/DetourNavMesh.h",
         "Engine/licenses/README.md",
-        *(f"Engine/templates/{name}/game.json" for name in (
-            "basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson"
-        )),
+        *(
+            f"Engine/templates/{name}/game.json"
+            for name in ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
+        ),
         *(f"Engine/examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
     )
 
@@ -96,8 +106,13 @@ def authoring_files(doc):
             not (runtime or (name.startswith("Engine/") and engine_input(name[7:])))
             or not re.fullmatch(r"[\w./+-]+", name)
             or name.casefold() in seen
-            or any(not part or part.endswith(".") or RESERVED.fullmatch(part.split(".")[0])
-                   or part.casefold() in {".git", "userdata", "feedback", "__pycache__"} for part in parts)
+            or any(
+                not part
+                or part.endswith(".")
+                or RESERVED.fullmatch(part.split(".")[0])
+                or part.casefold() in {".git", "userdata", "feedback", "__pycache__"}
+                for part in parts
+            )
         ):
             raise Problem("invalid_installation", "创作工具清单包含未知或重复路径。请核对原包。", entry=name)
         seen.add(name.casefold())
@@ -165,7 +180,11 @@ def verify():
         sdk, mode = web_sdk.installed(home, files)
     except (OSError, ValueError, Problem) as error:
         raise Problem("invalid_web_sdk", f"Web SDK 校验未通过。{error}") from error
-    return {"revision": package["revision"], "checked": checked + len(web_sdk.REQUIRED),
-            "webSDK": {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)}, "algorithm": "sha256",
-            "elapsedMs": round((time.monotonic() - start) * 1000),
-            "scope": "引擎源码、着色器、第三方库、创作工具、模板、示例、Studio 和 Web SDK 关键文件。未校验系统组件或外置工程。"}
+    return {
+        "revision": package["revision"],
+        "checked": checked + len(web_sdk.REQUIRED),
+        "webSDK": {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)},
+        "algorithm": "sha256",
+        "elapsedMs": round((time.monotonic() - start) * 1000),
+        "scope": "引擎源码、着色器、第三方库、创作工具、模板、示例、Studio 和 Web SDK 关键文件。未校验系统组件或外置工程。",
+    }

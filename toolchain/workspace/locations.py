@@ -43,6 +43,7 @@ def default_games() -> Path:
 
 def game_library() -> Path:
     from toolchain.workspace import workspace
+
     return workspace.guard(_config()["paths"].get("games", default_games()))
 
 
@@ -115,9 +116,15 @@ def resolve(config=None):
     # TMPDIR is an explicit task-scoped override on Windows. Never change global settings.
     temp = os.environ.get("TMPDIR")
     local = base / ".local"
-    default = {"data": base / "userdata", "build": local / "build", "cache": local / "cache",
-               "reports": local / "reports", "reviews": local / "reviews", "dist": base / "dist",
-               "games": default_games()}
+    default = {
+        "data": base / "userdata",
+        "build": local / "build",
+        "cache": local / "cache",
+        "reports": local / "reports",
+        "reviews": local / "reviews",
+        "dist": base / "dist",
+        "games": default_games(),
+    }
     paths = {}
     for key in NAMES:
         if key in explicit:
