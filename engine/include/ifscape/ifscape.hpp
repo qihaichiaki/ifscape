@@ -734,6 +734,7 @@ private:
     friend class AnimationPlayer3D;
     friend class AnimationGraph3D;
     friend class MotionMatching3D;
+    friend struct Reaction3D;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };
