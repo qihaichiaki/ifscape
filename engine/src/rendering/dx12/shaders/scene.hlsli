@@ -73,7 +73,7 @@ struct SceneLight {
     float4 energy;
     float4 axis;
     float4 volume;
-    float4 cookieU;
+    float4 cookieU;       // horizontal projection, emitter radius
     float4 cookieV;
 };
 struct ProbeData {

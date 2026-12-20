@@ -83,6 +83,7 @@ Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片�
 ```
 
 - `intensity` 控制线性能量，随距离平方衰减，在 `range` 米内平滑衰减到零。`cone` 是半角，取值 0 到小于 90°，零代表点光。边缘从半角的 `1 - softness` 处开始渐暗。
+- D3D12 可设 `sourceRadius`（米）控制投影灯面的半径。例如 `{"intensity": 6, "range": 4, "shadows": true, "sourceRadius": 0.06}` 的发光面直径为 12 厘米。遮挡物越靠近接收面，影边越清晰。设为 0 或省略时按 `environment.shadowSoftness` 和灯光范围估算。GL 与 Web 不使用灯面半径。
 - 聚光灯可分别开启 `cookie` 和 `shadows`，半角至少 0.1°、范围至少 0.01 米。灯片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏开启阴影的聚光灯有独立的 1024² 深度层。
 - 点光和聚光灯均可设 `scatter` 控制单次散射，建议从 0.01 开始。零表示关闭。此效果在半分辨率上采样到不透明表面，再按深度合成。它不进入探针烘焙，不模拟多重散射、玻璃折射或透明物体遮挡。小灯前过亮时同时降低强度与散射。所有灯均关闭时不执行该通道。
 - 最多 8 盏聚光灯保留投影细节，另有 8 盏灯可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。

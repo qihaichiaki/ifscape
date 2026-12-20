@@ -190,6 +190,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
         a("shadows",v.shadows); a("cookie",v.cookie); a("priority",v.priority); a("scatter",v.scatter);
+        a("sourceRadius", v.sourceRadius);
     } else if constexpr (std::is_same_v<Type,Probe3D>) {
         a("map",v.map); a("intensity",v.intensity); a("size",v.size);
         a("fade",v.fade); a("priority",v.priority); a("projected",v.projected);
@@ -676,9 +677,9 @@ void validateComponent(const Ocean& ocean) {
                        ocean.reflection>=0 && ocean.reflection<=1,"invalid ocean surface parameters");
 }
 void validateComponent(const Light3D& l) {
-    require(l.range>0 && l.intensity>=0 && l.cone>=0 && l.cone<90 &&
-            l.softness>=0 && l.softness<=1 && l.priority>=-32768 && l.priority<=32767 &&
-            l.scatter>=0 && std::isfinite(l.scatter),
+    require(l.range > 0 && l.intensity >= 0 && l.cone >= 0 && l.cone < 90 && l.softness >= 0 && l.softness <= 1 &&
+                l.priority >= -32768 && l.priority <= 32767 && l.scatter >= 0 && std::isfinite(l.scatter) &&
+                l.sourceRadius >= 0 && std::isfinite(l.sourceRadius),
             "invalid local light or priority");
     require((!l.shadows && l.cookie.empty()) || (l.range >= .01f && (l.cone == 0 || l.cone >= .1f)),
             "projected lights need a point or spot cone >= 0.1 degrees and range >= 0.01");

@@ -125,6 +125,7 @@ LIGHT = {
     "cookie": "",
     "priority": 0,
     "scatter": 0,
+    "sourceRadius": 0,
 }
 PROBE = {"map": "", "size": [10, 10, 10], "intensity": 1, "fade": 1, "projected": True, "priority": 0}
 VOLUMES = {"light": LIGHT, "probe": PROBE}

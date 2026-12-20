@@ -30,6 +30,10 @@ return {
         if c.frame==7 then c.set("lamp",{visible=true}) c.environment({intensity=0}) end
         if c.frame==8 then c.light3D("lamp",{shadows=false}) end
         if c.frame==9 then c.light3D("lamp",{shadows=true,cone=55}) end
+        if c.frame==10 then c.light3D("lamp",{sourceRadius=.10}) end
+        if c.frame==11 then c.light3D("lamp",{sourceRadius=.30}) end
+        if c.frame==12 then c.set("gates",{position={0,0,.2}}) end
+        if c.frame==13 then c.light3D("lamp",{sourceRadius=0}) end
     end
 }
 """
@@ -133,7 +137,7 @@ def run(work, reports, jobs):
     project = fixture(work / "game")
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
     steps = []
-    for i in range(10):
+    for i in range(14):
         if i:
             steps.append(dict(op="advance", frames=1))
         steps.extend([dict(op="capture", name=f"f{i}", gameOnly=True), dict(op="snapshot", name=str(i))])
@@ -170,6 +174,26 @@ def run(work, reports, jobs):
     check(7, 2)
     require(not mask(8).any(), "local shadows still enabled")
     check(9, 2)
+
+    def linear(i):
+        with Image.open(reports / f"f{i}.png") as image:
+            return np.power((np.asarray(image.convert("RGB"), dtype=np.float32) / 255 + 0.055) / 1.055, 2.4).mean(
+                axis=2
+            )
+
+    lit = linear(8)
+
+    def transition(i, mid):
+        # Full light and full shadow have known endpoints. The interval
+        # between 10% and 90% illumination estimates penumbra size.
+        band = (linear(i) / np.maximum(lit, 0.0001))[50:190, mid - 4 : mid + 4]
+        profile = band.mean(axis=1)
+        return int(((profile > 0.1) & (profile < 0.9)).sum())
+
+    widths = [transition(10, 124), transition(11, 124), transition(12, 190)]
+    print("penumbra", widths)
+    require(9 <= widths[0] <= 19 and 32 <= widths[1] <= 51 and 5 <= widths[2] <= 16, widths)
+    check(13, 1.25)
     require(stats[1]["tlasReused"] and stats[1]["cached"] == 2, stats[1])
     require(stats[2]["staticBuilds"] == 0 and not stats[2]["tlasReused"], stats[2])
     require(stats[5]["deformedVertices"] > 0 and not stats[6]["tlasReused"], stats[5:7])

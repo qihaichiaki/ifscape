@@ -61,7 +61,8 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
     float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
-        direct *= visibility(origin, sun, frame.traceSettings.y);
+        direct *= diskVisibility(origin, sun, frame.traceSettings.y,
+                                 .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0);
 #endif
     float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)
                                     : dot(frame.vp[3], float4(i.world, 1));
@@ -78,8 +79,11 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
             if (dot(n, l) > 0 && any(energy > 0)) {
                 energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
 #ifdef IFSCAPE_RAYS
-                if (receive && lights[k].volume.x > 0 && any(energy > 0))
-                    energy *= visibility(origin, l, distance(origin, lights[k].origin.xyz));
+                if (receive && lights[k].volume.x > 0 && any(energy > 0)) {
+                    float reach = distance(origin, lights[k].origin.xyz);
+                    float radius = lights[k].cookieU.w;
+                    energy *= diskVisibility(origin, l, reach, radius / max(.001, reach), i.clip.xy, k + 1);
+                }
 #endif
                 direct += lighting(n, v, l, diffuse, f0, rough) * energy;
             }

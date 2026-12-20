@@ -60,6 +60,7 @@ class Lighting(unittest.TestCase):
                 {"path": prefix + "probe/projected", "value": False},
                 {"path": prefix + "light/shadows", "value": True},
                 {"path": prefix + "light/scatter", "value": 0.015},
+                {"path": prefix + "light/sourceRadius", "value": 0.08},
                 {"path": "/environment/ibl", "value": self.map},
                 {"path": "/environment/iblBackground", "value": 0.65},
             ],
@@ -69,7 +70,7 @@ class Lighting(unittest.TestCase):
         self.assertEqual(saved["environment"], {"ibl": self.map, "iblBackground": 0.65})
         self.assertEqual(saved["prefabs"], self.scene["prefabs"])
         self.assertEqual(saved["entities"][0]["probe"], {"size": [5, 4, 8], "projected": False})
-        self.assertEqual(saved["entities"][0]["light"], {"shadows": True, "scatter": 0.015})
+        self.assertEqual(saved["entities"][0]["light"], {"shadows": True, "scatter": 0.015, "sourceRadius": 0.08})
         self.assertEqual(saved["entities"][1], self.scene["entities"][1])
         self.op("undo")
         self.save()
@@ -203,6 +204,7 @@ class Lighting(unittest.TestCase):
             ("probe/projected", 1),
             ("light/cookie", self.map),
             ("light/scatter", -0.01),
+            ("light/sourceRadius", -0.01),
             ("light/priority", True),
             ("light/cookie", "assets/missing.png"),
         ]:
