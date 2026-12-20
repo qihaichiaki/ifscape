@@ -2,7 +2,7 @@
 // paused live pose. The sequence sampler still owns camera interpolation.
 import {dot,sub,cameraBasis,lens,dist} from './geometry.js';
 import {sample as motion} from './motion-data.js';
-import {sample,checkFrame,checkSample,initial} from './sequence-data.js';
+import {sample,checkFrame,checkSample,initial,viewExtras} from './sequence-data.js';
 
 function invalid(message,code='invalid_focus'){
   const error=Error(message);error.info={code};throw error;
@@ -40,9 +40,13 @@ export async function focusTrack(api,base,keys,world){
   for(let i=0;i<cameras.length;i+=64){
     const times=cameras.slice(i,i+64).map(k=>k.at);
     const {samples}=(await sample(api,{...base,keys,cameraOnly:true,times})).sequence;
-    samples.forEach(({camera3d},j)=>{
+    samples.forEach(({camera3d,cutFrom},j)=>{
       const at=times[j];
-      try{track.push({at,focus:focusDepth(camera3d,world)});}
+      try{
+        const row={at,focus:focusDepth(camera3d,world)};
+        if(cutFrom)row.cutFrom={focus:focusDepth(cutFrom,world)};
+        track.push(row);
+      }
       catch{invalid('第 '+at+' 秒的镜头无法对准此处。请先调整机位。','focus_out_of_range');}
     });
   }
@@ -53,8 +57,11 @@ export async function bakeFocus(api,base,seq,world){
   const {current}=seq,track=await focusTrack(api,base,seq.keys,world);
   if(seq.current!==current)invalid("镜头键已变化，请重新取样。");
   let i=0;
-  const keys=seq.keys.map(key=>key.camera3d?
-    {...key,camera3d:{...key.camera3d,focus:track[i++].focus}}:key);
+  const keys=seq.keys.map(key=>{
+    if(!key.camera3d)return key;
+    const {focus,cutFrom}=track[i++];
+    return {...key,camera3d:{...key.camera3d,focus},...(cutFrom?{cutFrom:{...key.cutFrom,...cutFrom}}:{})};
+  });
   return ()=>seq.change(keys,seq.at);
 }
 
@@ -63,12 +70,12 @@ export async function bakeFocus(api,base,seq,world){
 export async function readFocus(app,args){
   checkFrame(app,args);
   const {player:p,state:s}=app;
-  const allowed=['scene','generation','ticks','id','node','point','world','view','keys','at','basis','sequenceClock'];
+  const allowed=['scene','generation','ticks','id','node','point','world','view','keys','at','basis','sequenceClock','side','previewCells','clearFog'];
   if(s.dimension!=='3d'||Object.keys(args).some(k=>!allowed.includes(k)))invalid('请检查三维镜头和请求字段。');
   const {keys,basis,at,id,node,point,sequenceClock=false}=args,view=args.view??'scene';
   if(Object.hasOwn(args,'view')&&keys||!['game','scene','source'].includes(view)||
      typeof sequenceClock!=='boolean'||sequenceClock&&!(keys&&point)||
-     !keys&&('basis' in args||'at' in args)||'at' in args&&(!Number.isFinite(at)||Math.abs(at)>86400))
+     !keys&&('basis' in args||'at' in args||'side' in args)||'at' in args&&(!Number.isFinite(at)||Math.abs(at)>86400))
     invalid('请选择视图，或指定序列键及需要采样的时刻。');
   const {width,height}=s.document.files['game.json'];
   if(['point','world','id'].filter(k=>k in args).length!==1||
@@ -77,13 +84,14 @@ export async function readFocus(app,args){
        point[0]<0||point[1]<0||point[0]>=width||point[1]>=height))
     invalid('请提供模型像素、世界点或对象 ID，可为对象指定挂点。');
   let camera,base,request;
+  const extras=viewExtras(p.observer,args,!!point&&view==='scene');
   if(keys){
     base=initial(app,basis);
-    const sequence={...base,keys,at:at??keys[0].at};
+    const sequence={...base,keys,at:at??keys[0].at,side:args.side};
     const result=await sample(p.api,sequence);
     checkSample(p,result);
     camera=result.sequence.camera3d;
-    request={op:'observe',sequence,sequenceClock};
+    request={op:'observe',sequence,sequenceClock,hidden:s.view.mode==='game'?[]:p.observer.hidden()};
   }else{
     if(view==='source'&&p.last.scene!==s.editorScene)invalid('请先打开现场源文件。','wrong_scene');
     camera=view==='game'?p.last.camera3d:view==='source'?s.document.values.camera3d:p.observer.camera();
@@ -91,7 +99,7 @@ export async function readFocus(app,args){
   }
   let subject=args.world?{world:args.world}:null;
   if(point){
-    const reply=await p.observe({...request,point});
+    const reply=await p.observe({...request,point,...extras});
     if(!reply.ok)invalid(reply.errors?.join(' ')||'无法对焦。');
     checkSample(p,reply);
     subject=surface(reply.pick);

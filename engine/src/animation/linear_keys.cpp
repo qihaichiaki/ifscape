@@ -31,17 +31,49 @@ void packRows(KeyRows<T>& rows, const Group& tracks, Track::Channel channel, Con
     }
 }
 
-template <class T, class Interpolate>
-void write(const KeyRows<T>& rows, std::vector<Joint>& local, T Joint::* field, size_t first, size_t last,
-           Interpolate mix) {
+// Do not let a sparse track targeting a high node id allocate an index
+// proportional to the whole scene for each clock. The full sampler handles it.
+bool indexColumns(LinearKeys& group) {
+    size_t width = 0, count = 0;
+    for (const auto* nodes : {&group.translations.nodes, &group.scales.nodes, &group.rotations.nodes}) {
+        if (nodes->size() > UINT16_MAX)
+            return false;
+        count += nodes->size();
+        for (const auto node : *nodes) {
+            if (node >= UINT16_MAX)
+                return false;
+            width = std::max(width, node + 1);
+        }
+    }
+    if (width > count * 4)
+        return false;
+    group.columns.resize(width);
+    const auto index = [&](const auto& keys, auto field) {
+        for (size_t i = 0; i < keys.nodes.size(); ++i)
+            group.columns[keys.nodes[i]].*field = uint16_t(i + 1);
+    };
+    index(group.translations, &LinearKeys::Columns::translation);
+    index(group.scales, &LinearKeys::Columns::scale);
+    index(group.rotations, &LinearKeys::Columns::rotation);
+    return true;
+}
+
+Vec3 interpolate(Vec3 a, Vec3 b, float weight) {
+    return glm::mix(a, b, weight);
+}
+glm::quat interpolate(const glm::quat& a, const glm::quat& b, float weight) {
+    return glm::normalize(glm::slerp(a, b, weight));
+}
+template <class T>
+void write(const KeyRows<T>& rows, std::vector<Joint>& local, T Joint::* field, const LinearKeys::Cursor& cursor) {
     const size_t width = rows.nodes.size();
-    const auto a = first * width, b = last * width;
+    const auto a = cursor.first * width, b = cursor.last * width;
     if (a == b) {
         for (size_t i = 0; i < width; ++i)
             local.at(rows.nodes[i]).*field = rows.values[a + i];
     } else {
         for (size_t i = 0; i < width; ++i)
-            local.at(rows.nodes[i]).*field = mix(rows.values[a + i], rows.values[b + i]);
+            local.at(rows.nodes[i]).*field = interpolate(rows.values[a + i], rows.values[b + i], cursor.weight);
     }
 }
 } // namespace
@@ -83,18 +115,44 @@ void Clip::pack() {
                 remainder.push_back(std::move(tracks[i]));
         tracks.swap(remainder);
     }
+    if (tracks.empty() && morphs.empty()) {
+        for (auto& group : linear) {
+            if (indexColumns(group))
+                continue;
+            for (auto& indexed : linear)
+                indexed.columns = std::vector<LinearKeys::Columns>{};
+            break;
+        }
+    }
 }
 
-void LinearKeys::sample(float time, std::vector<Joint>& local) const {
+LinearKeys::Cursor LinearKeys::locate(float time) const {
     const auto next = std::upper_bound(times.begin(), times.end(), time);
     const size_t first = next == times.begin() ? 0 : size_t(next - times.begin()) - 1;
     const size_t last = next == times.begin() || next == times.end() ? first : first + 1;
     const float interval = times[last] - times[first];
     const float t = interval > 0 ? (time - times[first]) / interval : 0;
-    const auto mix = [t](Vec3 a, Vec3 b) { return glm::mix(a, b, t); };
-    write(translations, local, &Joint::translation, first, last, mix);
-    write(scales, local, &Joint::scale, first, last, mix);
-    write(rotations, local, &Joint::rotation, first, last,
-          [t](const glm::quat& a, const glm::quat& b) { return glm::normalize(glm::slerp(a, b, t)); });
+    return {this, first, last, t};
+}
+void LinearKeys::sample(float time, std::vector<Joint>& local) const {
+    const auto cursor = locate(time);
+    write(translations, local, &Joint::translation, cursor);
+    write(scales, local, &Joint::scale, cursor);
+    write(rotations, local, &Joint::rotation, cursor);
+}
+void LinearKeys::Cursor::apply(size_t node, Joint& local) const {
+    if (node >= keys->columns.size())
+        return;
+    const auto& address = keys->columns[node];
+    const auto read = [&](const auto& rows, uint16_t column, auto& value) {
+        if (!column)
+            return;
+        const size_t width = rows.nodes.size();
+        const auto& a = rows.values[first * width + column - 1];
+        value = first == last ? a : interpolate(a, rows.values[last * width + column - 1], weight);
+    };
+    read(keys->translations, address.translation, local.translation);
+    read(keys->scales, address.scale, local.scale);
+    read(keys->rotations, address.rotation, local.rotation);
 }
 } // namespace ifscape::animation

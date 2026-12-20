@@ -68,8 +68,8 @@ const nonempty=row=>channels.some(k=>row[k]);
 const copy=values=>Object.fromEntries(Object.entries(values).map(([k,v])=>[k,structuredClone(v)]));
 const utf8=new TextEncoder();
 
-export function cameraKey({eye,target,up,fov,ortho,height,near,far,focus=0,aperture=0}){
-  return {eye,target,up,fov,ortho,height,near,far,focus,aperture};
+export function cameraKey({eye,target,up,fov,ortho,height,near,far,focus=0,aperture=0,shutter=0}){
+  return {eye,target,up,fov,ortho,height,near,far,focus,aperture,shutter};
 }
 export function startKeys(camera,push=true){
   const a=cameraKey(camera);
@@ -83,17 +83,20 @@ export class SequenceDraft{
   constructor(keys){
     this.current=this.initial={keys,at:keys[0].at,text:JSON.stringify(keys)};
     this.at=keys[0].at;
+    this.before=false;
     this.undo=[];
     this.redo=[];
   }
   get keys(){return this.current.keys;}
   get active(){return keyAt(this.keys,this.at);}
+  get sample(){return {keys:this.keys,at:this.at,...(this.before?{side:'before'}:{})};}
   get dirty(){return this.initial.text!==this.current.text;}
   get begin(){return this.keys[0].at;}
   get end(){return this.keys.at(-1).at;}
   seek(at){
     if(!Number.isFinite(at)||Math.abs(at)>86400)invalid('时刻需在 ±86400 秒内。');
     this.at=keyAt(this.keys,at)?.at??at;
+    this.before=false;
     this.group=null;
   }
   change(keys,at,group){
@@ -102,11 +105,12 @@ export class SequenceDraft{
     if(!(Math.abs(at)<=86400)||keys.some(k=>!(Math.abs(k.at)<=86400)))invalid('时刻需在 ±86400 秒内。');
     sorted(keys);
     if(keys.some((k,i)=>i&&coincides(k.at,keys[i-1].at)))invalid('该时刻已有关键帧。');
+    if(keys.find(k=>k.camera3d)?.cutFrom)invalid('硬切前至少保留一个镜头键。请先合并切点，或将首键移回前方。');
     const text=JSON.stringify(keys);
     if(text===this.current.text)return;
     if(utf8.encode(text).length>512*1024)invalid('序列过大，请拆分成多个镜头。');
     if(!group||group!==this.group){
-      this.undo.push({...this.current,at:this.at});
+      this.undo.push({...this.current,at:this.at,before:this.before});
       let bytes=this.undo.reduce((n,s)=>n+s.text.length,0);
       while(this.undo.length>64||bytes>4*1024*1024)bytes-=this.undo.shift().text.length;
     }
@@ -114,18 +118,34 @@ export class SequenceDraft{
     this.redo=[];
     this.current={keys,text,at};
     this.at=at;
+    if(!this.active?.cutFrom)this.before=false;
   }
   travel(back=true){
     const [from,to]=back?[this.undo,this.redo]:[this.redo,this.undo];
     if(!from.length)return;
-    to.push({...this.current,at:this.at});
+    to.push({...this.current,at:this.at,before:this.before});
     this.current=from.pop();
     this.seek(this.current.at);
+    this.before=this.current.before;
+  }
+  cut(camera){
+    if(this.active?.cutFrom)return;
+    const keys=[...this.keys],pose=cameraKey(camera);
+    const row={...this.active,at:this.at,cutFrom:copy(pose),camera3d:copy(pose)};
+    if(this.active)keys[keys.indexOf(this.active)]=row;
+    else keys.push(row);
+    this.change(keys,this.at);
+  }
+  join(){
+    const {cutFrom,...row}=this.active;
+    row.camera3d=this.before?cutFrom:{...cutFrom,...row.camera3d};
+    this.change(this.keys.map(k=>k===this.active?row:k),this.at);
   }
   // A new light key inside an existing fade must keep the other animated
   // channels at their sampled values. Leave untouched scene defaults sparse.
   record(channel,patch,values,group,at=this.at){
     const keys=[...this.keys],present=keyAt(keys,at),row={...present,at:present?.at??at};
+    if(channel==='camera3d'&&this.before&&present?.cutFrom)channel='cutFrom';
     let base=row[channel];
     if(!base){
       const fields=new Set(keys.flatMap(k=>Object.keys(k[channel]||{})));
@@ -151,6 +171,7 @@ export class SequenceDraft{
   }
   remove(channel){
     const next={...this.active};
+    if(channel==='camera3d')delete next.cutFrom;
     delete next[channel];
     const rows=this.keys.map(k=>k===this.active?next:k).filter(nonempty);
     this.change(rows,this.at);
@@ -158,7 +179,7 @@ export class SequenceDraft{
   path(generated){
     // Preserve non-camera channels and their outgoing interpolation at
     // coincident keys. Replacing an entire path is one reversible edit.
-    const keys=this.keys.map(({camera3d,...rest})=>rest).filter(nonempty);
+    const keys=this.keys.map(({camera3d,cutFrom,...rest})=>rest).filter(nonempty);
     for(const key of generated){
       const row=keyAt(keys,key.at);
       if(row)row.camera3d=key.camera3d;

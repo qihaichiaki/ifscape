@@ -1125,7 +1125,15 @@ struct Script::Impl {
                 return nullable(script3d::decal(c.world.get(str(1)), patch));
             return nullable(script3d::light(c.world.get(str(1)),patch));
         }
-        if (op=="socket") return result(script3d::socket(c.socket(str(1),str(2))));
+        if (op == "socket") {
+            const auto transform = c.socket(str(1), str(2));
+            beginRecord(4);
+            put("position", Vec3(transform[3]));
+            put("x", Vec3(transform[0]));
+            put("y", Vec3(transform[1]));
+            put("z", Vec3(transform[2]));
+            return 1;
+        }
         if (op=="waterAt") {
             if (!c.world.ocean) return nullable(nullptr);
             const auto s=c.world.ocean->sample({scalar(1),scalar(2)},c.worldTime,scalar(3,0));
