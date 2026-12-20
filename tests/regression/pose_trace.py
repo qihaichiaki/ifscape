@@ -55,13 +55,14 @@ def run(work, reports, jobs):
     require(data["coverage"] == "complete" and not data["truncated"] and data["observed"] > 300, case)
     require(data["markerCount"] == data["markerNear"] == full["final"]["state"]["steps"] == 9, case)
     require(set(data["contacts"]) == {"ball_l", "ball_r"}, case)
-    require(data["peakChange"]["metres"] > 0.01 and data["peakTravel"]["tick"] > 0, case)
+    require(0.01 < data["peakChange"]["metres"] < 0.20 and data["peakTravel"]["tick"] > 0, case)
     require(all(foot["slide"]["count"] > 40 for foot in data["contacts"].values()), case)
 
     case, full = inspect(SAMPLE, "layers.json", "layers", "--pose", "actor", "--joint", "foot_l", "--joint", "pelvis")
     data = full["pose"]
     require(set(data["joints"]) == {"pelvis", "foot_l"}, case)
-    require(any(t.get("rule") == "takeoff" and t["peakChange"] for t in data["transitions"]), case)
+    takeoff = [t for t in data["transitions"] if t.get("rule") == "takeoff" and t["from"] == "rest"]
+    require(len(takeoff) == 1 and takeoff[0]["peakChange"]["metres"] < 0.10, case)
     rows = full["trace"]["rows"]
     require(rows[-1]["generation"] > 1 and any(r["pose"].get("layers") for r in rows), case)
     pairs = sum(a["generation"] == b["generation"] and b["frame"] == a["frame"] + 1 for a, b in zip(rows, rows[1:]))
