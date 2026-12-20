@@ -19,7 +19,7 @@
 | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 运行时字形图集、《风铃谷》部分静态文字 | [SIL OFL 1.1](NotoSansSC.txt) |
 | [Ma Shan Zheng](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | 《汐光游记》标题，制作源里保留重命名的 TidekeeperDisplay 子集 | [SIL OFL 1.1](MaShanZheng.txt) |
 
-第三方目录仅保留构建或运行所需的文件。ReactPhysics3D 有两处标有 Ifscape 的改动。DefaultLogger.h 显式包含 chrono，TriangleVertexArray.cpp 在未识别的顶点类型分支提供确定的返回值。GLAD 可用 `python -m glad --api gl:core=3.3 --extensions="" --out-path third_party/glad --reproducible c` 重新生成。
+第三方目录仅保留构建或运行所需的文件。ReactPhysics3D 的本地改动均标有 Ifscape。DefaultLogger.h 显式包含 chrono，TriangleVertexArray.cpp 在未识别的顶点类型分支提供确定的返回值，AABB.h 对平行于边界的射线显式检查闭区间，避免格点和地块边缘漏检。GLAD 可用 `python -m glad --api gl:core=3.3 --extensions="" --out-path third_party/glad --reproducible c` 重新生成。
 
 Recast Navigation 取自 v1.6.0 的修订 `6dc1667f580357e8a2154c28b7867bea7e8ad3a7`。随附 Recast 栅格化与分层、Detour、DetourTileCacheBuilder 和 DetourObstacleAvoidance 所需源码。DetourTileCacheBuilder.cpp 内标有 Ifscape 的改动为固定长度的相邻区域表添加了容量检查。
 

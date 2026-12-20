@@ -76,7 +76,8 @@ uniform float fieldRange;
 vec3 linearColor(vec3 c) {
     return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
 }
-vec3 mappedNormal(vec3 n) {
+#include "terrain.glsl"
+vec3 mappedNormal(vec3 n,vec3 bump) {
     if (maps.x==0.0) return n;
     vec3 t=tangentWS.xyz;
     float handed=tangentWS.w;
@@ -91,8 +92,9 @@ vec3 mappedNormal(vec3 n) {
     t-=n*dot(t,n);
     if (dot(t,t)<1.e-18) return n;
     t=normalize(t);
-    vec3 value=texture(normalMap,uv).xyz*2.0-1.0;
+    vec3 value=bump*2.0-1.0;
     value.xy*=maps.x;
+    if (dot(value,value)<1.e-12) return n;
     return normalize(mat3(t,cross(n,t)*handed,n)*value);
 }
 vec4 liveReflection(vec3 r,float rough) {
@@ -109,8 +111,8 @@ vec4 liveReflection(vec3 r,float rough) {
     vec3 radiance=textureLod(mirrorMap,at,log2(width)).rgb;
     return vec4(radiance,weight);
 }
-vec3 shade(vec3 base,vec3 n,vec3 v) {
-    vec2 mr=texture(metalRoughMap,uv).bg;
+vec3 shade(vec3 base,vec3 n,vec3 v,vec3 orm) {
+    vec2 mr=orm.bg;
     float metal=clamp(material.x*mr.x,0.0,1.0);
     float rough=clamp(material.y*mr.y,.075,1.0);
     // Widen subpixel specular highlights from steeply varying normals.
@@ -158,7 +160,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     }
 #endif
     indirect+=planar.rgb*reflectance*planar.a;
-    float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
+    float ao=mix(1.0,orm.r,maps.y);
     if (receiveShadow) ao*=indirectVisibility(world,n);
     return direct+indirect*ao;
 #endif
@@ -178,18 +180,27 @@ void main() {
     } else
 #endif
     if (!lodVisible() || !nearVisible(eye,world,nearFade)) discard;
-    vec4 texel=texture(albedoMap,uv);
-    float alpha=texel.a*factor.a*vertex.a;
+    vec3 base,bump,orm;
+    float alpha=factor.a*vertex.a;
+    if (groundScale.x>0.0) {
+        terrainSurface(base,bump,orm);
+    } else {
+        vec4 texel=texture(albedoMap,uv);
+        alpha=texel.a*factor.a*vertex.a;
+        base=linearColor(texel.rgb);
+        bump=maps.x==0.0?vec3(0):texture(normalMap,uv).rgb;
+        orm=unlit?vec3(1):vec3(texture(occlusionMap,uv).r,texture(metalRoughMap,uv).gb);
+    }
     if (coverage) {
         alpha=clamp((alpha-alphaCutoff)/max(.18,fwidth(alpha))+.5,0.0,1.0);
         if (alpha==0.0) discard;
     } else if (alpha<alphaCutoff) discard;
-    vec3 base=linearColor(texel.rgb)*factor.rgb*vertex.rgb;
-    vec3 n=mappedNormal(normalize(normalWS));
+    base*=factor.rgb*vertex.rgb;
+    vec3 n=mappedNormal(normalize(normalWS),bump);
     if (!gl_FrontFacing) n=-n;
     vec3 v=normalize(eye-world);
     if (transmission>0.0 && dot(n,v)<0.0) n=-n;
-    vec3 color=unlit?base:shade(base,n,v);
+    vec3 color=unlit?base:shade(base,n,v,orm);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
 #ifdef IFSCAPE_DIFFUSE_CAPTURE
     frag=vec4(clamp(color,vec3(0),vec3(128)),min(1.0,distance(eye,world)/fieldRange));

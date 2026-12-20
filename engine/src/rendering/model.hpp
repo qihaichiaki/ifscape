@@ -13,6 +13,10 @@ struct Material {
     const Texture* occlusion{};
     Vec4 factor{1};
     Vec3 emissive{0};
+    // Zero frequency is an ordinary glTF material. Authored terrain uses
+    // up to four periodic surfaces plus one non-repeating control texture.
+    Vec4 groundScale{0}, groundExtent{0};
+    float groundHeightBlend{};
     float metallic=0, roughness=.85f, cutoff=0;
     float normalScale=1, occlusionStrength=1;
     bool doubleSided=false, blend=false, unlit=false;
