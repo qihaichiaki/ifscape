@@ -39,6 +39,10 @@ Session::Bindings bindings(const Context& c) {
         result.insert({"look", c.world.environment.look, {}, {}});
     for (const auto& [id,e]:c.world.entities()) {
         if (e.probe) result.insert({"probe",e.probe->map,{},{}});
+        if (e.decal)
+            for (const auto* path : e.decal->textures())
+                if (!path->empty())
+                    result.insert({"map", *path, {}, {}});
         if (e.sprite) result.insert({"image",e.sprite->texture,{},{}});
         if (e.mesh) {
             const auto& m=*e.mesh;

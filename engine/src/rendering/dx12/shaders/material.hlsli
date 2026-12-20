@@ -62,6 +62,7 @@ float3 applyNormal(float3 n, float3 t, float handed, float3 bump, float scale) {
     return normalize(t * value.x + cross(n, t) * handed * value.y + n * value.z);
 }
 #include "finish.hlsli"
+#include "decals.hlsli"
 float4 tangentFrame(Vertex i, bool front) {
     float3 t = i.tangent.xyz;
     float handed = i.tangent.w;
@@ -94,33 +95,40 @@ void coverage(Vertex i, DrawData item) {
     }
 }
 struct MaterialPoint {
-    float3 base, orm, n;
-    float rough, alpha;
+    float3 base, emission, n;
+    float rough, metal, occlusion, alpha;
+    uint decal;
     Finish finish;
 };
 MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
     MaterialPoint p;
-    float3 bump;
+    float3 bump, orm;
     p.alpha = i.color.a;
-    if (item.flags.y & Terrain) readGround(item, i.uv, p.base, p.orm, bump);
+    if (item.flags.y & Terrain) readGround(item, i.uv, p.base, orm, bump);
     else {
         float4 texel = surfaceMap(item.maps.x, i.uv);
         p.base = linearColor(texel.rgb);
         p.alpha *= texel.a;
         bump = surfaceMap(item.maps.z, i.uv).rgb;
-        p.orm = float3(surfaceMap(item.flags.x, i.uv).r, surfaceMap(item.maps.y, i.uv).gb);
+        orm = float3(surfaceMap(item.flags.x, i.uv).r, surfaceMap(item.maps.y, i.uv).gb);
     }
     if (p.alpha < item.properties.x) discard;
     p.base *= i.color.rgb;
     float4 tangent = tangentFrame(i, front);
     p.n = applyNormal(i.normal,tangent.xyz,tangent.w,bump,item.maps.z ? item.pbr.z : 0);
     if (!front) p.n = -p.n;
+    p.emission = (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
+    p.metal = saturate(item.pbr.x*orm.b);
+    p.occlusion = lerp(1,orm.r,item.pbr.w);
+    float rough = clamp(item.pbr.y * orm.g, .075, 1.0);
+    p.decal = projectMaterial(item.flags.y >> 16,i.world,normalize(front ? i.normal : -i.normal),
+                    ddx(i.world)*frame.display.z,ddy(i.world)*frame.display.w,
+                    p.base,p.n,rough,p.metal,p.occlusion,p.emission);
     p.finish = finishAt(item.finish,i.uv,ddx(i.uv)*frame.display.z,ddy(i.uv)*frame.display.w,
                         i.normal,tangent,p.n,front);
     // Even a fully masked texel must participate in its quad's derivatives.
     float3 cx = ddx(p.finish.coatN), cy = ddy(p.finish.coatN);
     p.finish.rough = sqrt(min(1.0, p.finish.rough*p.finish.rough + min(.12,.18*(dot(cx,cx)+dot(cy,cy)))));
-    float rough = clamp(item.pbr.y * p.orm.g, .075, 1.0);
     float3 dx = ddx(p.n), dy = ddy(p.n);
     p.rough = sqrt(min(1.0, rough * rough + min(.12, .18 * (dot(dx, dx) + dot(dy, dy)))));
     return p;

@@ -19,7 +19,7 @@ def planes(size, points, draw):
     # without depending on a display, swap chain or specific D3D12 adapter.
     values = [
         ("II", (7, 2)),
-        ("f", (0.25,)),
+        ("ff", (0.25, 3)),
         ("eeee", (0.25, 0.5, 0.5, 1)),
         ("eeee", (0, 1, 0, 0.125)),
         ("eeee", (0.5, 0.25, 0, -1)),
@@ -38,6 +38,7 @@ def planes(size, points, draw):
         packed=list(raw),
         readbackBytes=4096,
         schema=RECORD,
+        decals={"3": {"entity": "brand", "priority": -1, "mask": 1}},
         camera=camera,
         draws=[{"id": 7, **draw}],
     )
@@ -52,6 +53,7 @@ class Stream(TestCase):
         self.assertEqual([r["pixel"] for r in samples], points)
         self.assertEqual(samples[8]["instance"], 1)
         self.assertEqual(samples[8]["position"], [0, 0, 0.25])
+        self.assertEqual(samples[8]["decal"]["entity"], "brand")
         self.assertEqual(samples[8]["uv"], [0.5, 0.625])
         self.assertEqual(samples[8]["beforeFog"], [1.25, 0.5, 0.75])
         self.assertIsNone(samples[8]["sunVisibility"])
@@ -62,6 +64,7 @@ class Stream(TestCase):
             dict(packed=[]),
             dict(packed=packet["packed"][:-1]),
             dict(draws=[]),
+            dict(decals={}),
             dict(width=8),
             dict(readbackBytes=42),
             dict(pixels=list(reversed(points))),

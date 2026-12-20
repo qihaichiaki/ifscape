@@ -205,11 +205,24 @@ struct Mesh {
     std::string instances;
     std::shared_ptr<const Cloth3D> cloth;
     std::shared_ptr<cloth::Instance> deformation; // runtime only
+    uint16_t decalMask = 1;                       // receive matching projected materials, 0 disables
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);
+};
+// Project through a unit box along local -Z. Scale the entity to set
+// the width, height and depth. Higher priority layers are painted last.
+struct Decal3D {
+    std::string texture, normalMap, orm;
+    Color color{1};
+    float paint = 1, normalScale = 1, emissive = 0;
+    float metallic = -1, roughness = -1; // inherit when there is no ORM map
+    float angle = 80, fade = .1f;        // incidence limit in degrees, depth feather per side
+    uint16_t mask = 1;
+    int priority = 0;
+    std::array<const std::string*, 3> textures() const { return {&texture, &normalMap, &orm}; }
 };
 struct Light3D {
     Color color{1};
@@ -314,6 +327,7 @@ struct Entity : Transform {
     std::optional<Body2D> body2d;
     std::optional<Body3D> body3d;
     std::optional<Light3D> light;
+    std::optional<Decal3D> decal;
     std::optional<Probe3D> probe;
     uint64_t instance = 0; // assigned by World, read-only and not serialized
     // Optional lifetime dependency for runtime-created independent roots,

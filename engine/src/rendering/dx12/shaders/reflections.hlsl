@@ -40,7 +40,7 @@ Reflection ReflectionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 v = eyeVector(i.world);
     float3 n = surface.n;
     Finish finish = surface.finish;
-    float3 f0 = lerp(finish.dielectric,surface.base,saturate(item.pbr.x*surface.orm.b));
+    float3 f0 = lerp(finish.dielectric,surface.base,surface.metal);
     if (topRay(finish,topWeight(finish,v),f0,rough)) {
         n = finish.coatN;
         rough = finish.rough;
@@ -71,7 +71,7 @@ Reflection RefractionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 area = cross(ddx(i.world),ddy(i.world));
     float3 face = dot(area,area)>1e-26 ? normalize(area) : normalize(i.normal);
     if (dot(face,v)<0) face = -face;
-    if (surface.finish.transmission<=0 || item.pbr.x*surface.orm.b>=1) discard;
+    if (surface.finish.transmission<=0 || surface.metal>=1) discard;
     float depth = frame.ground.w ? lerp(frame.lens.y,frame.lens.x,i.clip.z) : dot(frame.vp[3],float4(i.world,1));
     float spread = 2*frame.screen.w/max(.001,length(frame.vp[1].xyz));
     float width = spread*(frame.ground.w ? 1 : depth);

@@ -74,31 +74,28 @@ void Clouds::plan(SceneData& frame, const Context& c, Viewport rect) {
     frame.cloudMap = {centre(frame.eyeTime.x, frame.sunDir.x), centre(frame.eyeTime.z, frame.sunDir.z), range,
                       water ? c.world.ocean->height : 0.f};
     frame.weather = {field_->input.id(), sky_->view.id(), sea_ ? sea_->view.id() : 0, shade_ ? shade_->view.id() : 0};
-    steps_ = 80;
-    secondary_ = 40;
 }
 int Clouds::render(GpuAddress frame, Viewport rect) {
     if (!sky_)
         return 0;
     auto* cmd = d_.cmd.Get();
     cmd->SetGraphicsRootConstantBufferView(0, frame);
-    const auto paint = [&](const ColorSurface& image, ID3D12PipelineState* pass, bool mirror, uint steps) {
+    const auto paint = [&](const ColorSurface& image, ID3D12PipelineState* pass, bool mirror) {
         auto rtv = image.write(d_);
         d_.viewport({0, 0, image.width, image.height});
         cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
-        const uint args[] = {uint(mirror), steps};
-        cmd->SetGraphicsRoot32BitConstants(1, 2, args, 0);
+        cmd->SetGraphicsRoot32BitConstant(1, uint(mirror), 0);
         cmd->SetPipelineState(pass);
         cmd->DrawInstanced(3, 1, 0, 0);
         image.read(d_);
     };
     if (shade_) {
-        paint(*shade_, attenuation_.Get(), false, 0);
+        paint(*shade_, attenuation_.Get(), false);
         d_.mark("cloudShadow");
     }
-    paint(*sky_, layer_.Get(), false, steps_);
+    paint(*sky_, layer_.Get(), false);
     if (sea_)
-        paint(*sea_, layer_.Get(), true, secondary_);
+        paint(*sea_, layer_.Get(), true);
     d_.viewport(rect);
     d_.mark("clouds");
     return 1 + int(bool(sea_)) + int(bool(shade_));
@@ -113,8 +110,8 @@ Json Clouds::stats() const {
             {"width", sky_ ? sky_->width : 0},
             {"height", sky_ ? sky_->height : 0},
             {"shadowSize", shade_ ? shading : 0},
-            {"steps", sky_ ? steps_ : 0},
-            {"waterSteps", sea_ ? secondary_ : 0},
+            {"waterWidth", sea_ ? sea_->width : 0},
+            {"waterHeight", sea_ ? sea_->height : 0},
             {"bytes", bytes()}};
 }
 } // namespace ifscape::render::dx12

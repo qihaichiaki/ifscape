@@ -45,6 +45,7 @@ struct SceneData {
     float4 fieldSpacing;  // spacing xyz, inverse visibility range
     uint4 fieldSize;      // probe counts, raw SRV
     float4 fieldMix;      // blend, intensity, taps per texel, ray cone diameter
+    uint4 decals;         // raw SRV, count, ordered index byte offset, projector byte offset
     float4 planes[6];
 };
 

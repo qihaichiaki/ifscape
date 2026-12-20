@@ -524,6 +524,18 @@ struct Script::Impl {
         valueBudget(0);
         lua_createtable(L, 0, slots);
     }
+    int records(const auto& values, auto write) {
+        valueBudget(0);
+        check(values.size() <= size_t(nodes), "record array size limit exceeded");
+        lua_createtable(L, int(values.size()), 0);
+        int index = 0;
+        for (const auto& value : values) {
+            write(value);
+            lua_rawseti(L, -2, ++index);
+        }
+        luaL_setmetatable(L, arrayType);
+        return 1;
+    }
     void writeValue(bool value) { lua_pushboolean(L, value); }
     void writeValue(int value) { lua_pushinteger(L, value); }
     void writeValue(uint64_t value) {
@@ -1112,17 +1124,28 @@ struct Script::Impl {
             return op=="emitter3D" ? component(c.world.emitters3D(),&World::setEmitter3D)
                                    : component(c.world.acousticZones(),&World::setAcousticZone);
         }
-        if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D" || op=="probe3D") {
-            const int arg=(op=="light3D" || op=="probe3D")?2:1;
+        if (op == "camera3D" || op == "environment" || op == "ocean" || op == "light3D" || op == "probe3D" ||
+            op == "decal3D") {
+            const int arg = (op == "light3D" || op == "probe3D" || op == "decal3D") ? 2 : 1;
             check(!drawing || lua_isnoneornil(L,arg),"component writes are unavailable in draw");
             const auto patch=optionalData(arg,nullptr);
             if (op=="camera3D") return result(script3d::camera(c.world,patch));
             if (op=="environment") return result(script3d::environment(c.world,patch));
             if (op=="ocean") return nullable(script3d::ocean(c.world,patch));
             if (op=="probe3D") return nullable(script3d::probe(c.world.get(str(1)),patch));
+            if (op == "decal3D")
+                return nullable(script3d::decal(c.world.get(str(1)), patch));
             return nullable(script3d::light(c.world.get(str(1)),patch));
         }
-        if (op=="socket") return result(script3d::socket(c.socket(str(1),str(2))));
+        if (op == "socket") {
+            const auto transform = c.socket(str(1), str(2));
+            beginRecord(4);
+            put("position", Vec3(transform[3]));
+            put("x", Vec3(transform[0]));
+            put("y", Vec3(transform[1]));
+            put("z", Vec3(transform[2]));
+            return 1;
+        }
         if (op=="waterAt") {
             if (!c.world.ocean) return nullable(nullptr);
             const auto s=c.world.ocean->sample({scalar(1),scalar(2)},c.worldTime,scalar(3,0));
@@ -1278,6 +1301,10 @@ struct Script::Impl {
             check(lua_isboolean(L, 3), "expected a link state");
             map.enable(str(2), flag(3));
             return result(map.revision());
+        }
+        if (op == "navSteer3D" && lua_istable(L, 2)) {
+            check(lua_gettop(L) == 2, "expected navSteer3D(map, requests)");
+            return script3d::steerGroup(*this, navigation);
         }
         if (op == "navSteer3D")
             return script3d::steer(*this, navigation);
@@ -1479,7 +1506,7 @@ struct Script::Impl {
                   "menu",          "destroy",       "reset",        "scene",        "arrival",    "post", "save",
                   "load",          "readJson",      "play",         "playOnce",     "actions",    "move2D",
                   "platformer",    "clip",          "follow2D",     "sprite",       "camera3D",   "environment",
-                  "ocean",         "light3D",       "probe3D",      "material3D",   "cameraRay",  "raycast",
+                  "ocean",         "light3D",       "probe3D",      "decal3D", "material3D",   "cameraRay",  "raycast",
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",

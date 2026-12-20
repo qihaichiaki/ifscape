@@ -462,23 +462,39 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("instances", v.instances);
         if (reading || v.cloth)
             a("cloth", v.cloth);
-    } else if constexpr (std::is_same_v<Type,Light3D>) {
+        if (reading || v.decalMask != 1)
+            a("decalMask", v.decalMask);
+    } else if constexpr (std::is_same_v<Type, Decal3D>) {
+        a("texture", v.texture);
+        a("normalMap", v.normalMap);
+        a("orm", v.orm);
+        a("color", v.color);
+        a("paint", v.paint);
+        a("normalScale", v.normalScale);
+        a("emissive", v.emissive);
+        a("metallic", v.metallic);
+        a("roughness", v.roughness);
+        a("angle", v.angle);
+        a("fade", v.fade);
+        a("mask", v.mask);
+        a("priority", v.priority);
+    } else if constexpr (std::is_same_v<Type, Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
         a("shadows",v.shadows); a("cookie",v.cookie); a("priority",v.priority); a("scatter",v.scatter);
         a("sourceRadius", v.sourceRadius);
-    } else if constexpr (std::is_same_v<Type,Probe3D>) {
+    } else if constexpr (std::is_same_v<Type, Probe3D>) {
         a("map",v.map); a("intensity",v.intensity); a("size",v.size);
         a("fade",v.fade); a("priority",v.priority); a("projected",v.projected);
-    } else if constexpr (std::is_same_v<Type,Emitter3D>) {
+    } else if constexpr (std::is_same_v<Type, Emitter3D>) {
         a("file",v.file); a("gain",v.gain); a("range",v.range); a("rate",v.rate); a("send",v.send);
         a("radius",v.radius); a("priority",v.priority); a("mask",v.mask); a("enabled",v.enabled);
-    } else if constexpr (std::is_same_v<Type,AcousticZone>) {
+    } else if constexpr (std::is_same_v<Type, AcousticZone>) {
         a("size",v.size); a("fade",v.fade); a("dry",v.dry); a("priority",v.priority);
         a("reverb",v.reverb); a("enabled",v.enabled);
-    } else if constexpr (std::is_same_v<Type,Reverb>) {
+    } else if constexpr (std::is_same_v<Type, Reverb>) {
         a("gain",v.gain); a("decay",v.decay); a("hfRatio",v.hfRatio); a("preDelay",v.preDelay);
-    } else if constexpr (std::is_same_v<Type,Body2D> || std::is_same_v<Type,Body3D>) {
+    } else if constexpr (std::is_same_v<Type, Body2D> || std::is_same_v<Type, Body3D>) {
         a("type",v.type); a("shape",v.shape); a("size",v.size); a("offset",v.offset);
         a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
         a("density",v.density); a("sensor",v.sensor); a("lockRotation",v.lockRotation);
@@ -494,15 +510,15 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             if (reading || !v.nodes.empty())
                 a("nodes", v.nodes);
         }
-    } else if constexpr (std::is_same_v<Type,Camera2D>) {
+    } else if constexpr (std::is_same_v<Type, Camera2D>) {
         a("center",v.center); a("zoom",v.zoom);
-    } else if constexpr (std::is_same_v<Type,Camera3D>) {
+    } else if constexpr (std::is_same_v<Type, Camera3D>) {
         a("eye",v.eye); a("target",v.target); a("up",v.up); a("fov",v.fov);
         a("height",v.height); a("near",v.nearPlane); a("far",v.farPlane); a("ortho",v.ortho);
         a("focus",v.focus); a("aperture",v.aperture);
         if (reading || v.shutter != 0)
             a("shutter", v.shutter);
-    } else if constexpr (std::is_same_v<Type,Environment>) {
+    } else if constexpr (std::is_same_v<Type, Environment>) {
         a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
@@ -550,11 +566,11 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (reading || v.atmosphere)
             a("atmosphere", v.atmosphere);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
-    } else if constexpr (std::is_same_v<Type,Ocean>) {
+    } else if constexpr (std::is_same_v<Type, Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
         a("clarity",v.clarity); a("foamWidth",v.foamWidth); a("reflection",v.reflection);
-    } else if constexpr (std::is_same_v<Type,Particle>) {
+    } else if constexpr (std::is_same_v<Type, Particle>) {
         a("position",v.position); a("velocity",v.velocity); a("acceleration",v.acceleration);
         a("size",v.size); a("endSize",v.endSize); a("color",v.color); a("endColor",v.endColor);
         a("life",v.life); a("rotation",v.rotation); a("spin",v.spin); a("texture",v.texture);
@@ -566,7 +582,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("rows", v.rows);
         a("frames", v.frames);
         a("frameRate", v.frameRate);
-    } else if constexpr (std::is_same_v<Type,Entity>) {
+    } else if constexpr (std::is_same_v<Type, Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
         if (reading || !v.parentNode.empty())
             a("parentNode", v.parentNode);
@@ -605,6 +621,7 @@ void loadEntity(Entity& entity, const Json& source, scene::MaterialLibrary& libr
     read(source, "mesh", entity.mesh, &library);
     read(source,"body2d",entity.body2d); read(source,"body3d",entity.body3d);
     read(source,"light",entity.light);
+    read(source, "decal", entity.decal);
     read(source,"probe",entity.probe);
 }
 template<int N> bool finiteVector(const glm::vec<N,float>& v) {
@@ -990,6 +1007,24 @@ void validateComponent(const AcousticZone& z) {
             z.priority>=-32768 && z.priority<=32767,"invalid acoustic zone box, fade, dry gain or priority");
     validateComponent(z.reverb);
 }
+void validateComponent(const Decal3D& d) {
+    const auto unit = [](float x) { return x >= 0 && x <= 1; };
+    require(unit(d.color.r) && unit(d.color.g) && unit(d.color.b) && unit(d.color.a) && unit(d.paint),
+            "invalid decal tint or paint");
+    require((d.metallic == -1 || unit(d.metallic)) && (d.roughness == -1 || unit(d.roughness)) && d.normalScale >= 0 &&
+                d.normalScale <= 8 && d.emissive >= 0 && d.emissive <= 128,
+            "invalid decal surface");
+    require(d.angle > 0 && d.angle <= 180 && d.fade >= 0 && d.fade <= .5f && d.priority >= -32768 &&
+                d.priority <= 32767,
+            "invalid decal angle, fade or priority");
+    for (const auto* image : d.textures()) {
+        if (image->empty())
+            continue;
+        const auto ext = assetExtension(*image);
+        require(assetPath(*image) && (ext == ".png" || ext == ".jpg" || ext == ".jpeg"),
+                "expected a decal image (PNG or JPEG under assets/)");
+    }
+}
 void validateComponent(const Probe3D& p) {
     require(probePath(p.map),"expected a baked assets/*.ibl probe");
     require(p.intensity>=0 && p.fade>=0 && std::isfinite(p.intensity+p.fade) &&
@@ -1119,6 +1154,8 @@ template Json snapshot(const Light3D&);
 template void patch(Light3D&,const Json&);
 template Json snapshot(const Probe3D&);
 template void patch(Probe3D&,const Json&);
+template Json snapshot(const Decal3D&);
+template void patch(Decal3D&, const Json&);
 template Json snapshot(const Reverb&);
 template void patch(Reverb&,const Json&);
 template Json snapshot(const Emitter3D&);
@@ -1311,6 +1348,13 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
             throw std::invalid_argument(id + ": " + error.what());
         }
     }
+    if (e.decal) {
+        try {
+            validateComponent(*e.decal);
+        } catch (const std::invalid_argument& error) {
+            throw std::invalid_argument(id + ": " + error.what());
+        }
+    }
     if (e.probe) {
         try {
             validateComponent(*e.probe);
@@ -1397,6 +1441,8 @@ template <class Emit> void components(const World& world, const Entity& e, Emit 
         emit("mesh", *e.mesh);
     if (e.light)
         emit("light", *e.light);
+    if (e.decal)
+        emit("decal", *e.decal);
     if (e.probe)
         emit("probe", *e.probe);
     if (auto it = world.emitters3D().find(e.id); it != world.emitters3D().end())

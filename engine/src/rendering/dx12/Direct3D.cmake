@@ -36,6 +36,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"
   "${dx_dir}/scene.cpp"
+  "${dx_dir}/decals.cpp"
   "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/occlusion.cpp"
@@ -95,10 +96,12 @@ foreach(kernel AirSunCS AirMultiCS AirViewCS AirDiffuseCS)
   ifscape_dxil(atmosphere ${kernel} cs ${scene_headers})
 endforeach()
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/finish.hlsli")
+list(APPEND mesh_headers "${dx_dir}/shaders/decals.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)
-ifscape_dxil(clouds CloudPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
-ifscape_dxil(clouds ShadowCloudPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
+set(cloud_headers "${dx_dir}/shaders/sky.hlsli" "${dx_dir}/shaders/cloud_trace.hlsli")
+ifscape_dxil(clouds CloudPS ps ${screen_headers} ${cloud_headers})
+ifscape_dxil(clouds ShadowCloudPS ps ${screen_headers} ${cloud_headers})
 ifscape_dxil(effects BillboardVS vs ${scene_headers})
 ifscape_dxil(effects RibbonVS vs ${scene_headers})
 ifscape_dxil(effects EffectsPS ps ${scene_headers})
@@ -106,7 +109,7 @@ ifscape_dxil(effects EffectsFocusPS ps ${scene_headers})
 list(APPEND mesh_headers "${dx_dir}/shaders/reflector.hlsli" "${dx_dir}/shaders/flux.hlsli")
 set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/radiance.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
 list(APPEND reflection_headers "${dx_dir}/shaders/sky.hlsli" "${dx_dir}/shaders/path.hlsli")
-set(water_headers ${reflection_headers})
+set(water_headers ${reflection_headers} "${dx_dir}/shaders/cloud_trace.hlsli")
 if(NOT IFSCAPE_RELEASE)
   target_sources(ifscape_render PRIVATE "${dx_dir}/capture.cpp")
   ifscape_dxil(bake CaptureCS cs ${water_headers})
@@ -129,6 +132,7 @@ ifscape_dxil(reflections ReflectionsPS ps SOLID ${reflection_headers})
 ifscape_dxil(reflections ReflectionFilterPS ps ${reflection_headers})
 ifscape_dxil(reflections RefractionsPS ps ${reflection_headers})
 ifscape_dxil(reflections RefractionFilterPS ps ${reflection_headers})
+list(APPEND mesh_headers ${cloud_headers})
 ifscape_dxil(world MeshVS vs ${mesh_headers})
 ifscape_dxil(world MeshPS ps ${mesh_headers})
 ifscape_dxil(world FocusPS ps ${mesh_headers})

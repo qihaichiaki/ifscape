@@ -86,7 +86,28 @@ local route = c.navPath3D("hill", {-5,-1.67,0}, {5,1.67,0})
 
 频繁移动的同伴用局部避让。最后一个参数传入附近角色的 `{feet,velocity,radius,height}` 数组，省略半径和高度时 Lua 使用地图配置。给所有人读取同一时刻的姿势，再统一推进物理步。`horizon=1.25` 秒为速度预测时间。计算优先看同高度范围内最近的 24 人和附近的不可过边缘。采样避让不会施加物理推力。单人窄桥会车、排队和平台容量仍应由玩法仲裁。
 
-几十人以上时，用网格或已有的近邻查询筛选候选，只给每个角色传附近的 `{feet,velocity}` 快照。邻居数组从 1 开始，索引连续，候选距离相同时保持稳定的角色顺序。Lua 直接读取每个邻居的字段，所有额外状态仍会被校验并计入数据预算。避免把整张控制器状态表为每位邻居重复传递。
+### 一组角色共享位置快照
+
+角色共用一张导航图时，Lua 可以每帧调用一次 `c.navSteer3D(name, requests)`。引擎读完整组后才推进寻路。每个人从其他成员中选择附近同高度的最多 24 人，各自保留走廊。所有成员使用地图上配置的半径和高度。数组从 1 开始、索引连续，结果与输入一一对应。候选等距时按输入顺序决定，建议保持角色顺序稳定。
+
+```lua
+local requests = {}
+for i, u in ipairs(team) do
+    requests[i] = {
+        id=u.id, feet=u.body.feet, velocity=u.body.velocity, goal=u.goal,
+        speed=u.speed, stopDistance=.2
+    }
+end
+local steps = c.navSteer3D("hall", requests)
+for i, u in ipairs(team) do
+    u.body = c.character3D(u.body, {move=steps[i].move}, {speed=u.speed})
+    c.set(u.id, {position=u.body.feet})
+end
+```
+
+请求必填 `id`、`feet` 和 `goal`。可选 `velocity` 及单人接口的四个导航参数。ID 在组内必须唯一，单人与整组共用每张地图 256 个代理的上限。同一步每个 ID 只推进一次。离开组的角色不会继续参与避让，需要释放走廊时调用 `c.navReset3D`。接口只计算移动意图，批量执行时仍由玩法处理 `status`、渡台和控制器。
+
+附近还有其他阵营或需要自定义避让范围时，可按游戏的空间索引筛选候选，再给单人接口传邻居。重复传递整张角色状态会消耗脚本数据预算，优先传 `{feet,velocity}`。
 
 ```lua
 local a = c.navSteer3D("hall", "red", red, redGoal, {speed=4}, {blue})

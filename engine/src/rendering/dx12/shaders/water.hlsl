@@ -5,6 +5,7 @@
 #include "rays.hlsli"
 #include "hit.hlsli"
 #include "sky.hlsli"
+#include "cloud_trace.hlsli"
 #include "radiance.hlsli"
 
 struct WaterFrame {
@@ -217,7 +218,8 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
         float foam=smoothstep(0,.12,shore)*smoothstep(.4,.93,shore+detail-.31);
         water=lerp(water,sea[0].foam.rgb*irradiance,foam);
     }
-    return fog(clamp(water,0,128),-v,distance(frame.eyeTime.xyz,world));
+    water = fog(clamp(water,0,128),-v,distance(frame.eyeTime.xyz,world));
+    return cloudSurface(water,world,i.clip.xy);
 }
 float eyeZ(SeaPoint i) {
     return frame.ground.w ? lerp(frame.lens.y,frame.lens.x,i.clip.z) : dot(frame.vp[3],float4(i.world,1));
