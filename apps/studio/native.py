@@ -397,6 +397,20 @@ class NativeHost:
         require(isinstance(query, dict), "缺少观察参数。")
         return checked(self.session_frame("observe", raw, query=query))
 
+    def observe_pixels(self, query, points, *, game):
+        from .pixel import supported
+
+        require(
+            supported(self.player.descriptor), "当前播放器不支持表面取样，请使用 D3D12 开发构建。", "unsupported_host"
+        )
+        reply = checked(self.session_frame("observe", True, query=query, gameOnly=game, pixels=points))
+        require(
+            isinstance(reply.get("surfaces"), dict) and isinstance(reply["surfaces"].get("draws"), list),
+            "播放器没有返回表面信息。",
+            "bad_surfaces",
+        )
+        return reply
+
     @staticmethod
     def game_frame(player, preview=None):
         # Use the game's complete draw pass including Lua UI, without the

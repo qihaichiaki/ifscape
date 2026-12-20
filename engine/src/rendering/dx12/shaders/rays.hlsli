@@ -51,7 +51,7 @@ float3 remainingLight(float4 filter, float t) {
 // without pretending to solve the inverse path for refractive caustics.
 // Visit nearest boundaries in order. Never integrate unordered candidates,
 // which are allowed to repeat or disappear behind an opaque candidate.
-float3 filteredVisibility(RayDesc ray) {
+float3 filteredVisibility(RayDesc ray, float redirect) {
     uint4 media = 0;
     float3 weight = 1;
     float previous = 0, scale = length(ray.Direction);
@@ -72,6 +72,13 @@ float3 filteredVisibility(RayDesc ray) {
         if (missed) return weight;
         DrawData item = draws[query.CommittedInstanceID()];
         if (!(item.flags.y & Transmissive)) return 0;
+        // At the receiver, suppress the straight connection once, only
+        // if glass between us and the emission plane redirected this light.
+        if (redirect > 0 && !step &&
+            dot(ray.Origin + t * ray.Direction - frame.focusRegion.xyz, frame.sunDir.xyz) < frame.focusRegion.w) {
+            if (redirect >= 1) return 0;
+            weight *= 1 - redirect;
+        }
         FinishData m = finishes[item.finish-1];
         weight *= 1-m.coat.w;
         if ((item.flags.y & VolumeBoundary) && !query.CommittedTriangleFrontFace()) {
@@ -92,14 +99,14 @@ float3 filteredVisibility(RayDesc ray) {
     }
     return 0;
 }
-float3 visibility(float3 origin, float3 direction, float reach) {
+float3 visibility(float3 origin, float3 direction, float reach, float redirect = 0) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
     ray.TMin = .0001;
     ray.TMax = max(reach - .0002, .0002);
 #if !defined(IFSCAPE_BASIC) && !defined(IFSCAPE_SOLID)
-    if (frame.transmitted.w) return filteredVisibility(ray);
+    if (frame.transmitted.w) return filteredVisibility(ray, redirect);
 #endif
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(geometryScene, RAY_FLAG_NONE, 1, ray);
@@ -113,8 +120,8 @@ float3 visibility(float3 origin, float3 direction, float reach) {
 
 // Sample a disk normal to the shadow ray. A finite emitter produces
 // contact-hardening shadows without a screen-space search for blockers.
-float3 diskVisibility(float3 origin, float3 direction, float reach, float spread, float2 pixel, uint light) {
-    if (spread <= .00001) return visibility(origin, direction, reach);
+float3 diskVisibility(float3 origin, float3 direction, float reach, float spread, float2 pixel, uint light, float redirect = 0) {
+    if (spread <= .00001) return visibility(origin, direction, reach, redirect);
     float3 axis = abs(direction.y) < .95 ? float3(0,1,0) : float3(0,0,1);
     float3 u = normalize(cross(direction, axis)), v = cross(direction, u);
     bool temporal = frame.previousWind.w > 1;
@@ -129,7 +136,7 @@ float3 diskVisibility(float3 origin, float3 direction, float reach, float spread
         float r = min(.45, spread) * sqrt((i + offset) / count);
         float3 ray = direction + r * (u * cos(angle) + v * sin(angle));
         // The unnormalized direction puts the light disk exactly at reach.
-        total += visibility(origin, ray, reach);
+        total += visibility(origin, ray, reach, redirect);
     }
     return total / count;
 }

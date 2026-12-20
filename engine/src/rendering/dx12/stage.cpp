@@ -6,7 +6,7 @@ namespace ifscape::render::dx12 {
 Stage::Stage(Device& d, Assets& a, Images& images)
     : d_(d), indirect_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d),
       reflections_(d, Path::Reflection), refractions_(d, Path::Refraction), effects_(d, images), clouds_(d), field_(d),
-      scene(d, a, images) {
+      caustics_(d), scene(d, a, images) {
 }
 void Stage::trim(const Assets::Names& keep) {
     const auto dropped = scene.trim(keep);
@@ -48,6 +48,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     grid_.plan(scene.state);
     clouds_.plan(scene.state, c, viewport);
+    caustics_.plan(env, scene, tracing_);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -66,8 +67,10 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     const auto hdr = b.rtv.cpu(0);
     const int weather = clouds_.render(frame, viewport);
+    const TransportBindings bindings{draws, bones, morphs, lights, probes, tlas};
+    caustics_.render(frame, bindings);
     if (live)
-        field_.render(scene.state, {draws, bones, morphs, lights, probes, tlas});
+        field_.render(scene.state, bindings);
     const auto z = b.depthTarget();
     d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
     cmd->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
@@ -190,6 +193,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
 Json Stage::stats() const {
     auto result = scene.stats();
     field_.stats(result);
+    result["caustics"] = caustics_.stats();
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
     result["samples"] = coverage_.samples();
@@ -220,7 +224,7 @@ Json Stage::stats() const {
     if (buffers_)
         result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + clouds_.bytes() + water_.bytes() +
                                 temporal_.bytes() + post_.bytes() + ambient_.bytes() + reflections_.bytes() +
-                                refractions_.bytes();
+                                refractions_.bytes() + caustics_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

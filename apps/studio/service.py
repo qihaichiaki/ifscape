@@ -22,6 +22,7 @@ from .session import Session, PROTOCOL, require
 from .hosts import for_target
 from .thumbnails import Sheet
 from .material_compare import Pair
+from .pixel import Pixels
 from .textures import TexturePage
 from .fbx_import import Conversion
 
@@ -96,6 +97,7 @@ def cli_fields(request):
         "hierarchy",
         "materials",
         "material.compare",
+        "pixel",
         "material.read",
         "material.swatches",
     ):
@@ -307,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
-                if isinstance(result, (Sheet, TexturePage, Pair)):
+                if isinstance(result, (Sheet, TexturePage, Pair, Pixels)):
                     result = result.render()
                 elif isinstance(result, Conversion):
                     result = result.run()

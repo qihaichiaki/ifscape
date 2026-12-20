@@ -86,6 +86,30 @@ void decode(const Json& value,std::optional<Vec3>& v) {
     else decode(value,v.emplace());
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+void decode(const Json& value, std::optional<Caustics3D>& field) {
+    if (value.is_null() || value == false) {
+        field.reset();
+        return;
+    }
+    require(value.is_object(), "expected a caustics region or false");
+    Caustics3D region;
+    decode(value.at("at"), region.center);
+    decode(value.at("radius"), region.radius);
+    if (value.contains("resolution"))
+        decode(value.at("resolution"), region.resolution);
+    if (value.contains("blend"))
+        decode(value.at("blend"), region.blend);
+    region.validate();
+    field = region;
+}
+Json encode(const std::optional<Caustics3D>& field) {
+    if (!field)
+        return false;
+    return {{"at", encode(field->center)},
+            {"radius", field->radius},
+            {"resolution", field->resolution},
+            {"blend", field->blend}};
+}
 void decode(const Json& value, std::optional<DiffuseGI>& field) {
     if (value.is_null() || value == false) {
         field.reset();
@@ -181,7 +205,11 @@ struct Writer {
     Json& object;
     template<class T> void operator()(const char* name, const T& value) const { object[name] = encode(value); }
 };
+struct PatchReader;
 template<class Archive, class T> void fields(Archive a, T& v) {
+    // Only writers may omit neutral values. A patch can enable a component
+    // that was absent from the previous snapshot.
+    [[maybe_unused]] constexpr bool reading = std::is_same_v<Archive, Reader> || std::is_same_v<Archive, PatchReader>;
     using Type = std::remove_const_t<T>;
     if constexpr (std::is_same_v<Type,Sprite>) {
         a("texture",v.texture); a("size",v.size); a("anchor",v.anchor); a("color",v.color);
@@ -189,7 +217,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("frame",v.frame); a("first",v.first); a("fps",v.fps); a("time",v.time);
         a("loop",v.loop); a("flipX",v.flipX); a("flipY",v.flipY);
         // Omit the neutral value so archived snapshots keep their schema.
-        if (std::is_same_v<Archive,Reader> || v.flash!=0) a("flash",v.flash);
+        if (reading || v.flash != 0)
+            a("flash", v.flash);
     } else if constexpr (std::is_same_v<Type,Material3D>) {
         a("albedo",v.albedo); a("normal",v.normal); a("orm",v.orm); a("emissionMap",v.emissionMap);
         a("clearcoatMap", v.clearcoatMap);
@@ -228,24 +257,30 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
         a("time",v.time); a("speed",v.speed); a("castShadow",v.castShadow);
         a("receiveShadow",v.receiveShadow); a("loop",v.loop); a("unlit",v.unlit); a("doubleSided",v.doubleSided);
-        if (std::is_same_v<Archive,Reader> || !v.blendAnimation.empty()) {
+        if (reading || !v.blendAnimation.empty()) {
             a("blendAnimation",v.blendAnimation); a("blendTime",v.blendTime);
             a("blendWeight",v.blendWeight); a("blendSpeed",v.blendSpeed);
             a("blendLoop",v.blendLoop); a("fadeSeconds",v.fadeSeconds);
         }
-        if (std::is_same_v<Archive,Reader> || !v.lodModel.empty() || v.cullDistance>0) {
+        if (reading || !v.lodModel.empty() || v.cullDistance > 0) {
             a("lodModel",v.lodModel); a("lodDistance",v.lodDistance); a("cullDistance",v.cullDistance);
             a("fadeDistance",v.fadeDistance);
         }
-        if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
-        if (std::is_same_v<Archive,Reader> || !v.occluders.empty()) a("occluders",v.occluders);
-        if (std::is_same_v<Archive,Reader> || v.nearFade!=0) a("nearFade",v.nearFade);
-        if (std::is_same_v<Archive,Reader> || !v.layers.empty()) a("layers",v.layers);
-        if (std::is_same_v<Archive,Reader> || !v.constraints.empty()) a("constraints",v.constraints);
-        if (std::is_same_v<Archive,Reader> || !v.morphs.empty()) a("morphs",v.morphs);
-        if (std::is_same_v<Archive, Reader> || !v.nodes.empty())
+        if (reading || !v.materials.empty())
+            a("materials", v.materials);
+        if (reading || !v.occluders.empty())
+            a("occluders", v.occluders);
+        if (reading || v.nearFade != 0)
+            a("nearFade", v.nearFade);
+        if (reading || !v.layers.empty())
+            a("layers", v.layers);
+        if (reading || !v.constraints.empty())
+            a("constraints", v.constraints);
+        if (reading || !v.morphs.empty())
+            a("morphs", v.morphs);
+        if (reading || !v.nodes.empty())
             a("nodes", v.nodes);
-        if (std::is_same_v<Archive, Reader> || !v.instances.empty())
+        if (reading || !v.instances.empty())
             a("instances", v.instances);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
@@ -276,7 +311,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("category", v.category);
             a("mask", v.mask);
             a("model", v.model);
-            if (std::is_same_v<Archive, Reader> || !v.nodes.empty())
+            if (reading || !v.nodes.empty())
                 a("nodes", v.nodes);
         }
     } else if constexpr (std::is_same_v<Type,Camera2D>) {
@@ -321,8 +356,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("irradianceIntensity", v.irradianceIntensity);
         a("irradianceBlend", v.irradianceBlend);
         a("irradianceBias", v.irradianceBias);
-        if (std::is_same_v<Archive, Reader> || v.diffuseGI)
+        if (reading || v.diffuseGI)
             a("diffuseGI", v.diffuseGI);
+        if (reading || v.caustics)
+            a("caustics", v.caustics);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -342,7 +379,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("frameRate", v.frameRate);
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
-        if (std::is_same_v<Archive, Reader> || !v.parentNode.empty())
+        if (reading || !v.parentNode.empty())
             a("parentNode", v.parentNode);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
     } else if constexpr (std::is_same_v<Type, Solver3D>) {
@@ -446,6 +483,14 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+void Caustics3D::validate() const {
+    for (int i = 0; i < 3; ++i)
+        require(std::abs(center[i]) <= 1.e5f, "invalid caustics center");
+    require(radius >= .01f && radius <= 1000, "expected caustics radius in 0.01..1000 metres");
+    require(resolution >= 64 && resolution <= 1024 && !(resolution & (resolution - 1)),
+            "expected caustics resolution 64, 128, 256, 512 or 1024");
+    require(blend >= 0 && blend <= 1, "expected caustics blend in 0..1");
 }
 size_t DiffuseGI::samples() const {
     size_t count = 1;
@@ -742,6 +787,8 @@ void validateComponent(const Probe3D& p) {
 void validateComponent(const Environment& environment) {
     if (environment.diffuseGI)
         environment.diffuseGI->samples();
+    if (environment.caustics)
+        environment.caustics->validate();
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;

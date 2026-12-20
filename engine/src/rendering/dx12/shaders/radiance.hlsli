@@ -1,3 +1,4 @@
+#include "flux.hlsli"
 float3 reflectedLight(HitSurface hit, float3 v) {
     if (hit.flags & Unlit) return hit.base + hit.emission;
     bool receive = (hit.flags & ReceiveShadow) != 0;
@@ -8,8 +9,10 @@ float3 reflectedLight(HitSurface hit, float3 v) {
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
     float3 direct = frame.sunLight.rgb * layeredLight(hit.finish,top,n,v,sun,diffuse,f0,hit.rough) * cloudShadow(hit.p);
+    float redirect = receive ? focusBlend(hit.p) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
-        direct *= visibility(origin,sun,frame.traceSettings.y);
+        direct *= visibility(origin,sun,frame.traceSettings.y,redirect);
+    direct += focusedSun(hit.p,hit.face,redirect) * diffuse * (1-f0) * ((1-top)/Pi);
     uint3 cells = reflectedCells(hit.p);
     [loop]
     for (uint word=0; word<frame.lightGrid.z; ++word) {

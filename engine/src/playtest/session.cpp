@@ -1,12 +1,22 @@
 #include "panel.hpp"
+#include "pixels.hpp"
 #include "core/hash.hpp"
 #include "runtime/runtime.hpp"
 #include <ifscape/input_track.hpp>
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 namespace ifscape {
 namespace {
+// A visible player can be letterboxed or minimized. Capture both color
+// and surfaces at the game's logical size, then restore the real window.
+struct RestoreViewport {
+    Runtime& player;
+    int width, height;
+    ~RestoreViewport() { player.setViewport(width, height); }
+};
+
 // Keep live scrubbing input-only. A recording cannot direct disk writes,
 // inject an arbitrary world state or run test-control operations.
 uint32_t duration(const Json& track) {
@@ -164,6 +174,17 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                 {"ownerPreview", allowPreview
                                      ? Json::array({"primeInput", "remount", "rgba8", "entityDelta", "release"})
                                      : Json::array()}};
+            if (rt_.live_ && rt_.live_->graphics) {
+                const auto stats = rt_.live_->graphics->stats();
+                if (stats.contains("device") && stats.at("device").value("path", "") == "d3d12") {
+                    result["host"]["observe"].push_back("pixels");
+                    result["host"]["pixels"] = {{"limit", 16},
+                                                {"views", {"gameOnly", "scene", "preview"}},
+                                                {"coordinates", "game"},
+                                                {"schema", "ifscape.surfaces/1"},
+                                                {"packing", "point-planes"}};
+                }
+            }
         } else if (action == "release" && allowPreview) {
             // A private preview needs the normal stop receipt but no last
             // inspection. Visible players and recordings never enter here.
@@ -210,13 +231,35 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                 starts.push_back(item.at("ticks"));
         } else if (action == "observe") {
             const auto& query = request.at("query");
+            const auto* pixels = request.contains("pixels") ? &request.at("pixels") : nullptr;
+            std::optional<RestoreViewport> window;
+            if (pixels) {
+                if (!rt_.paused_)
+                    throw std::invalid_argument("pause before sampling surface pixels");
+                if (!rt_.live_ || !rt_.live_->graphics)
+                    throw std::invalid_argument("surface pixels require a renderer");
+                if (!query.is_object() || !query.value("image", true) || query.contains("inputTrack") ||
+                    query.contains("point") || query.value("onlyMotion", false) || query.value("onlySequence", false) ||
+                    query.value("isolated", false))
+                    throw std::invalid_argument("surface pixels require a game or scene frame");
+                const auto& c = rt_.context();
+                if (rt_.width_ != c.width || rt_.height_ != c.height) {
+                    window.emplace(rt_, rt_.width_, rt_.height_);
+                    rt_.setViewport(c.width, c.height);
+                }
+            }
             if (request.value("gameOnly", false)) {
                 if (!query.is_object() || !query.empty())
                     throw std::invalid_argument("a game-only frame cannot include observer overrides");
-                rt_.drawGameOnly();
                 result = {{"frame", rt_.context().frame}, {"generation", rt_.generation_}};
+                if (pixels)
+                    result["surfaces"] =
+                        playtest::samplePixels(*rt_.live_->graphics, rt_.context(), rt_.width_, rt_.height_, *pixels,
+                                               [&] { rt_.drawGameOnly(false, true); });
+                else
+                    rt_.drawGameOnly();
             } else
-                result = rt_.observe(query);
+                result = rt_.observe(query, pixels);
             if (query.value("image", true) && !query.contains("inputTrack") && !query.contains("point") &&
                 !query.value("onlyMotion", false) && !query.value("onlySequence", false))
                 capture(rt_, result, writer);

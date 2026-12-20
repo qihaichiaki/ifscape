@@ -58,7 +58,7 @@ double clockTime(const MotionTrack& clip, double time) {
 }
 
 double playbackRate(const MotionDatabase& data, const MotionTrack& clip, const MotionQuery3D& query, double time) {
-    const auto travel = clip.at(clip.duration);
+    const auto& travel = clip.travel;
     if (std::abs(travel.yaw) > 1 && std::abs(query.turnRate) > 1) {
         // Some one-shots contain long holds. Match the turn in the active
         // part of the curve, not the average speed across the entire clip.

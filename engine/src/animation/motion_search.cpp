@@ -60,6 +60,37 @@ MotionCost3D score(const MotionFeatures& row, const MotionFeatures& target, cons
         cost.pose = weights[0] * squared(row, target, 0, 9) + weights[1] * squared(row, target, 9, 18);
     return cost;
 }
+
+// Keep posture and continuation bias from defeating a feasible change of
+// locomotion. A stationary loop cannot take a step, and a translating loop
+// freezes at speed zero. Only restrict the search when the library has a
+// suitable alternative. Preserve ordinary scoring for unsupported directions.
+enum class Travel { any, rest, moving };
+Travel intent(const MotionDatabase& db, const MotionTrack& current, Vec2 velocity, Vec2 future,
+              const std::array<Vec3, 3>& desired) {
+    if (db.factors[2] == 0 && db.factors[4] == 0)
+        return Travel::any;
+    if (glm::length(velocity) < .001f &&
+        std::all_of(desired.begin(), desired.end(), [](Vec3 v) { return glm::length(Vec2(v)) < .001f; })) {
+        for (const auto& clip : db.clips)
+            if (!clip.next && !clip.moves() && std::abs(clip.travel.yaw) < 1)
+                return Travel::rest;
+    }
+    if (glm::dot(velocity, future) <= 0)
+        return Travel::any;
+    // Enter when the controller can play a cycle at its slowest rate.
+    // Retain it down to the midpoint between that rate and standing still.
+    const auto rate = db.minRate * (current.moves() ? .5 : 1.);
+    for (const auto& clip : db.clips) {
+        if (clip.next || !clip.moves())
+            continue;
+        const auto x = clip.travel.x, z = clip.travel.z;
+        const double threshold = rate * (x * x + z * z) / clip.duration;
+        if (x * velocity.x + z * velocity.y >= threshold && x * future.x + z * future.y >= threshold)
+            return Travel::moving;
+    }
+    return Travel::any;
+}
 } // namespace
 
 MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<size_t> active, double time,
@@ -98,11 +129,21 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     weights[5] *= heading;
     // A blocked moving loop has zero playback rate. Neither pose bias nor
     // inertia can be allowed to hold that exact same pose indefinitely.
-    const bool stopped = active && !clips[*active].next && !query.pose && (weights[2] > 0 || weights[4] > 0) &&
-                         glm::length(query.velocity) < .001f && glm::length(future) < .001f &&
-                         std::abs(query.turnRate) < .001f && std::hypot(selected[18], selected[19]) > .001f;
-    if (stopped)
-        weights[0] = weights[1] = 0;
+    const auto travel = active ? intent(*this, clips[*active], query.velocity, future, info.desired) : Travel::any;
+    const bool turning = std::abs(query.turnRate) >= 1 || std::any_of(info.desired.begin(), info.desired.end(),
+                                                                      [](Vec3 v) { return std::abs(v.z) >= 1; });
+    const auto allowed = [&](size_t index) {
+        const auto& clip = clips[index];
+        if (travel == Travel::moving)
+            return clip.moves();
+        if (travel == Travel::rest) {
+            if (!clip.next)
+                return !clip.moves();
+            // Do not enter the stationary tail of a turn just to stand still.
+            return turning || active == index || std::abs(clip.travel.yaw) < 1;
+        }
+        return true;
+    };
     const bool usePose = active.has_value() || info.observed;
     double best = std::numeric_limits<double>::infinity();
     if (active) {
@@ -112,9 +153,11 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         info.row = clip.first + std::min(clip.intervals, size_t(time / clip.duration * clip.intervals));
         info.selected = score(selected, target, weights, true);
         info.continuing = info.selected;
-        info.bias = stopped ? 0 : bias;
+        const bool canContinue = allowed(*active);
+        info.bias = canContinue ? bias : 0;
         info.reason = "continue";
-        best = info.selected.total() - info.bias;
+        if (canContinue)
+            best = info.selected.total() - info.bias;
     }
 
     for (const auto& block : blocks) {
@@ -123,7 +166,7 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         const auto& clip = clips[block.track];
         // A one-shot cannot jump back into itself. Ordinary loops play forward
         // unless a fresh observed pose explicitly asks to recover a new phase.
-        if (finished == block.track || (active == block.track && (clip.next || !query.pose)))
+        if (!allowed(block.track) || finished == block.track || (active == block.track && (clip.next || !query.pose)))
             continue;
         // The nearest point of the trajectory box is a lower bound. Pose
         // terms are nonnegative so this culling cannot alter the winner.

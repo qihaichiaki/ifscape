@@ -53,9 +53,9 @@ def register(command):
             p.add_argument("--out", type=Path, required=True)
             p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
         if action == "project":
-            p.add_argument("--build-dir", help="Windows development build for material.compare")
+            p.add_argument("--build-dir", help="Windows development build for material.compare or pixel")
             p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
-            p.add_argument("-j", "--jobs", type=int, help="Build jobs for material.compare")
+            p.add_argument("-j", "--jobs", type=int, help="Build jobs for material.compare or pixel")
         if action in ("state", "op", "project"):
             p.add_argument(
                 "--select",
@@ -64,7 +64,9 @@ def register(command):
                 help="Return only this JSON Pointer. Repeat to select multiple fields.",
             )
         if action in ("op", "project"):
-            p.add_argument("--out", type=Path, help="Save material.compare as a new PNG (default side by side)")
+            p.add_argument(
+                "--out", type=Path, help="Save a new PNG from material.compare (side by side) or pixel (actual frame)"
+            )
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
                 "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
@@ -111,14 +113,15 @@ def operation(args, target):
         if args.base is not None:
             request.setdefault("base", args.base)
         if getattr(args, "out", None) is not None:
-            if request.get("op") != "material.compare":
-                raise Problem("bad_request", "Use --out only with material.compare.")
+            if request.get("op") not in ("material.compare", "pixel"):
+                raise Problem("bad_request", "Use --out only with material.compare or pixel.")
             if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
                 raise Problem("bad_output", "Choose a new PNG file.")
             request.pop("responseFields", None)
             options = request.setdefault("args", {})
-            if not isinstance(options, dict) or options.setdefault("image", "pair") == "none":
-                raise Problem("bad_request", "Choose pair, before, after or difference for --out.")
+            default = "frame" if request["op"] == "pixel" else "pair"
+            if not isinstance(options, dict) or options.setdefault("image", default) == "none":
+                raise Problem("bad_request", "Choose a rendered image for --out.")
     else:
         fields = {"state": {"full": getattr(args, "full", False)}, "capture": {"view": getattr(args, "view", "")}}
         request = {"v": 1, "op": args.action, "args": fields.get(args.action, {})}
@@ -155,8 +158,8 @@ def dispatch(args, emit):
         target = model.state()
         request = operation(args, target)
         request.setdefault("base", 0)
-        if request.get("op") == "material.compare":
-            from apps.studio.material_compare import offline
+        if request.get("op") in ("material.compare", "pixel"):
+            from apps.studio.paused_view import offline
 
             result = offline(model, request, args)
         else:
@@ -165,7 +168,7 @@ def dispatch(args, emit):
                 or getattr(args, "build_dir", None)
                 or getattr(args, "jobs", None) is not None
             ):
-                raise Problem("bad_request", "Player build options require material.compare.")
+                raise Problem("bad_request", "Player build options require material.compare or pixel.")
             result = model.request(request, fields=args.select)
     else:
         registry = session_registry()

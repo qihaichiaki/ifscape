@@ -1,5 +1,18 @@
 import {$,api,errorLabel,icon,ptr} from './ui.js';
 
+function spotReport(pin,a,b){
+  const rgb=row=>'#'+row.finalRGB.map(c=>c.toString(16).padStart(2,'0')).join('');
+  const matches=row=>row.hit&&row.surface.entity===pin.surface.entity&&row.surface.material===pin.surface.material&&
+    row.instance===pin.instance&&row.surface.model===pin.surface.model&&row.surface.nodeIndex===pin.surface.nodeIndex;
+  const delta=(f,d=3)=>`${f(a).toFixed(d)} → ${f(b).toFixed(d)}`;
+  const label=`${pin.pixel.join(', ')} · 成片（无界面）`;
+  const tint=row=>`<i style="background:${rgb(row)}"></i>${rgb(row)}`;
+  const same=matches(a)&&matches(b);
+  return `<div>${label}　${tint(a)} → ${tint(b)}</div>
+    <div>${same?`粗糙度 ${delta(v=>v.roughness)}　金属度 ${delta(v=>v.metallic)}`:
+       '当前像素命中的表面已改变，请检查镜头或遮挡。'}</div>`;
+}
+
 // Use the same paused-player operation as Studio CLI. Never subtract a
 // canvas copied during a drag from the later uncompressed render.
 export class MaterialComparison{
@@ -15,10 +28,28 @@ export class MaterialComparison{
     this.pair=$('#matPair');
     this.toggle.onclick=()=>this.layer.hidden?this.capture('difference'):this.dismiss();
     this.pair.onclick=()=>this.capture('pair');
+    if(trial.pin){
+      const [x,y]=trial.pin.pixel,{width,height}=trial.player.canvas;
+      this.toggle.insertAdjacentHTML('beforebegin',`<button id="matPixel" title="在当前镜头用原材质和试调材质分别复测像素 ${x}, ${y}">${icon('focus',14)}复测</button>`);
+      trial.frame.insertAdjacentHTML('beforeend',`<i id="matPixelMark" style="left:${100*(x+.5)/width}%;top:${100*(y+.5)/height}%"></i>
+        <output id="matPixelResult" ${y>=height/2?'class="top"':''} hidden></output>`);
+      this.spot=$('#matPixel');
+      this.report=$('#matPixelResult');
+      this.spot.onclick=()=>this.report.hidden?this.capture('pixel'):this.dismiss();
+    }
+  }
+  busy(state){
+    this.pair.disabled=this.toggle.disabled=state;
+    if(this.spot)this.spot.disabled=state;
   }
   dismiss(){
     this.token=null;
-    this.pair.disabled=this.toggle.disabled=false;
+    this.busy(false);
+    if(this.spot){
+      this.report.hidden=true;
+      this.spot.classList.remove('on');
+      this.spot.setAttribute('aria-pressed','false');
+    }
     this.toggle.classList.remove('on');
     this.toggle.setAttribute('aria-pressed','false');
     this.layer.hidden=true;
@@ -38,15 +69,24 @@ export class MaterialComparison{
     const changes=previews.flatMap(({id,materials})=>Object.entries(materials).map(([slot,value])=>
       ({path:'/entities/'+ptr(id)+'/mesh/materials/'+ptr(slot),value})));
     if(!changes.length){t.app.toast('先试调一个材质参数，再与原画比较。');return;}
+    if(image!=='pair')this.dismiss();
     const token=this.token={};
     const ticks=t.player.ticks;
-    this.pair.disabled=this.toggle.disabled=true;
+    this.busy(true);
     const current=()=>this.token===token&&t.desk.isConnected&&!t.stale();
     try{
-      const result=await api('ui',{v:1,op:'material.compare',session:t.app.session,copy:s.copy,base:s.revision,
+      const pixel=image==='pixel';
+      const result=await api('ui',{v:1,op:pixel?'pixel':'material.compare',session:t.app.session,copy:s.copy,base:s.revision,
         args:{scene:s.editorScene,content:s.content,stamp:s.stamp,generation:t.live.generation,frame:t.live.frame,ticks,
-          changes,camera3d,hidden,timeOffset,image}});
+          changes,camera3d,hidden,timeOffset,...(pixel?{point:t.pin.pixel,view:'scene',compare:true}:{image})}});
       if(!current())return;
+      if(pixel){
+        this.report.innerHTML=spotReport(t.pin,result.before.samples[0],result.samples[0]);
+        this.report.hidden=false;
+        this.spot.classList.add('on');
+        this.spot.setAttribute('aria-pressed','true');
+        return;
+      }
       if(image==='pair'){
         const link=document.createElement('a');
         link.download=`Ifscape-material-${ticks}.png`;
@@ -75,7 +115,7 @@ export class MaterialComparison{
     }catch(error){
       if(current())t.app.toast(errorLabel(error),true);
     }finally{
-      if(this.token===token)this.pair.disabled=this.toggle.disabled=false;
+      if(this.token===token)this.busy(false);
     }
   }
 }

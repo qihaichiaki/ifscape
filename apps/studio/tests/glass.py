@@ -170,8 +170,11 @@ def exercise(page, run, game, reports):
     stage = inspect(run)["runtime"]["resources"]["gpu"]["stage"]
     rays = stage.get("shadowMethod") == "dxr"
     if rays:
+        import pixel_probe
+
         require(stage["refractions"]["enabled"] and stage["transmissiveDraws"] == 3, "missing optical geometry")
         optical_samples(run, reports)
+        pixel_probe.trial(page, run, reports)
     page.mouse.click(*point(page, 640, 360))
     page.wait_for_selector(".picked-surface img")
     page.click('[data-action="materials"]')

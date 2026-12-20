@@ -68,6 +68,33 @@ void matchSearchTests(const animation::MotionDatabase& db) {
     check(checked > 0 && pruned > 0, "trajectory boxes actually discard candidates");
 }
 
+void matchStartTests(animation::MotionDatabase db) {
+    db.bias = 20; // emulate a library with little velocity cost at walking speed
+    MotionQuery3D query;
+    query.velocity = {0, .5f};
+    auto walk = db.choose(query, 0, 0);
+    check(walk.change && walk.track == 1 && walk.evidence.bias == 0,
+          "a feasible slow step can leave idle despite a strong posture and continuation preference");
+    auto& feet = query.pose.emplace();
+    feet[0].position.x = .5f;
+    query.velocity = {0, .4f};
+    check(!db.choose(query, 0, 0).change && !db.choose(query, 1, .2).change,
+          "near the minimum walking speed, neither idle nor an existing stride chatters");
+    query.velocity = {0, 0};
+    const auto stop = db.choose(query, 1, .2);
+    check(stop.change && stop.track == 0 && stop.evidence.observed && stop.evidence.bias == 0,
+          "post-IK feedback cannot trap a stopped actor in a motionless stride");
+    query.velocity = {0, 1};
+    query.goal = MotionGoal3D{{0, 0}, 0, 100, 0};
+    check(!db.choose(query, 0, .1).change, "a braking impulse with no sustained travel cannot force a last step");
+    query.goal.reset();
+    query.velocity = {0, -1};
+    check(!db.choose(query, 0, .1).change, "a forward-only library cannot force a step in reverse");
+    query.velocity = {0, 1};
+    db.factors[2] = db.factors[4] = 0;
+    check(!db.choose(query, 0, .1).change, "an intentional pose-only search leaves travel unrestricted");
+}
+
 void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
     constexpr auto file = "assets/scripts/matching.lua";
     const std::string source = R"lua(
@@ -236,6 +263,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     check(match.size() == db.rows.size() && match.horizons() == db.horizons,
           "index carries its authored sample schedule");
     matchSearchTests(db);
+    matchStartTests(db);
     matchedContactTests(c, rig, index);
     MotionQuery3D corner;
     corner.velocity = {1, 0};

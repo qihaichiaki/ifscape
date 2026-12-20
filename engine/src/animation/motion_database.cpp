@@ -125,6 +125,7 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             track.root = found->second.root;
             expect(bool(track.root), path, "missing root trajectory or explicit in-place velocity");
         }
+        track.travel = track.at(track.duration);
         const auto& samples = data.at("rows");
         track.first = count;
         track.intervals = std::max<size_t>(2, size_t(std::ceil(track.duration * fps - 1.e-5)));

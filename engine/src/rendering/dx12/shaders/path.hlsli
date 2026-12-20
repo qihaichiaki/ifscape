@@ -70,6 +70,7 @@ void crossInterface(inout LightPath path, float3 p, float3 face, float3 normal,
     float error = .000003 + .0000008 * dot(abs(p),abs(face));
     path.skip = error / max(.04,abs(dot(path.dir,face)));
 }
+#ifndef IFSCAPE_EMIT
 float4 followLight(LightPath path, float limit, bool through) {
     float3 result = 0;
     float first = 0, total = 0;
@@ -130,3 +131,4 @@ float4 followLight(LightPath path, float limit, bool through) {
     return float4(clamp(result,0,128),through ? total : first);
 #endif
 }
+#endif

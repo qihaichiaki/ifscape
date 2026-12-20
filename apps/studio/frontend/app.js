@@ -18,6 +18,7 @@ import {readSequence} from './sequence-data.js';
 import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
+import {PixelLens} from './pixel.js';
 import {showCollision} from './collision.js';
 import {showJoints} from './joints.js';
 import {openAssets} from './asset-desk.js';
@@ -52,6 +53,7 @@ class Workbench{
     this.docks=new Docks(this);this.player=new Host(this);this.panels=new Panels(this);
     this.review=new Review(this);
     this.preview=new Preview(this);
+    this.pixels=new PixelLens(this);
     this.wire(document);
     $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal').replaceChildren();});
     window.addEventListener('pagehide',()=>{
@@ -62,6 +64,7 @@ class Workbench{
     addEventListener('unhandledrejection',e=>this.error(e.reason));
   }
   shutdown(){
+    this.pixels.close();
     this.preview.close();
     this.review.compare.close(false);
     this.player.close();this.mix.close();
@@ -329,6 +332,7 @@ class Workbench{
       $('#viewbar .dim-label').before(fly);
     }
     if(s.view.mode==='game'||!this.connected)observer.exitFlight();
+    this.pixels.controls();
     observer.flightUI();
     observer.labels();$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<button id="routeLabel" class="clip" data-action="scenes"></button><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
@@ -349,6 +353,8 @@ class Workbench{
   }
   frame(r,force){
     this.trial?.guard();
+    if(force)this.pixels.controls();
+    else if(this.pixels.root)this.pixels.guard();
     this.fresh=true;
     if(!r.entities)return;
     if(this.review.active)r={...r,playing:this.review.playing};

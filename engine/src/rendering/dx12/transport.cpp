@@ -16,7 +16,7 @@ void TransportBindings::bind(Device& d) const {
     cmd->SetComputeRootShaderResourceView(7, probes);
     cmd->SetComputeRootShaderResourceView(8, acceleration);
 }
-FieldBuffer::FieldBuffer(Device& d, size_t count) : view(d), bytes(count * sizeof(FieldSample)) {
+TransportBuffer::TransportBuffer(Device& d, size_t byteCount) : view(d), bytes(byteCount) {
     data = d.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
     desc.Format = DXGI_FORMAT_R32_TYPELESS;
