@@ -1,4 +1,5 @@
 #pragma once
+#include "motion_warp_tests.hpp"
 
 void rootMotionTests(Context& c, const fs::path& root) {
     auto doc = Json::parse(R"({
@@ -17,6 +18,14 @@ void rootMotionTests(Context& c, const fs::path& root) {
     straight["name"] = "straight";
     straight["extras"]["ifscapeRootMotion"]["keys"] = {{0, 0, 0, 0}, {1, 0, 2, 0}};
     clips.push_back(straight);
+    auto coast = straight;
+    coast["name"] = "coast";
+    coast["extras"]["ifscapeRootMotion"]["keys"] = {{0, 0, 0, 0}, {.25, 0, 0, 0}, {.75, 0, 2, 0}, {1, 0, 2, 0}};
+    clips.push_back(coast);
+    auto spin = straight;
+    spin["name"] = "spin";
+    spin["extras"]["ifscapeRootMotion"]["keys"] = {{0, 0, 0, 0}, {1, 0, 0, 180}};
+    clips.push_back(spin);
     const float sample[] = {0, 1, 0, 1, 0, 0, 2, 0};
     writeBytes(root / "assets/motion.bin", {reinterpret_cast<const uint8_t*>(sample), sizeof sample});
     writeJsonFile(root / "assets/motion.gltf", doc);
@@ -65,6 +74,7 @@ void rootMotionTests(Context& c, const fs::path& root) {
               single.step(mesh, {.phase = finish.phase, .speed = 2}).rootDelta == Vec3(0),
           "one-shot travel stops at the endpoint");
     graphRootTests(c, mesh);
+    motionWarpTests(c, root, mesh);
     clips[0]["extras"]["ifscapeRootMotion"]["keys"][1][0] = 1;
     writeJsonFile(root / "assets/invalid-motion.gltf", doc);
     rejects([&] { AnimationPlayer3D invalid(c, "assets/invalid-motion.gltf", profile); },

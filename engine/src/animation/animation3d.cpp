@@ -49,11 +49,15 @@ double unit(const Json& value, bool loop) {
 }
 } // namespace
 
-AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model, const Json& profile) : model_(model) {
+const animation::Rig& AnimationPlayer3D::source(const Context& c, const std::string& model) {
     if (!c.session_)
         throw std::logic_error("animation3D requires an active session");
     if (model.empty() || model.starts_with("@"))
         throw std::invalid_argument("animation3D requires a glTF model");
+    return c.session_->sockets.rig(*c.session_->assets, model);
+}
+
+AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model, const Json& profile) : model_(model) {
     fields(profile, {"loop", "sync", "clips", "events"});
     loop_ = profile.value("loop", true);
     if (profile.contains("sync")) {
@@ -73,7 +77,7 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
     const auto& clips = profile.at("clips");
     if (!clips.is_array() || clips.empty() || clips.size() > 64)
         throw std::invalid_argument("expected 1..64 animation clips");
-    const auto& rig = c.session_->sockets.rig(*c.session_->assets, model);
+    const auto& rig = source(c, model);
     for (const auto& data : clips) {
         fields(data, {"clip", "speed", "sync", "midStride"});
         const auto& name = label(data, "clip");

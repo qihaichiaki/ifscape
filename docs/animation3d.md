@@ -149,7 +149,7 @@ for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 
 ## 从动作提取位移和转向
 
-突进、转身和翻滚常由动画师给出运动轨迹。先用 `asset root-motion` 把水平位移和可选的转向从视觉姿势中分离出来。游戏只加载输出 GLB。已有原地动作可直接使用前面的步态配置。
+突进、转身和翻滚常由动画师给出运动轨迹。先用 `asset root-motion` 把水平位移和可选的转向从视觉姿势中分离出来。游戏只加载输出 GLB。已有原地动作可直接使用前面的步态配置。 需要同一动作对准不同落点或手部触点时，可使用[定点动作校准](motion_warp3d.md)。
 
 以下命令使用源目录内的 [Quaternius CC0 样本](../templates/locomotion/art/SOURCE.md)。将输出位置换为目标工程内新的资源路径。
 

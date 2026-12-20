@@ -81,8 +81,34 @@ local function graph(c,z)
     s.weight=frame.fadeWeight
 end
 
+-- The same graph phase drives a cooked sword clip and a warped hand contact.
+local function strike(c)
+    local graph="assets/strike.graph.json"
+    local asset="assets/strike.warp.json"
+    local mark=13/46
+    local f=c.animationGraph3D("strike",graph,{},0)
+    local raw=c.motionWarp3D("strike",asset,{from=0,to=mark,target={0,0,0}}).source
+    local goal={raw[1]+.12,raw[2],raw[3]-.13}
+    local far=c.motionWarp3D("strike",asset,{from=0,to=mark,target={raw[1],raw[2],raw[3]+.2}})
+    assert(far.limited and far.supportScale<.85 and far.supportScale>.4 and far.residual[3]>.03)
+    local yaw=0
+    for i=1,26 do
+        local from=f.phase
+        f=c.animationGraph3D("strike",graph,{},{seconds=f.duration/92})
+        local move=c.motionWarp3D("strike",asset,{from=from,to=f.phase,target=goal,yaw=12})
+        assert(not move.limited and move.crossed==(i==26))
+        if i<=16 then assert(move.weight<.0001) end
+        yaw=yaw+move.yawDelta
+        c.set("strike",{position=c.worldPoint("strike",move.rootDelta),rotation={0,yaw,0}})
+    end
+    assert(#f.events==1 and f.events[1].name=="strike" and math.abs(yaw-12)<.0001)
+    local p=c.socket("strike","hand_r").position
+    for i=1,3 do assert(math.abs(p[i]-goal[i])<.00002) end
+end
+
 return {
     start=function(c)
+        strike(c)
         local s=c.state
         s.phase=0
         s.steps=0
@@ -261,6 +287,17 @@ def fixture(project):
     plain = [{"clip": row["clip"], "speed": row["speed"]} for row in gait["clips"]]
     write_json(assets / "plain.motion.json", {"clips": plain, "events": gait["events"]})
     write_json(assets / "turn.motion.json", {"clips": [{"clip": "Turn90_L"}]})
+    strike = {"clip": "Sword_Attack", "loop": False, "events": [{"phase": 13 / 46, "name": "strike"}]}
+    write_json(assets / "strike.graph.json", {"initial": "cut", "states": {"cut": strike}})
+    write_json(
+        assets / "strike.warp.json",
+        {
+            "clip": "Sword_Attack",
+            "end": 13 / 46,
+            "node": "hand_r",
+            "support": {"ankle": "foot_l", "ball": [0, 0.181, 0.013], "until": 0.46, "maxDrop": 0.02},
+        },
+    )
     shutil.copyfile(MODEL.parents[1] / "gait.motion.json", assets / "graph.motion.json")
     write_json(
         assets / "character.graph.json",
@@ -322,7 +359,7 @@ def fixture(project):
                     {"id": "plain", "visible": False, "mesh": {"model": f"assets/{name}.glb"}},
                     *[
                         {"id": actor, "visible": False, "mesh": {"model": "assets/in-place.glb"}}
-                        for actor in ("driver", "unchecked", "jog", "paced", "timed", "fit")
+                        for actor in ("driver", "unchecked", "jog", "paced", "timed", "fit", "strike")
                     ],
                     {"id": "limit", "position": [-3, 1.5, 2.6], "body3d": {"size": [2, 3, 0.3]}},
                     {

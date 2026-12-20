@@ -402,10 +402,11 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
     if (found == cache.end()) {
         try {
             T player(c, mesh.model, c.readJson(path));
-            constexpr bool matching = std::is_same_v<T, MotionMatching3D>;
-            auto& total = matching ? matchRows_ : keys_;
+            constexpr bool sampled = std::is_same_v<T, MotionMatching3D> || std::is_same_v<T, MotionWarp3D>;
+            auto& total = sampled ? matchRows_ : keys_;
             const auto count = total + player.size();
-            if (count > (matching ? 131072 : 8192) || players_.size() + graphs_.size() + matches_.size() >= 256)
+            if (count > (sampled ? 131072 : 8192) ||
+                players_.size() + graphs_.size() + matches_.size() + warps_.size() >= 256)
                 throw std::invalid_argument("Lua animations exceed 256 profiles, 8192 keys or 131072 motion samples");
             found = cache.emplace(Key{path, mesh.model}, std::move(player)).first;
             total = count;
@@ -414,6 +415,38 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
         }
     }
     return found->second;
+}
+
+Json Animations::warp(Context& c, const std::string& actor, const std::string& profile, const Json& query) {
+    const auto& mesh = c.world.get(actor).mesh;
+    if (!mesh)
+        throw std::invalid_argument(actor + ": motionWarp3D requires a mesh");
+    fields(query, {"from", "to", "target", "yaw"});
+    const auto scalar = [&](const char* key) {
+        const auto it = query.find(key);
+        if (it == query.end() || !it->is_number())
+            throw std::invalid_argument(std::string("motionWarp3D needs a number for ") + key);
+        return it->get<double>();
+    };
+    MotionWarpQuery3D q;
+    q.from = scalar("from");
+    q.to = scalar("to");
+    q.target = point(query.at("target"));
+    if (query.contains("yaw"))
+        q.yaw = scalar("yaw");
+    const auto m = load(c, *mesh, profile, warps_).sample(q);
+    return {{"rootDelta", vec(m.rootDelta)},
+            {"yawDelta", m.yawDelta},
+            {"position", vec(m.position)},
+            {"yaw", m.yaw},
+            {"weight", m.weight},
+            {"source", vec(m.source)},
+            {"contact", vec(m.contact)},
+            {"residual", vec(m.residual)},
+            {"yawResidual", m.yawResidual},
+            {"supportScale", m.supportScale},
+            {"crossed", m.crossed},
+            {"limited", m.limited}};
 }
 
 namespace {

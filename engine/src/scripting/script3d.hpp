@@ -1,6 +1,7 @@
 #pragma once
 #include <ifscape/animation_graph3d.hpp>
 #include <ifscape/motion_matching3d.hpp>
+#include <ifscape/motion_warp3d.hpp>
 #include <ifscape/motion3d.hpp>
 
 namespace ifscape::script3d {
@@ -25,6 +26,7 @@ Particle particle(const Json& options);
 class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
+    Json warp(Context& c, const std::string& actor, const std::string& profile, const Json& query);
     Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
     Json match(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
     static Json inspectMatch(const Mesh& mesh);
@@ -42,6 +44,7 @@ class Animations {
     Cache<AnimationPlayer3D> players_;
     Cache<AnimationGraph3D> graphs_;
     Cache<MotionMatching3D> matches_;
+    Cache<MotionWarp3D> warps_;
     size_t keys_ = 0, matchRows_ = 0;
 };
 
