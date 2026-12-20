@@ -60,9 +60,12 @@ void decode(const Json& value,std::optional<Vec3>& v) {
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
 template<class T> void decode(const Json& value,std::vector<T>& layers)
-    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D>) {
-    constexpr int limit=std::is_same_v<T,AnimationLayer3D>?8:16;
-    require(value.is_array() && value.size()<=limit,"expected an array with up to "+std::to_string(limit)+" entries");
+    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D> || std::is_same_v<T,MorphWeight3D>) {
+    if constexpr (std::is_same_v<T,MorphWeight3D>) require(value.is_array(),"expected an array of morph overrides");
+    else {
+        constexpr int limit=std::is_same_v<T,AnimationLayer3D>?8:16;
+        require(value.is_array() && value.size()<=limit,"expected an array with up to "+std::to_string(limit)+" entries");
+    }
     layers.clear();
     for (const auto& entry:value) {
         try { scene::patch(layers.emplace_back(),entry); }
@@ -70,7 +73,7 @@ template<class T> void decode(const Json& value,std::vector<T>& layers)
     }
 }
 template<class T> Json encode(const std::vector<T>& layers)
-    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D>) {
+    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D> || std::is_same_v<T,MorphWeight3D>) {
     auto result=Json::array();
     for (const auto& layer:layers) result.push_back(scene::snapshot(layer));
     return result;
@@ -137,6 +140,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("type",v.type); a("node",v.node); a("target",v.target); a("weight",v.weight);
         a("axis",v.axis); a("limit",v.limit); a("pole",v.pole); a("softness",v.softness);
         a("preserveRotation",v.preserveRotation); a("offset",v.offset);
+    } else if constexpr (std::is_same_v<Type,MorphWeight3D>) {
+        a("node",v.node); a("target",v.target); a("weight",v.weight);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -156,6 +161,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || v.nearFade!=0) a("nearFade",v.nearFade);
         if (std::is_same_v<Archive,Reader> || !v.layers.empty()) a("layers",v.layers);
         if (std::is_same_v<Archive,Reader> || !v.constraints.empty()) a("constraints",v.constraints);
+        if (std::is_same_v<Archive,Reader> || !v.morphs.empty()) a("morphs",v.morphs);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -334,6 +340,20 @@ void AnimationLayer3D::validate() const {
     require(!reference.empty() || referenceTime==0,"referenceTime requires a reference clip");
     require(exclude.size()<=32,"expected up to 32 excluded animation branches");
     for (const auto& node:exclude) require(!node.empty() && node!=root,"invalid excluded animation branch");
+}
+void MorphWeight3D::validate() const {
+    require(!node.empty() && !target.empty() && std::isfinite(weight),"expected a morph node, target and finite weight");
+}
+void Mesh::morph3D(std::string_view node,std::string_view target,std::optional<float> weight) {
+    if (node.empty() || target.empty() || (weight && !std::isfinite(*weight)) || model.starts_with("@"))
+        throw std::invalid_argument("morph3D requires a glTF mesh, node, target and finite weight");
+    const auto it=std::find_if(morphs.begin(),morphs.end(),[&](const auto& value) {
+        return value.node==node && value.target==target;
+    });
+    if (it==morphs.end()) {
+        if (weight) morphs.push_back({std::string(node),std::string(target),*weight});
+    } else if (weight) it->weight=*weight;
+    else morphs.erase(it);
 }
 void Mesh::play(std::string clip, bool repeat, float rate) {
     if (animation != clip) time = 0;
@@ -544,6 +564,7 @@ void validateComponent(const Light3D& l) {
 }
 void validateComponent(const AnimationLayer3D& layer) { layer.validate(); }
 void validateComponent(const PoseConstraint3D& control) { control.validate(); }
+void validateComponent(const MorphWeight3D& morph) { morph.validate(); }
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,
             "invalid particle lifetime, size, glow or stretch");
@@ -606,6 +627,8 @@ template Json snapshot(const AnimationLayer3D&);
 template void patch(AnimationLayer3D&,const Json&);
 template Json snapshot(const PoseConstraint3D&);
 template void patch(PoseConstraint3D&,const Json&);
+template Json snapshot(const MorphWeight3D&);
+template void patch(MorphWeight3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
 } // namespace scene
@@ -650,6 +673,14 @@ void World::validate() const {
         if (e.mesh) {
             const auto& m=*e.mesh;
             require(!m.model.empty(),id + ": mesh has no model");
+            if (!m.morphs.empty()) {
+                require(!m.model.starts_with("@"),id+": morphs need a glTF model");
+                std::set<std::pair<std::string,std::string>> used;
+                for (const auto& v:m.morphs) {
+                    v.validate();
+                    require(used.emplace(v.node,v.target).second,id+": duplicate morph override");
+                }
+            }
             require(m.layers.size()<=8 && (m.layers.empty() || !m.model.starts_with("@")),
                     id+": expected up to 8 animation layers on a glTF model");
             for (const auto& layer:m.layers) {

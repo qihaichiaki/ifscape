@@ -24,10 +24,28 @@ struct Track {
     std::vector<Vec4> values;
     Vec4 sample(float time) const;
 };
-struct Clip { std::vector<Track> tracks; float duration{}; };
+// Only mesh nodes with morph targets have slots. Packing weights into
+// one array keeps the common skeletal Node and its per-pose copy unchanged.
+struct MorphSlot {
+    size_t node{}, offset{};
+    std::string name;
+    std::vector<std::string> targets;
+};
+struct MorphTrack {
+    size_t node{},offset{},count{};
+    Track::Curve curve{};
+    std::vector<float> times,values;
+    void sample(float time,std::span<float> out) const;
+};
+struct Clip {
+    std::vector<Track> tracks;
+    float duration{};
+    std::vector<MorphTrack> morphs;
+};
 struct Pose {
     std::vector<Mat4> matrices;
     std::vector<std::vector<Mat4>> palettes;
+    std::vector<float> morphs;
 };
 struct Rig {
     std::vector<Node> nodes;
@@ -35,6 +53,10 @@ struct Rig {
     std::vector<Skin> skins;
     std::map<std::string,Clip> clips;
     std::map<std::string,size_t,std::less<>> nodeNames;
+    std::vector<MorphSlot> morphSlots;
+    std::vector<float> morphDefaults;
+    size_t morphIndex(std::string_view node,std::string_view target) const;
+    const MorphSlot& morphSlot(size_t node) const;
     Pose bindPose;
     Pose evaluate(const Mesh& mesh) const;
     void constrain(const Mesh& mesh,Pose& pose,const Hierarchy& order) const;
@@ -47,7 +69,9 @@ class Sockets {
 public:
     const Rig& rig(Assets& assets,const std::string& file);
     Mat4 sample(Assets& assets,const World& world,const std::string& entity,std::string_view node);
+    float morph(Assets& assets,const Mesh& mesh,std::string_view node,std::string_view target);
 private:
+    const Pose& pose(const Rig& rig,const Mesh& mesh);
     struct Sample {
         const Rig* rig{};
         std::string clip,blend;
@@ -55,6 +79,7 @@ private:
         bool loop{},blendLoop{};
         std::vector<AnimationLayer3D> layers;
         std::vector<PoseConstraint3D> constraints;
+        std::vector<MorphWeight3D> morphs;
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;

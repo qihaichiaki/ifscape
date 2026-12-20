@@ -26,6 +26,23 @@ struct MeshVertex {
 struct Box {
     Vec3 center{0}, half{0};
     float radius() const { return glm::length(half); }
+    Box expandedBy(const Box& delta) const { return {center+delta.center,half+delta.half}; }
+};
+struct MorphGeometry {
+    struct Channel {
+        int field{};
+        std::vector<float> delta;
+        std::vector<uint32_t> sparse;
+    };
+    struct Target { Box offset; std::vector<Channel> channels; };
+    size_t first{};
+    std::vector<Target> targets;
+    std::array<int,3> column{-1,-1,-1};
+    int stride{};
+    std::vector<float> base;
+    bool flatNormals=false;
+    void bake(std::span<const float> weights,std::vector<float>& out) const;
+    size_t bytes() const;
 };
 struct Primitive {
     VertexArray vao;
@@ -36,7 +53,9 @@ struct Primitive {
     Box box;
     struct Influence { size_t joint; Box box; };
     std::vector<Influence> influences;
-    Box posedBox(std::span<const Mat4> palette) const;
+    std::unique_ptr<MorphGeometry> morph;
+    Box posedBox(std::span<const Mat4> palette,const Box* offset=nullptr) const;
+    void attributes() const;
     size_t bytes{};
     void upload(std::span<const MeshVertex> vertices,std::span<const uint32_t> indices);
 };

@@ -63,7 +63,7 @@ void Stage::prepare(const World& world) {
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             if (file==&mesh.lodModel && model.clips.empty()) continue;
-            if (!mesh.layers.empty() || !mesh.constraints.empty()) model.evaluate(mesh);
+            if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty()) model.evaluate(mesh);
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
                 if (!clip->empty() && !model.clips.contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
@@ -77,6 +77,7 @@ void Stage::prepare(const World& world) {
 }
 void Stage::clearFrame() {
     items_.clear(); queue_.clear(); poses_.clear();
+    morphs_.clearFrame();
     lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
     shadowCalls_=shadowTriangles_=rejected_=0;
@@ -86,7 +87,7 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
     const auto& model=asset(file);
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
-                        !mesh.constraints.empty();
+                        !mesh.constraints.empty() || !mesh.morphs.empty();
     if (animated && !(far && model.clips.empty()))
         pose=&poses_.emplace_back(model.evaluate(mesh));
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
@@ -112,7 +113,9 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
         const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
             (overrideTexture?overrideTexture:p.material.base);
         const auto* palette=skinned?&pose->palettes[p.skin]:nullptr;
-        const auto box=palette?p.posedBox(*palette):p.box;
+        auto* morph=p.morph?morphs_.request(p,*pose):nullptr;
+        const auto box=palette?p.posedBox(*palette,morph?&morph->offset:nullptr):
+                               (morph?p.box.expandedBy(morph->offset):p.box);
         const auto distance=glm::length(eye-Vec3(world*Vec4(box.center,1)));
         const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
         const bool mirrored=glm::determinant(glm::mat3(world))<0;
@@ -120,7 +123,7 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
 #ifdef IFSCAPE_DEV
                          &file,
 #endif
-                         &s,base,palette,world,box,distance,transition,transparent,mirrored});
+                         &s,base,palette,morph,world,box,distance,transition,transparent,mirrored});
     }
 }
 void Stage::fragments(const Context& c) {
@@ -249,7 +252,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // IDs. A single geometry can carry distinct tints in one draw.
         const auto compatible=[&](const Item& other) {
             const auto& n=*other.mesh;
-            return other.geometry==&p && other.base==item.base && other.mirrored==item.mirrored &&
+            return other.geometry==&p && other.morph==item.morph && other.base==item.base && other.mirrored==item.mirrored &&
                 (other.surface==&s || *other.surface==s) &&
                 n.doubleSided==m.doubleSided && (shadow || mirror || n.nearFade==m.nearFade) && (shadow ||
                 (other.probes==item.probes && n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
@@ -316,7 +319,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("receiveShadow",int(m.receiveShadow));
             program.set("blendMode",int(item.transparent));
         }
-        glBindVertexArray(p.vao.id());
+        if (item.morph) morphs_.bind(p,*item.morph);
+        else glBindVertexArray(p.vao.id());
         if (count>1) {
             uploadGroup(p);
             glDrawElementsInstanced(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr,count);
@@ -464,13 +468,18 @@ int Stage::draw(const Context& c,Viewport viewport) {
 }
 Json Stage::stats() const {
     Json animations=Json::object();
-    size_t bytes=0,parts=0,skins=0;
+    size_t bytes=0,parts=0,skins=0,morphBytes=0,morphSlots=0;
     for (const auto& [file,model] : models_) {
-        for (const auto& p : model.geometry) { bytes+=p.bytes; ++parts; }
+        for (const auto& p : model.geometry) {
+            bytes+=p.bytes;
+            ++parts;
+            if (p.morph) morphBytes+=p.morph->bytes();
+        }
+        morphSlots+=model.morphDefaults.size();
         for (const auto& [name,clip]:model.clips) animations[file][name]=clip.duration;
         skins+=model.skins.size();
     }
-    return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
+    Json result={{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
             {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
             {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
             {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
@@ -483,5 +492,11 @@ Json Stage::stats() const {
             {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
             {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
             {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
+    if (morphSlots) {
+        result["morphTargets"]=morphSlots;
+        result["morphGeometryBytes"]=morphBytes;
+        morphs_.stats(result);
+    }
+    return result;
 }
 } // namespace ifscape::render

@@ -79,6 +79,7 @@ class Audit:
         self.warnings = []
         self.used_materials = set()
         self.missing_uv = set()
+        self.morphs = {}
 
     def issue(self, path, message, *, warning=False, **detail):
         bucket = self.warnings if warning else self.issues
@@ -135,7 +136,43 @@ class Audit:
             i = stack.pop()
             active.add(i)
             stack.extend(self.nodes[i].get("children", []))
+        self.morph_nodes(names)
         return active
+
+    def morph_nodes(self, node_names):
+        def label(name, index, counts):
+            reserved = name.startswith("#") and name[1:].isascii() and name[1:].isdigit()
+            return name if name and counts[name] == 1 and not reserved else f"#{index}"
+
+        for i, node in enumerate(self.nodes):
+            path = f"/nodes/{i}"
+            if "mesh" not in node:
+                require("weights" not in node, path, "Morph weights require a mesh")
+                continue
+            mesh = ref(self.meshes, node["mesh"], path + "/mesh")
+            loc = f'/meshes/{node["mesh"]}'
+            primitives = objects(mesh, "primitives", loc)
+            counts = {len(objects(p, "targets", loc)) for p in primitives}
+            require(len(counts) <= 1, loc, "Every primitive must carry the same ordered morph targets")
+            count = next(iter(counts), 0)
+            extras = mesh.get("extras")
+            names = extras.get("targetNames") if isinstance(extras, dict) else None
+            if names is not None:
+                require(isinstance(names, list) and len(names) == count and all(isinstance(v, str) for v in names),
+                        loc + "/extras/targetNames", "Expected one name per morph target")
+            for owner, key in ((mesh, loc), (node, path)):
+                if "weights" in owner:
+                    values = owner["weights"]
+                    require(count and isinstance(values, list) and len(values) == count and
+                            all(type(x) in (int, float) and abs(x) < 3.403e38 for x in values),
+                            key + "/weights", "Expected one finite weight per morph target")
+            if not count:
+                continue
+            names = names or [""] * count
+            duplicates = Counter(names)
+            labels = [label(v, j, duplicates) for j, v in enumerate(names)]
+            self.morphs[i] = {"node": label(node.get("name", ""), i, node_names), "index": i, "targets": labels,
+                              "weights": node.get("weights", mesh.get("weights", [0.] * count))}
 
     def rig(self):
         names = []
@@ -174,8 +211,6 @@ class Audit:
 
     def primitive(self, obj, path, size):
         attrs = obj["attributes"]
-        if obj.get("targets"):
-            self.issue(path + "/targets", "Bake shape keys into the geometry or a skeletal animation")
         if "material" in obj:
             ref(self.materials, obj["material"], path + "/material")
             if "TEXCOORD_0" not in attrs:
@@ -185,6 +220,14 @@ class Audit:
                   "WEIGHTS_0": "VEC4", "JOINTS_0": "VEC4"}
         a = path + "/attributes"
         count = self.streams.rows(attrs["POSITION"], a + "/POSITION", "VEC3").count
+        for j, target in enumerate(objects(obj, "targets", path)):
+            loc = f"{path}/targets/{j}"
+            # An unchanged primitive can leave this slot's attributes empty.
+            for key, index in target.items():
+                require(key in ("POSITION", "NORMAL", "TANGENT") and key in attrs, loc + "/" + key,
+                        "Expected a position, normal or tangent delta with a matching base attribute")
+                delta = self.streams.rows(index, loc + "/" + key, "VEC3", sparse=True)
+                require(delta.count == count, loc + "/" + key, "Expected one delta per vertex")
         for key, index in attrs.items():
             if key not in fields:
                 if key.startswith(("JOINTS_", "WEIGHTS_")):
@@ -276,19 +319,27 @@ class Audit:
             require(isinstance(target, dict), loc, "Missing animation target")
             index, prop = target.get("node"), target.get("path")
             node = ref(self.nodes, index, loc + "/target/node")
-            require(prop in ("translation", "rotation", "scale"), loc,
-                    "Only node translation, rotation and scale are animated")
+            require(prop in ("translation", "rotation", "scale", "weights"), loc,
+                    "Only node translation, rotation, scale and morph weights are animated")
             require("matrix" not in node, loc, "Bake the animated node as TRS")
             require((index, prop) not in targets, loc, "Duplicate animation channel")
             targets.add((index, prop))
             sampler = ref(samplers, channel.get("sampler"), loc + "/sampler")
             times = self.streams.rows(sampler.get("input"), loc + "/input", "SCALAR")
-            values = self.streams.rows(sampler.get("output"), loc + "/output",
-                                       "VEC4" if prop == "rotation" else "VEC3")
+            width = 1
+            if prop == "weights":
+                require(index in self.morphs, loc, "Weight channel needs a node with morph targets")
+                width = len(self.morphs[index]["targets"])
+                values = self.streams.rows(sampler.get("output"), loc + "/output", "SCALAR",
+                                           (5126, 5120, 5121, 5122, 5123), sparse=True)
+                require(values.component == 5126 or values.divisor, loc, "Use float or normalized morph weights")
+            else:
+                values = self.streams.rows(sampler.get("output"), loc + "/output",
+                                           "VEC4" if prop == "rotation" else "VEC3")
             interpolation = sampler.get("interpolation", "LINEAR")
             require(interpolation in ("STEP", "LINEAR", "CUBICSPLINE"), loc, "Invalid interpolation mode")
             cubic = interpolation == "CUBICSPLINE"
-            require(values.count == times.count * (3 if cubic else 1), loc, "Animation channel length mismatch")
+            require(values.count == times.count * width * (3 if cubic else 1), loc, "Animation channel length mismatch")
             last = -1.
             for t, in times:
                 require(t >= 0 and t > last, loc, "Expected strictly increasing non-negative key times")
@@ -297,6 +348,11 @@ class Audit:
             # In CUBICSPLINE each key is [incoming tangent, value, outgoing tangent].
             start, end = values[int(cubic)], values[values.count - 1 - int(cubic)]
             key, error, tolerance = prop, math.dist(start, end), .001
+            if prop == "weights":
+                first = int(cubic)*width
+                last_key = values.count - first - width
+                error = max(abs(values[first+k][0] - values[last_key+k][0]) for k in range(width))
+                worst.setdefault(prop, 0.)
             if prop == "rotation":
                 for j in range(int(cubic), values.count, 3 if cubic else 1):
                     require(abs(math.hypot(*values[j]) - 1) <= .002, loc, "Expected unit rotation quaternions")
@@ -342,6 +398,8 @@ class Audit:
             critical = ext in required or ext in ("EXT_mesh_gpu_instancing", "EXT_meshopt_compression")
             self.issue("/extensionsUsed", "Unsupported glTF extension", warning=not critical, extension=ext)
         active = self.graph()
+        if self.morphs:
+            report["morphs"] = list(self.morphs.values())
         report["skinJoints"] = self.rig()
         report.update(self.geometry(active))
         report["materialSlots"] = self.shading()

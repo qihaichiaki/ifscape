@@ -19,12 +19,13 @@ from .retarget_pose import interpolate, transfer
 
 
 class Rig:
-    def __init__(self, file, doc, streams, active):
+    def __init__(self, file, doc, streams, active, morphs):
         self.file = file
         self.doc = doc
         self.streams = streams
         self.nodes = doc.get("nodes", [])
         self.active = active
+        self.morphs = morphs
         self.parents = {c: i for i, node in enumerate(self.nodes) for c in node.get("children", [])}
         self.names = defaultdict(list)
         for i, node in enumerate(self.nodes):
@@ -78,6 +79,12 @@ class Rig:
         for index in clocks:
             yield self._rows(index, "SCALAR")[1:, 0]
 
+    def corners(self, clip, budget):
+        clocks = {s["input"] for s in self._samplers(self.clips[clip]) if s.get("interpolation", "LINEAR") == "LINEAR"}
+        for index in clocks:
+            if self.doc["accessors"][index]["count"] <= budget:
+                yield self._rows(index, "SCALAR")[:, 0]
+
     @staticmethod
     def _samplers(clip):
         return [clip["samplers"][c["sampler"]] for c in clip["channels"]]
@@ -98,7 +105,13 @@ class Rig:
             clock = sampler["input"]
             if clock not in clocks:
                 clocks[clock] = self._rows(clock, "SCALAR")[:, 0]
-            values = self._rows(sampler["output"], "VEC4" if path == "rotation" else "VEC3")
+            if path == "weights":
+                width = len(self.morphs[node]["targets"])
+                rows = self.streams.rows(sampler["output"], "/animations", "SCALAR",
+                                         (5126, 5120, 5121, 5122, 5123), sparse=True)
+                values = np.fromiter((v[0] for v in rows), float, count=rows.count).reshape(-1, width)
+            else:
+                values = self._rows(sampler["output"], "VEC4" if path == "rotation" else "VEC3")
             result[node, path] = interpolate(clocks[clock], values, times, sampler.get("interpolation"), path)
         return result
 
@@ -130,7 +143,7 @@ def library(file, motion_only=False):
         audit.clips()
         if audit.issues:
             raise Problem("bad_model", "Invalid retarget input", file=str(file), issues=audit.issues)
-        yield Rig(file, doc, streams, active)
+        yield Rig(file, doc, streams, active, audit.morphs)
 
 
 class Writer:
@@ -141,13 +154,17 @@ class Writer:
         self.appended = bytearray((-self.size) % 4)
         self.names = set(target.clips)
 
-    def accessor(self, table):
+    def accessor(self, table, *, weights=False):
         views, accessors = self.doc["bufferViews"], self.doc["accessors"]
         raw = np.asarray(table, dtype="<f4")
+        if weights:
+            raw = raw.ravel()
         require(np.isfinite(raw).all(), "/animations", "Non-finite baked sample")
         views.append({"buffer": 0, "byteOffset": self.size + len(self.appended), "byteLength": raw.nbytes})
         item = {"componentType": 5126, "bufferView": len(views)-1, "count": len(raw)}
-        if raw.ndim == 1:
+        if weights:
+            item["type"] = "SCALAR"
+        elif raw.ndim == 1:
             require(np.all(np.diff(raw) > 0), "/animations", "Single-precision baked key times overlap")
             item.update(type="SCALAR", min=[float(raw[0])], max=[float(raw[-1])])
         else:
@@ -163,7 +180,8 @@ class Writer:
         sparse_clock = None
         samplers, targets = [], []
         for (node, path), values in sorted(channels.items()):
-            values = np.broadcast_to(values, (len(times), 4 if path == "rotation" else 3))
+            width = len(self.target.morphs[node]["targets"]) if path == "weights" else (4 if path == "rotation" else 3)
+            values = np.broadcast_to(values, (len(times), width))
             if path == "rotation":
                 # Keep neighbouring keys in the same quaternion hemisphere.
                 same = (values[:-1]*values[1:]).sum(axis=1) >= 0
@@ -176,7 +194,8 @@ class Writer:
                 source = sparse_clock
                 values = values[[0, -1]]
             targets.append({"sampler": len(samplers), "target": {"node": node, "path": path}})
-            samplers.append({"input": source, "output": self.accessor(values), "interpolation": "LINEAR"})
+            output = self.accessor(values, weights=path == "weights")
+            samplers.append({"input": source, "output": output, "interpolation": "LINEAR"})
         self.doc.setdefault("animations", []).append({"name": name, "channels": targets, "samplers": samplers})
 
     def save(self, path):

@@ -40,8 +40,22 @@ python ifscape.py asset preflight "$demo/assets/swallow/swallow.glb" --recipe "$
 - `source` 相对配方目录。`output` 相对最近一层含 `game.json` 的项目根，找不到项目时相对配方目录。用正斜杠，源文件须在配方目录或其子目录，目标必须是 `assets/` 内的 `.glb`。
 - `collection` 选取一个集合及其子集合。请将骨架和挂点一起放入，确保当前视图层包含它们。省略时选择活动场景。导出器排除相机、灯和扬声器，会在进程内显示被选对象，忽略视口中的临时隐藏状态。
 - `animations` 默认 `actions`，使用活动动作或已放入 NLA 的动作。`tracks` 按 NLA 轨道导出，适合把条带和修改器合成一个片段。`none` 只导出静态姿势且预检要求无动画。片段按场景帧率逐帧采样，起点移至零。参考 [Blender 的 glTF 动画导出说明](https://docs.blender.org/manual/zh-hans/4.5/addons/import_export/scene_gltf2.html)。
-- `sockets`、`materials` 和 `clips` 是必需项清单，允许额外内容。挂点用唯一的骨骼或空物体名。时长单位是秒，允许 0.001 秒偏差。`loop` 只检查首尾变换连续性，播放是否循环仍由游戏指定。
+- `sockets`、`materials` 和 `clips` 是必需项清单，允许额外内容。挂点用唯一的骨骼或空物体名。时长单位是秒，允许 0.001 秒偏差。`loop` 检查首尾变换与形态键权重的连续性，播放是否循环仍由游戏指定。
 - `budget` 按 glTF 默认场景的实际网格实例统计三角形和图元数。`draws` 是主画面逐图元绘制的估算，不含阴影、镜面或额外透明处理。`joints` 看单套蒙皮的最大关节数。以上要求均可省略。
+
+## 保留眨眼、嘴形与展翼
+
+选中集合含相对形态键时，工具自动导出目标、法线、可用的切线和权重轨道，并允许 Blender 省略零增量。`"animations": "none"` 会关闭权重动画。请为对象和形态键分别设置唯一名字，预检报告的 `morphs` 会列出节点名、目标名和初值。[表情与运行时覆盖](morph3d.md)介绍如何在游戏中使用。
+
+有形态键时，导出器必须对整次导出关闭「应用修改器」。本次所选网格若有视口启用的非骨架修改器，工具会指出需要处理的对象。请在制作副本中固定拓扑、烘焙修改器，然后再导出。绝对形态键需先转换成相对形态键。
+
+试一个可重建的样例。在前面的 PowerShell 中沿用 `$blender`。
+
+```powershell
+$wink = Join-Path $env:TEMP ('ifscape-wink-' + [guid]::NewGuid())
+& $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/fixtures/dcc/make_morph.py -- $wink
+python ifscape.py asset blender "$wink/wink.json" --blender $blender --json
+```
 
 ## 修改模型后保留已有成果
 
@@ -58,6 +72,6 @@ python ifscape.py asset blender "$demo/swallow.json" --blender $blender --replac
 
 独立命令 `asset preflight FILE.glb [--recipe RULES.json] --json` 也接受仅包含 `clips`、`materials`、`sockets` 或 `budget` 的检查文件。成功时查看 `clips[].seam`、`skinJoints`、`materialSlots`、预算实测和 `warnings`。失败时查看 `error.path` 或 `error.issues`。例如 `/animations/0/channels/4` 对应第一段动画的第五条轨道，循环问题会给出节点和差值。
 
-- 接受单个二进制块、内嵌 PNG 或 JPEG 的自包含 [glTF 2.0 GLB](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)。此预检流程要求稠密访问器、普通三角面和首套 UV，检查索引、属性范围和图像签名。稀疏数据或压缩网格请先展开。不会解码每个像素。
-- 每套蒙皮上限 64 个关节，每个顶点最多 4 个影响。多出的影响、无效索引、负权重和全零权重需要在源模型修正。骨骼权重未归一会给出提醒。角色动画限平移、四元数旋转和缩放。形态键动画请先改用骨架或离线烘焙。
-- 循环首尾的平移与缩放向量差各容许 0.001，旋转差容许 0.25°。四元数正负等价，三次样条比较关键值。首尾速度、衣摆碰撞、脚步漂移和实机配色仍需复查。可在[工作台](studio-3d.md)选中模型，查看动作与挂点，再在[运行中跟踪](motion3d.md)关键部位。
+- 接受单个二进制块、内嵌 PNG 或 JPEG 的自包含 [glTF 2.0 GLB](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)。此预检流程要求普通三角面和首套 UV，检查索引、属性范围和图像签名。形态增量和权重动画输出允许稀疏访问器，其他稀疏数据或压缩网格请先展开。不会解码每个像素。
+- 每套蒙皮上限 64 个关节，每个顶点最多 4 个影响。多出的影响、无效索引、负骨骼权重和全零骨骼权重需要在源模型修正。骨骼权重未归一会给出提醒。角色动画可使用平移、四元数旋转、缩放和形态键权重。形态键允许负值。
+- 循环首尾的平移与缩放向量差、每个形态键的权重差各容许 0.001，旋转差容许 0.25°。四元数正负等价，三次样条比较关键值。首尾速度、衣摆碰撞、脚步漂移和实机配色仍需复查。可在[工作台](studio-3d.md)选中模型，查看动作与挂点，再在[运行中跟踪](motion3d.md)关键部位。

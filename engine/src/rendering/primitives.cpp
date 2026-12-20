@@ -13,12 +13,13 @@ struct Range {
     Box box() const { return {.5f*(lo+hi),.5f*(hi-lo)}; }
 };
 }
-Box Primitive::posedBox(std::span<const Mat4> palette) const {
+Box Primitive::posedBox(std::span<const Mat4> palette,const Box* offset) const {
     // Normalized, non-negative skin weights put each result inside the
     // union's convex hull. Transform each influencing box once per pose.
-    if (influences.empty()) return box;
+    if (influences.empty()) return offset?box.expandedBy(*offset):box;
     Range result;
-    for (const auto& [joint,b]:influences) {
+    for (const auto& [joint,bind]:influences) {
+        const auto b=offset?bind.expandedBy(*offset):bind;
         const auto& m=palette[joint];
         Vec3 center(m*Vec4(b.center,1.f));
         auto half=glm::abs(Vec3(m[0]))*b.half.x+glm::abs(Vec3(m[1]))*b.half.y+glm::abs(Vec3(m[2]))*b.half.z;
@@ -45,6 +46,11 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
     glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(v.size_bytes()),v.data(),GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexBuffer.id());
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indices.size_bytes()),indices.data(),GL_STATIC_DRAW);
+    attributes();
+    glBindVertexArray(0);
+    checkGL("mesh upload");
+}
+void Primitive::attributes() const {
     auto attrib=[](GLuint location,int components,size_t offset) {
         glEnableVertexAttribArray(location);
         glVertexAttribPointer(location,components,GL_FLOAT,GL_FALSE,sizeof(MeshVertex),reinterpret_cast<void*>(offset));
@@ -53,8 +59,6 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
     attrib(2,2,offsetof(MeshVertex,uv)); attrib(3,4,offsetof(MeshVertex,color));
     attrib(4,4,offsetof(MeshVertex,joints)); attrib(5,4,offsetof(MeshVertex,weights));
     attrib(6,4,offsetof(MeshVertex,tangent));
-    glBindVertexArray(0);
-    checkGL("mesh upload");
 }
 
 Model Model::primitive(const std::string& name) {

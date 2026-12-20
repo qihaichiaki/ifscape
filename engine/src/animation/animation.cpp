@@ -3,6 +3,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 
 namespace ifscape::animation {
@@ -34,8 +35,9 @@ Vec4 Track::sample(float time) const {
     return {q.x,q.y,q.z,q.w};
 }
 Pose Rig::evaluate(const Mesh& mesh) const {
-    const auto sample=[&](const std::string& name,float at,bool loop) {
+    const auto sample=[&](const std::string& name,float at,bool loop,std::vector<float>& weights) {
         std::vector<Node> local=nodes;
+        if (!morphDefaults.empty()) weights=morphDefaults;
         if (name.empty()) return local;
         const auto found=clips.find(name);
         if (found==clips.end()) throw std::runtime_error(mesh.model+": unknown animation "+name);
@@ -54,14 +56,18 @@ Pose Rig::evaluate(const Mesh& mesh) const {
             case Track::Rotation: n.rotation=quat(v); break;
             }
         }
+        for (const auto& track:clip.morphs) track.sample(time,weights);
         return local;
     };
-    auto local=sample(mesh.animation,mesh.time,mesh.loop);
+    Pose pose;
+    std::vector<float> mixWeights,refWeights;
+    auto local=sample(mesh.animation,mesh.time,mesh.loop,pose.morphs);
     if (!mesh.blendAnimation.empty() && mesh.blendWeight>0) {
         // Blend local TRS before traversing the hierarchy so distant joints
         // follow a rotating parent along an arc rather than a straight line.
-        const auto target=sample(mesh.blendAnimation,mesh.blendTime,mesh.blendLoop);
+        const auto target=sample(mesh.blendAnimation,mesh.blendTime,mesh.blendLoop,mixWeights);
         const auto t=std::min(1.f,mesh.blendWeight);
+        for (size_t i=0;i<pose.morphs.size();++i) pose.morphs[i]=glm::mix(pose.morphs[i],mixWeights[i],t);
         for (size_t i=0;i<local.size();++i) {
             auto& n=local[i];
             n.translation=glm::mix(n.translation,target[i].translation,t);
@@ -80,11 +86,30 @@ Pose Rig::evaluate(const Mesh& mesh) const {
                 throw std::runtime_error(mesh.model+": unknown animation "+*name);
             continue;
         }
-        const auto target=sample(layer.animation,layer.time,layer.loop);
+        const auto target=sample(layer.animation,layer.time,layer.loop,mixWeights);
         if (layer.reference.empty()) layers::apply(*this,local,layer,mask,target,nodes);
-        else layers::apply(*this,local,layer,mask,target,sample(layer.reference,layer.referenceTime,false));
+        else layers::apply(*this,local,layer,mask,target,sample(layer.reference,layer.referenceTime,false,refWeights));
+        if (!pose.morphs.empty()) {
+            const auto& base=layer.reference.empty()?morphDefaults:refWeights;
+            for (const auto& track:clips.at(layer.animation).morphs) {
+                if (mask.branches.at(track.node)!=layers::Mask::Inside) continue;
+                for (size_t i=track.offset;i<track.offset+track.count;++i) {
+                    auto& v=pose.morphs[i];
+                    v=layer.additive?v+(mixWeights[i]-base[i])*layer.weight:glm::mix(v,mixWeights[i],layer.weight);
+                }
+            }
+        }
     }
-    Pose pose;
+    if (!mesh.morphs.empty()) {
+        std::set<size_t> seen;
+        for (const auto& value:mesh.morphs) {
+            const auto index=morphIndex(value.node,value.target);
+            if (!seen.insert(index).second) throw std::invalid_argument(mesh.model+": duplicate morph override");
+            pose.morphs.at(index)=value.weight;
+        }
+    }
+    for (const auto weight:pose.morphs)
+        if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
     for (const auto i:tree.order) {
         const auto& n=local[i];

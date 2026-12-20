@@ -145,6 +145,27 @@ class Check:
                     or len(set(exclude)) != len(exclude)):
                 self.issue(loc + "/exclude", "expected up to 32 distinct branches below the layer root")
 
+    def morphs(self, path, items, model):
+        if not isinstance(items, list) or (items and model in ("@cube", "@sphere")):
+            self.issue(path, "expected an array of morph overrides on a glTF model")
+            return
+        used = set()
+        for i, entry in enumerate(items):
+            loc = f"{path}/{i}"
+            if not isinstance(entry, dict):
+                self.issue(loc, "expected a morph override")
+                continue
+            for key in entry.keys() - {"node", "target", "weight"}:
+                self.issue(loc + "/" + key, "unknown morph override field")
+            self.fields(loc, entry, numbers="weight")
+            channel = entry.get("node"), entry.get("target")
+            if not all(isinstance(name, str) and name for name in channel):
+                self.issue(loc, "expected a morph node and target name")
+            elif channel in used:
+                self.issue(loc, "duplicate morph override")
+            else:
+                used.add(channel)
+
     def constraints(self, path, items, model):
         if not isinstance(items, list) or len(items) > 16 or (items and model in ("@cube", "@sphere")):
             self.issue(path, "expected up to 16 pose constraints on a glTF model")
@@ -302,6 +323,8 @@ class Check:
                                 "fadeSeconds lodDistance cullDistance fadeDistance nearFade", colors="color")
             self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight")
             self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
+            if "morphs" in mesh:
+                self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
             self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:

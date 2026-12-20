@@ -54,6 +54,9 @@ Document openDocument(Assets& assets,const std::string& name) {
         decodeName(raw->nodes[i].name);
     for (size_t i = 0; i < raw->animations_count; ++i)
         decodeName(raw->animations[i].name);
+    for (size_t i=0;i<raw->meshes_count;++i)
+        for (size_t j=0;j<raw->meshes[i].target_names_count;++j)
+            decodeName(raw->meshes[i].target_names[j]);
     result=cgltf_load_buffers(&options,raw,name.c_str());
     expect(result==cgltf_result_success,"cannot load buffers (cgltf "+std::to_string(result)+")");
     for (size_t i=0;i<raw->buffers_count;++i) expect(raw->buffers[i].data!=nullptr,"empty buffer");
@@ -64,6 +67,7 @@ Document openDocument(Assets& assets,const std::string& name) {
 void loadRig(Rig& model,const cgltf_data& data) {
     for (size_t i=0;i<data.nodes_count;++i) {
         const auto& node=data.nodes[i];
+        if (node.mesh) loadMorphSlot(model,node,i);
         if (node.name && *node.name) model.nodeNames.try_emplace(node.name,i);
         auto& n=model.nodes.emplace_back();
         if (node.parent) n.parent=int(cgltf_node_index(&data,node.parent));
@@ -89,7 +93,11 @@ void loadRig(Rig& model,const cgltf_data& data) {
         auto& clip=model.clips[a.name?std::string(a.name):std::to_string(i)];
         for (size_t j=0;j<a.channels_count;++j) {
             const auto& ch=a.channels[j];
-            if (!ch.target_node || ch.target_path==cgltf_animation_path_type_weights) continue;
+            if (!ch.target_node) continue;
+            if (ch.target_path==cgltf_animation_path_type_weights) {
+                loadMorphTrack(model,clip,ch,cgltf_node_index(&data,ch.target_node));
+                continue;
+            }
             auto& track=clip.tracks.emplace_back();
             track.node=cgltf_node_index(&data,ch.target_node);
             track.channel=ch.target_path==cgltf_animation_path_type_translation?Track::Translation:
@@ -129,16 +137,23 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
     const auto found=rig.nodeNames.find(node);
     if (found==rig.nodeNames.end())
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
+    return world.matrix(id)*pose(rig,mesh).matrices.at(found->second);
+}
+float Sockets::morph(Assets& assets,const Mesh& mesh,std::string_view node,std::string_view target) {
+    const auto& r=rig(assets,mesh.model);
+    const auto index=r.morphIndex(node,target);
+    return pose(r,mesh).morphs.at(index);
+}
+const Pose& Sockets::pose(const Rig& rig,const Mesh& mesh) {
     const auto& s=last_;
-    const auto matrix=world.matrix(id);
-    if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() && mesh.constraints.empty())
-        return matrix*rig.bindPose.matrices.at(found->second);
+    if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() &&
+        mesh.constraints.empty() && mesh.morphs.empty()) return rig.bindPose;
     if (s.rig!=&rig || s.clip!=mesh.animation || s.blend!=mesh.blendAnimation || s.time!=mesh.time ||
         s.blendTime!=mesh.blendTime || s.weight!=mesh.blendWeight || s.loop!=mesh.loop ||
-        s.blendLoop!=mesh.blendLoop || s.layers!=mesh.layers || s.constraints!=mesh.constraints) {
+        s.blendLoop!=mesh.blendLoop || s.layers!=mesh.layers || s.constraints!=mesh.constraints || s.morphs!=mesh.morphs) {
         last_={&rig,mesh.animation,mesh.blendAnimation,mesh.time,mesh.blendTime,mesh.blendWeight,
-               mesh.loop,mesh.blendLoop,mesh.layers,mesh.constraints,rig.evaluate(mesh)};
+               mesh.loop,mesh.blendLoop,mesh.layers,mesh.constraints,mesh.morphs,rig.evaluate(mesh)};
     }
-    return matrix*last_.pose.matrices.at(found->second);
+    return last_.pose;
 }
 } // namespace ifscape::animation

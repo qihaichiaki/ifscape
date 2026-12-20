@@ -425,6 +425,10 @@ class Transfer:
             ref = self.spec.get(pose, {})
             if ref.get("clip") == clip:
                 extra.append([min(length, ref.get("time", 0)*length/duration)])
+            # A 48 Hz LINEAR corner otherwise falls between 120 Hz ticks.
+            # Keep the source knots unless intentionally downsampling.
+            for corners in rig.corners(clip, count+1):
+                extra.append(corners*length/duration)
             # Transferred channels are LINEAR. Keep a held key until the
             # previous representable glTF time, then step to the new value.
             for steps in rig.steps(clip):
@@ -441,7 +445,7 @@ class Transfer:
         times = self.clock(name, rule, length)
         phase = times/length if length else times
         motion = self.src.sample(name, times)
-        valid(any(i in self.source.bind for i, _ in motion), "/clips/" + name,
+        valid(any(i in self.source.bind and prop != "weights" for i, prop in motion), "/clips/" + name,
               "The source clip does not animate any mapped joint or ancestor. Check root and map.")
         source = self.source.fk(motion, len(times))
         angles = {}
