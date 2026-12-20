@@ -367,6 +367,7 @@ class FbxImport(unittest.TestCase):
         reference = preflight.inspect(ROOT / "templates/locomotion/assets/models/actor.glb")
         expected = {clip["name"]: clip["duration"] for clip in reference["clips"]}
         spans = []
+        grouped = {}
         for name, unit, up in (("厘米", 0.01, "Y"), ("米", 1, "Z")):
             options = {} if up == "Z" else {"textures": {"砖 色.png": "原始 文件/贴图.png"}}
             options["rename"] = {"Armature|Walk": "行走"}
@@ -381,6 +382,7 @@ class FbxImport(unittest.TestCase):
             original = sha256(fixtures / (name + ".fbx"))
             result = self.call()
             self.assertEqual(unit, result["fbx"]["metersPerUnit"])
+            grouped[name] = rule, result["sha256"]
             self.assertEqual(up, result["fbx"]["axes"]["up"])
             self.assertEqual(["Armature"], result["fbx"]["roots"])
             self.assertEqual(["root"], result["blender"]["fbx"]["rigs"][0]["roots"])
@@ -416,6 +418,23 @@ class FbxImport(unittest.TestCase):
         }
         write_json(self.recipe, motion)
         bank = self.call()
+        grouped["动作"] = motion, bank["sha256"]
+        manifest = self.recipe.with_name("imports.json")
+        write_json(manifest, {"imports": [name + ".json" for name in grouped]})
+        for name, (spec, _) in grouped.items():
+            dest = Path(spec["output"]).with_name(f"组-{name}.glb")
+            write_json(manifest.with_name(name + ".json"), spec | {"output": dest.as_posix()})
+        joint = self.call(recipe=manifest, reimport=True, expected=None)
+        self.assertEqual(joint["blenderRuns"], 1)
+        self.assertEqual([row["sha256"] for row in joint["changes"]], [signature for _, signature in grouped.values()])
+        self.assertEqual(self.call(recipe=manifest, reimport=True, expected=None)["status"], "current")
+        texture = fixtures / "贴图.png"
+        original = texture.read_bytes()
+        texture.write_bytes(original + b"revised")
+        delta = self.call(recipe=manifest, status=True)
+        self.assertEqual(delta["summary"]["stale"], 1)
+        self.assertEqual(delta["changes"][0]["changedTextures"], ["砖 色.png"])
+        texture.write_bytes(original)
         self.assertEqual("motionLibrary", bank["assetKind"])
         self.assertEqual([bank[k] for k in ("meshes", "images", "triangles", "draws")], [0] * 4)
         self.assertCountEqual(bank["animations"], expected)

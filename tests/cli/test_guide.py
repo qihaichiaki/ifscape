@@ -37,6 +37,7 @@ class GuideTests(unittest.TestCase):
         cases = {
             "导入角色": "cli:asset blender",
             "FBX 重导入": "cli:asset blender",
+            "批量导入": "cli:asset blender",
             "骨架匹配": "cli:asset retarget-plan",
             "角色 落脚": "lua:footing3D",
             "分区": "cli:asset partition",

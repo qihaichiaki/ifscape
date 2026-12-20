@@ -99,6 +99,30 @@ $p = '..\MyGame'
 .\Ifscape.Cli.exe asset retarget "$p\art\actor\动作.glb" "$p\assets\models\walker.glb" --profile "$p\art\actor\转身.json" --out "$p\assets\models\turner.glb" --json
 ```
 
+## 多人签出与批量重导
+
+用一份清单同时管理可见角色与纯动作库。先在已有游戏的 `art/imports.json` 列出配方。名称相对清单目录，不递归扫描磁盘，不接受通配符、`..`、重复输出或嵌套清单。每份清单可列出 1–1024 个二进制 FBX 配方。
+
+```json
+{"imports":["actor/import.json","actor/动作.json"]}
+```
+
+```powershell
+$set = '..\MyGame\art\imports.json'
+$check = .\Ifscape.Cli.exe asset blender $set --status --json | ConvertFrom-Json
+$check.summary
+$check.changes
+if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw '请核对文件和 Blender 路径' }
+.\Ifscape.Cli.exe asset blender $set --reimport --expect $check.inputSha256 --json
+```
+
+把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
+
+- 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容，无法核对 Blender 版本或重导。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
+- `stale` 表示需要生成、更新或登记文件。`summary` 统计整份清单，`changes` 最多列 24 条，`changedTextures` 最多列 12 个贴图名。指定 Blender 后，`--reimport` 仅转换缺失和过期项。同一进程最多处理 16 件，按源文件和图片估算分组，每组约 192 MiB，单件超出时独立处理。`blenderRuns` 给出实际启动次数。
+- `blocked` 表示目标被改过或无法确认归属。先核查 `modified` 或 `untracked` 项，再改用新路径，或备份后在**单件配方**上用 `--replace` 确认旧摘要，最后更新整份清单。移出清单的配方列在 `detached`，已生成的文件仍保留。
+- 所有转换通过预检后才开始发布，最后更新锁文件。常规写入失败会回退本次写入。若此时另有人改动同一模型，`import_recovery` 会列出 `file` 和可用的旧副本 `original`，请先备份双方版本再手动合并。断电或强制终止后，用版本管理核对 GLB 和锁文件，再检查状态。
+
 ## 试一只会振翅的机械燕
 
 在引擎源码根目录运行下面的 PowerShell。第一行改成本机可信的 Blender 可执行文件绝对路径。`$demo` 必须是新目录。脚本从零生成珐琅纹理、黄铜羽片、13 个关节、两个循环和单独的静态停靠架。可直接打开生成的 `swallow.blend` 查看。

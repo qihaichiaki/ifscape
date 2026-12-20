@@ -1,0 +1,285 @@
+"""Explicit FBX import sets and their project-relative, versionable receipts."""
+
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+from functools import cache
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from toolchain.build.content import sha256
+from toolchain.build.identity import digest, fingerprint
+from toolchain.build.locks import BuildBusy, build_lock
+from toolchain.projects.project import Problem, check_folder_name, parse_object, scratch_dir
+from toolchain.projects.writeback import substitute
+from toolchain.workspace import locations
+from toolchain.workspace.workspace import direct_policy
+
+from . import blender, fbx, preflight
+
+FORMAT = "ifscape.fbx-set/1"
+
+
+@contextmanager
+def context(name):
+    try:
+        yield
+    except Problem as exc:
+        exc.details.setdefault("recipe", name)
+        raise
+    except OSError as exc:
+        raise Problem("fbx_io", str(exc), recipe=name) from exc
+
+
+@dataclass
+class Item:
+    key: str
+    path: Path
+    spec: dict
+    source: Path
+    target: Path
+    inputs: dict
+    images: dict
+    before: str | None
+    state: str
+    changes: list
+    textures: list
+    report: dict | None = None
+    staged: Path | None = None
+
+    @property
+    def dirty(self):
+        return self.state in ("missing", "stale")
+
+    def record(self):
+        # Physical JSON whitespace and path prefixes may differ after a checkout.
+        return {
+            "output": self.spec["output"],
+            "inputs": {**self.inputs, "recipe": fingerprint(self.spec)},
+            "sha256": self.report["sha256"] if self.report else self.before,
+        }
+
+
+def _lock(file, value, manifest):
+    doc = parse_object(value, str(file))
+    signature = doc.pop("digest", None)
+    if (
+        doc.get("format") != FORMAT
+        or doc.get("manifest") != manifest
+        or not isinstance(doc.get("entries"), dict)
+        or fingerprint(doc) != signature
+    ):
+        raise Problem(
+            "invalid_import_lock", "Restore the import lock from source control or use a new manifest.", file=str(file)
+        )
+    return doc["entries"]
+
+
+def _state(path, target, spec, inputs, before, entry):
+    if before is None:
+        return "missing", [], []
+    bound = isinstance(entry, dict) and entry.get("output") == spec["output"]
+    if bound and entry.get("sha256") == before and isinstance(entry.get("inputs"), dict):
+        old = entry["inputs"]
+        current = {**inputs, "recipe": fingerprint(spec)}
+    else:
+        # An explicit single-file import on this machine can establish new ownership.
+        _, saved = blender._status(fbx.receipt(path, target), target, inputs)
+        if not saved or saved["output"] != before:
+            return "modified" if bound else "untracked", [], []
+        old, current = saved["inputs"], inputs
+    changes = [k for k, v in current.items() if v is not None and old.get(k) != v]
+    textures = []
+    prior, files = old.get("textures"), current["textures"]
+    if "textures" in changes and isinstance(prior, dict):
+        textures = sorted(key for key in prior.keys() | files.keys() if prior.get(key) != files.get(key))
+    return "stale" if changes else "current", changes, textures
+
+
+class Plan:
+    def __init__(self, path, raw_hash, doc, binary):
+        names = doc["imports"]
+        if (
+            set(doc) != {"imports"}
+            or not isinstance(names, list)
+            or not 1 <= len(names) <= 1024
+            or not all(isinstance(k, str) for k in names)
+        ):
+            raise Problem("invalid_recipe", "Use one imports array with 1..1024 relative FBX recipe names.")
+        self.path = path
+        self.binary = binary
+        self.rules = direct_policy()
+        self.root = next((d for d in path.parents if (d / "game.json").is_file()), None)
+        if not self.root or not path.is_relative_to(self.root / "art") or path.suffix.lower() != ".json":
+            raise Problem("invalid_recipe", "Put the import manifest under the project's art directory.")
+        self.name = path.relative_to(self.root).as_posix()
+        self.lock = self.rules.guard_project(path.with_suffix(".lock.json"))
+        self.raw = self.lock.read_bytes() if self.lock.exists() else None
+        self.old = _lock(self.lock, self.raw, self.name) if self.raw is not None else {}
+        self.tools = fbx.tools(binary)
+        self.items = []
+        paths, outputs = set(), set()
+        checksum = cache(sha256)  # Bounded to one snapshot. Shared textures are read once per scan.
+        for key in names:
+            with context(key):
+                parts = key.split("/")
+                if (
+                    any(c in key for c in "\\*?")
+                    or not key.lower().endswith(".json")
+                    or any(p in (".", "..", "") for p in parts)
+                ):
+                    raise Problem("invalid_recipe", "Choose a relative JSON recipe below the manifest directory.")
+                for part in parts:
+                    check_folder_name(part)
+                recipe = fbx.regular(path.parent.joinpath(*parts), self.rules)
+                if recipe in (self.lock, self.path) or key.casefold() in paths:
+                    raise Problem("invalid_recipe", "Each entry must name a different FBX recipe.")
+                paths.add(key.casefold())
+                raw = recipe.read_bytes()
+                spec = preflight.requirements(recipe, parse_object(raw, str(recipe)))
+                source, target = blender._paths(recipe, spec)
+                self.rules.guard_project(target)
+                if source.suffix.lower() != ".fbx" or target != self.root / spec["output"]:
+                    raise Problem("invalid_recipe", "Use FBX recipes from the same game.")
+                destination = spec["output"].casefold()
+                if destination in outputs:
+                    raise Problem("invalid_recipe", "Two recipes target the same GLB.", file=str(target))
+                outputs.add(destination)
+                if target.exists() and not target.is_file():
+                    raise Problem("invalid_target", "Expected a regular GLB destination.", file=str(target))
+                inputs, images = fbx.dependencies(
+                    recipe,
+                    spec,
+                    source,
+                    binary,
+                    draft=digest(raw),
+                    toolset=self.tools,
+                    rules=self.rules,
+                    checksum=checksum,
+                )
+                before = checksum(target) if target.exists() else None
+                state = _state(recipe, target, spec, inputs, before, self.old.get(key))
+                self.items.append(Item(key, recipe, spec, source, target, inputs, images, before, *state))
+        self.dirty = [item for item in self.items if item.dirty]
+        self.conflicts = [item.key for item in self.items if item.state in ("modified", "untracked")]
+        self.detached = sorted(self.old.keys() - set(names))
+        # A local single-file import may already have converted the right model.
+        # Its portable receipt still has to be published, even if no GLB changes.
+        self.pending = bool(self.dirty or self.detached) or any(
+            not isinstance(entry := self.old.get(item.key), dict)
+            or entry.get("sha256") != item.before
+            or entry.get("output") != item.spec["output"]
+            for item in self.items
+        )
+        self.stamp = fingerprint(
+            [
+                raw_hash,
+                digest(self.raw) if self.raw else None,
+                [(it.key, it.inputs, it.before, it.state) for it in self.items],
+            ]
+        )
+
+    def records(self):
+        return {item.key: item.record() for item in self.items}
+
+    def save(self):
+        records = self.records()
+        if records == self.old:
+            return
+        body = {"format": FORMAT, "manifest": self.name, "entries": records}
+        raw = (
+            json.dumps({**body, "digest": fingerprint(body)}, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        ).encode()
+        path = self.rules.guard_project(self.lock)
+        if self.raw is None:
+            locations.install_bytes(path, raw)
+        else:
+            substitute(path, self.raw, raw, self.root)
+
+    def response(self, preview, groups=0):
+        states = Counter()
+        changes = []
+        for item in self.items:
+            state = item.state
+            if item.report:
+                state = "updated" if item.before else "created"
+            states[state] += 1
+            if state != "current" and len(changes) < 24:
+                row = {"recipe": item.key, "status": state, "changes": item.changes}
+                if item.textures:
+                    row["changedTextures"] = item.textures[:12]
+                if item.report:
+                    row.update(sha256=item.report["sha256"], warnings=len(item.report["warnings"]))
+                changes.append(row)
+        status = "blocked" if self.conflicts else ("stale" if preview else "updated") if self.pending else "current"
+        return {
+            "status": status,
+            "file": str(self.path),
+            "lock": str(self.lock),
+            "blenderReady": bool(self.binary),
+            "summary": {"total": len(self.items), **states, "detached": len(self.detached)},
+            "changes": changes,
+            "detached": self.detached[:24],
+            "blenderRuns": groups,
+            **({"inputSha256": self.stamp} if preview and self.binary else {}),
+        }
+
+
+def dispatch(path, raw_hash, doc, binary, args):
+    if not (args.status or args.reimport) or args.replace:
+        raise Problem(
+            "invalid_recipe",
+            "Use --status or --reimport for an FBX imports manifest. "
+            "Adopt an existing output separately on its individual recipe.",
+        )
+    start = time.perf_counter()
+    plan = Plan(path, raw_hash, doc, binary)
+    if args.status:
+        for item in plan.dirty:
+            with context(item.key):
+                fbx.prepare(item.source, None, item.spec, item.inputs, item.images)
+        return plan.response(True)
+    if args.expected is not None and args.expected.lower() != plan.stamp:
+        raise Problem("changed", "The import set changed after preview. Check --status again.")
+    if plan.conflicts:
+        raise Problem(
+            "changed",
+            "Review modified or untracked GLBs before reimporting. Use --replace SHA256 on individual recipes only.",
+            recipes=plan.conflicts[:24],
+        )
+    if not plan.pending:
+        return plan.response(False)
+    if not binary:
+        raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender before refreshing this import set.")
+    checked = time.perf_counter()
+    from .fbx_publish import commit, convert
+
+    try:
+        with ExitStack() as stack:
+            stack.enter_context(build_lock(path))
+            for item in plan.dirty:
+                stack.enter_context(build_lock(item.target))
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ifscape-fbx-", dir=scratch_dir())))
+            groups = convert(plan, folder)
+            exported = time.perf_counter()
+            if (
+                sha256(plan.rules.guard_project(path)) != raw_hash
+                or Plan(path, raw_hash, doc, binary).stamp != plan.stamp
+            ):
+                raise Problem("changed", "Inputs, outputs or the lock changed during conversion. Run --status again.")
+            commit(plan, folder)
+    except BuildBusy as exc:
+        raise Problem("import_busy", "Another export is using a selected destination. Retry when it finishes.") from exc
+    finished = time.perf_counter()
+    return {
+        **plan.response(False, groups),
+        "timing": {
+            "inspectMs": round((checked - start) * 1000, 2),
+            "convertMs": round((exported - checked) * 1000, 2),
+            "publishMs": round((finished - exported) * 1000, 2),
+        },
+    }

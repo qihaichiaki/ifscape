@@ -25,8 +25,23 @@ def regular(path, rules):
     return path
 
 
-def dependencies(recipe, spec, source, binary, *, draft=None):
-    rules = direct_policy()
+def tools(binary):
+    # Source checkouts and installed kits may have different line endings.
+    files = (
+        "blender.py",
+        "blender_export.py",
+        "fbx.py",
+        "fbx_binary.py",
+        "preflight.py",
+        "preflight_data.py",
+        "models.py",
+    )
+    code = {name: Path(__file__).with_name(name).read_text(encoding="utf-8") for name in files}
+    return {"importer": fingerprint(code), "blender": sha256(binary) if binary else None}
+
+
+def dependencies(recipe, spec, source, binary, *, draft=None, toolset=None, rules=None, checksum=sha256):
+    rules = rules or direct_policy()
     images = {}
     for name, value in spec.get("fbx", {}).get("textures", {}).items():
         parts = value.split("/")
@@ -46,13 +61,11 @@ def dependencies(recipe, spec, source, binary, *, draft=None):
         for part in parts:
             check_folder_name(part)
         images[name.casefold()] = regular(recipe.parent.joinpath(*parts), rules)
-    code = [Path(__file__).with_name(n) for n in ("blender.py", "blender_export.py", "fbx.py", "fbx_binary.py")]
     identity = {
-        "source": sha256(regular(source, rules)),
-        "recipe": draft or sha256(regular(recipe, rules)),
-        "textures": {name: sha256(file) for name, file in images.items()},
-        "importer": fingerprint([sha256(file) for file in code]),
-        "blender": sha256(binary) if binary else None,
+        "source": checksum(regular(source, rules)),
+        "recipe": draft or checksum(regular(recipe, rules)),
+        "textures": {name: checksum(file) for name, file in images.items()},
+        **(toolset or tools(binary)),
     }
     return identity, images
 

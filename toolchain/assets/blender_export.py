@@ -193,11 +193,21 @@ def export(job):
 def main():
     folder = Path(sys.argv[sys.argv.index("--") + 1])
     result = folder / "status.json"
+    index = None
     try:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
-        report = export(job)
+        if "batch" in job:
+            items = []
+            for index, item in enumerate(job["batch"]):
+                if "fbx" not in item:
+                    raise ValueError("Only staged FBX inputs can share a Blender process.")
+                # import_fbx resets the scene to empty factory settings first.
+                items.append(export(item))
+            report = {"batch": items}
+        else:
+            report = export(job)
     except Exception as exc:
-        result.write_text(json.dumps({"error": str(exc)}), encoding="utf-8")
+        result.write_text(json.dumps({"error": str(exc), "index": index}), encoding="utf-8")
         raise
     result.write_text(json.dumps(report), encoding="utf-8")
 
