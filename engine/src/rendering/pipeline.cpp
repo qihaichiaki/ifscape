@@ -93,18 +93,29 @@ size_t Target::bytes() const {
     return color+(mipped_?color/3:0)+(depth_?4*pixels:0);
 }
 
-void Multisample::resize(int w,int h,bool hdr,int samples) {
-    if (width_==w && height_==h && hdr==floatColor_ && samples==requested_) return;
+void Multisample::resize(int w, int h, bool hdr, int samples, bool temporal) {
+    if (width_ == w && height_ == h && hdr == floatColor_ && samples == requested_ && temporal_ == temporal)
+        return;
+    temporal_ = temporal;
     width_=w; height_=h; floatColor_=hdr; requested_=samples;
     samples_=1;
     // A non-bound FBO can retain deleted renderbuffers until its own name
     // is released. Drop the attachments even when toggling back to 1x.
     if (color_ || depth_) fbo_=Framebuffer{};
-    color_.reset(); depth_.reset();
+    color_.reset();
+    depth_.reset();
+    velocities_.reset();
     if (samples<=1) return;
     const GLenum format=hdr?GL_RGBA16F:GL_RGBA8;
     GLint limit=0;
     glGetIntegerv(GL_MAX_SAMPLES,&limit);
+#ifndef __EMSCRIPTEN__
+    if (temporal_) {
+        GLint supported{};
+        glGetIntegerv(GL_MAX_COLOR_TEXTURE_SAMPLES, &supported);
+        limit = std::min(limit, supported);
+    }
+#endif
 #ifdef __EMSCRIPTEN__
     // RGBA16F rendering does not imply RGBA16F *multisample* support.
     // Query the actual intersection, avoiding WebGL errors on mobile.
@@ -130,10 +141,32 @@ void Multisample::resize(int w,int h,bool hdr,int samples) {
         if (attach(color_.emplace(),format,GL_COLOR_ATTACHMENT0) &&
             attach(depth_.emplace(),GL_DEPTH_COMPONENT24,GL_DEPTH_ATTACHMENT) &&
             glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE) {
-            glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_SAMPLES,&samples_);
-            break;
+            GLint actual = 1;
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_SAMPLES, &actual);
+            bool complete = true;
+#ifndef __EMSCRIPTEN__
+            if (temporal_) {
+                // Mixed silhouette velocities cannot be averaged. Preserve
+                // individual coverage samples until the temporal resolve.
+                glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, velocities_.emplace().id());
+                glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, actual, GL_RGBA16F, w, h, GL_TRUE);
+                complete = glGetError() == GL_NO_ERROR;
+                if (complete) {
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D_MULTISAMPLE,
+                                           velocities_->id(), 0);
+                    complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+                }
+                glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
+            }
+#endif
+            if (complete) {
+                samples_ = actual;
+                break;
+            }
         }
-        color_.reset(); depth_.reset();
+        color_.reset();
+        depth_.reset();
+        velocities_.reset();
     }
     glBindRenderbuffer(GL_RENDERBUFFER,0);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -143,11 +176,23 @@ void Multisample::bind() const {
     glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
     glViewport(0,0,width_,height_);
 }
+void Multisample::drawMotion(bool enabled) const {
+    constexpr GLenum pair[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(enabled ? 2 : 1, pair);
+}
+void Multisample::sampleMotion(int unit) const {
+#ifndef __EMSCRIPTEN__
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, velocities_->id());
+#else
+    (void)unit;
+#endif
+}
 void Multisample::resolve(const Target& target) const {
     if (samples_>1) target.resolve(fbo_.id());
 }
 size_t Multisample::bytes() const {
-    return samples_>1?size_t(width_)*height_*samples_*(floatColor_?12:8):0;
+    return samples_ > 1 ? size_t(width_) * height_ * samples_ * ((floatColor_ ? 12 : 8) + (velocities_ ? 8 : 0)) : 0;
 }
 
 Pipeline::Pipeline(Assets& assets, FrameTimer& timer)
@@ -163,7 +208,7 @@ void Pipeline::resize(Viewport v, const World& w, bool temporal, bool horizon) {
     temporal_ = temporal;
     horizon_ = horizon;
     scene.resize(v.width,v.height,hdr_,true);
-    coverage.resize(scene.width(), scene.height(), hdr_, temporal ? 1 : w.environment.samples);
+    coverage.resize(scene.width(), scene.height(), hdr_, w.environment.samples, temporal);
     graded_.resize(v.width,v.height,false,false);
     if (w.camera3d.aperture>0 && !w.camera3d.ortho) {
         if (!lens_) lens_.emplace(assets_);
@@ -193,7 +238,7 @@ void Pipeline::resize(Viewport v, const World& w, bool temporal, bool horizon) {
     } else mirror.reset();
 }
 void Pipeline::beginWater() const {
-    if (coverage.samples()>1) {
+    if (!temporal_ && coverage.samples() > 1) {
         coverage.resolve(scene);
         coverage.bind();
     } else {
@@ -213,7 +258,8 @@ size_t Pipeline::bytes() const {
 }
 int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights,
                      const std::function<void(Vec2)>& focus) {
-    coverage.resolve(surface);
+    if (!temporal_)
+        coverage.resolve(surface);
     timer_.mark("resolve");
     const auto& env=c.world.environment;
     const auto& camera=c.world.camera3d;

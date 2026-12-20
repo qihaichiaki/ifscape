@@ -30,18 +30,23 @@ private:
     bool floatColor_ = false, mipped_ = false, red_ = false;
 };
 
-// Hold coverage across the opaque scene and sea pass. The single-sample
-// scene texture is a snapshot for refraction, never the active attachment.
+// Resolve after opaque shading for temporal reconstruction. In the spatial
+// path, retain multisampling through refraction, glass and particles.
 class Multisample {
 public:
-    void resize(int w,int h,bool hdr,int samples);
-    void bind() const;
-    void resolve(const Target& target) const;
-    int samples() const { return samples_; }
-    size_t bytes() const;
+  void resize(int w, int h, bool hdr, int samples, bool temporal);
+  void bind() const;
+  void drawMotion(bool enabled) const;
+  void sampleMotion(int unit) const;
+  void resolve(const Target& target) const;
+  int samples() const { return samples_; }
+  size_t bytes() const;
+
 private:
     Framebuffer fbo_;
     std::optional<Renderbuffer> color_,depth_;
+    std::optional<Image> velocities_;
+    bool temporal_{};
     int width_=0,height_=0,requested_=1,samples_=1;
     bool floatColor_=false;
 };

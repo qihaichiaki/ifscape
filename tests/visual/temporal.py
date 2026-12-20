@@ -23,6 +23,7 @@ SCRIPT = """
 return {
   update=function(c)
     local f=c.frame
+    if f==1 and c.held("M") then c.environment({samples=4}) end
     if f>=27 and f<=44 then
         local x=(f-26)*.008
         c.camera3D({eye={x,0,8},target={x,0,0}})
@@ -32,6 +33,10 @@ return {
     if f==47 then c.camera3D({ortho=false,eye={0,0,8},target={0,0,0}}) end
     if f==52 then c.environment({temporalAA=false}) end
     if f==53 then c.environment({temporalAA=true}) end
+    if f==61 then c.camera3D({eye={0,2,8},aperture=2,focus=8}) c.ocean({height=-1,reflection=.2}) end
+    if f==63 then c.environment({samples=1}) end
+    if f==65 then c.environment({samples=2}) end
+    if f==67 then c.ocean(false) c.environment({samples=4}) end
   end,
   draw=function(c)
     c.rect(7,4,16,5,c.frame%2==0 and "#00ff00" or "#0000ff",0)
@@ -146,6 +151,25 @@ def main():
     require(stage[60]["temporal"]["samples"] == 2, stage[60])
     require(not stage[52]["temporal"]["enabled"] and stage[53]["temporal"]["samples"] == 1, stage[53])
     require(full["captures"][-1]["sha256"] == full["captures"][-2]["sha256"], "repeat modified history")
+    mixed_steps = [dict(op="key", key="M", down=True), *steps]
+    for f in range(61, 69):
+        mixed_steps.extend([advance(1), capture(f), dict(op="snapshot", name=str(f))])
+    mixed = run("hybrid", mixed_steps, 1)
+    combined = stages(mixed)
+    if combined[1]["samples"] > 1:
+        for f in (1, 24, 32, 47, 60, 61, 62, 68):
+            row = combined[f]
+            require(row["temporal"]["coverage"] == row["samples"] > 1, (f, row))
+        require(combined[1]["temporal"]["reset"] == combined[63]["temporal"]["reset"] == "coverage", combined[63])
+        require(combined[63]["samples"] == 1 and combined[64]["temporal"]["samples"] == 2, combined[64])
+        require(combined[24]["targetBytes"] > stage[24]["targetBytes"], combined[24])
+        require(
+            mixed["captures"][len(full["captures"]) - 1]["sha256"]
+            == mixed["captures"][len(full["captures"]) - 2]["sha256"],
+            "repeated hybrid capture changed",
+        )
+        require(not np.array_equal(image("hybrid", 61), image("hybrid", 68)), "sea was not composited")
+        require(abs(image("hybrid", 40)[:, :, 0] - image("hybrid", 40)[:, :, 1])[20:, :].max() <= 1, "hybrid ghost")
     sparse = run(
         "sparse",
         [
@@ -205,6 +229,11 @@ def main():
     unfiltered = pan_errors("raw")
     temporal = pan_errors("full")
     summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
+    if combined[1]["samples"] > 1:
+        hybrid = pan_errors("hybrid")
+        summary.update(hybrid=hybrid, hybridStill=error(image("hybrid", 24)))
+        require(summary["hybridStill"] < raw * 0.55, "lost stationary hybrid coverage")
+        require(hybrid["error"] < unfiltered["error"] and hybrid["flicker"] < unfiltered["flicker"], hybrid)
     print(summary, flush=True)
     write_json(reports / "coverage.json", summary)
     require(max(filtered) < raw * 0.55, "insufficient thin-edge coverage")
