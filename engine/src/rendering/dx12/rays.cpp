@@ -37,6 +37,9 @@ Geometry triangles(const DrawData& item, bool dynamic, GpuAddress deformed = 0) 
         mesh.VertexBuffer = {mesh.IndexBuffer - item.geometry.z + item.geometry.y, sizeof(MeshVertex)};
     return shape;
 }
+bool canRefit(const DrawData& item) {
+    return item.flags.z != NoOffset && !item.flags.w;
+}
 Inputs bottomInputs(std::array<Geometry, 64>& geometries, const DrawData& item, bool dynamic, uint copies,
                     GpuAddress base = 0) {
     for (uint i = 0; i < copies; ++i)
@@ -45,6 +48,8 @@ Inputs bottomInputs(std::array<Geometry, 64>& geometries, const DrawData& item, 
     inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
     inputs.Flags = dynamic ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD
                            : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    if (dynamic && canRefit(item))
+        inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
     inputs.NumDescs = copies;
     inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     inputs.pGeometryDescs = geometries.data();
@@ -79,57 +84,72 @@ void RayScene::ensure(Store& current, size_t size, bool as) {
     d_.retire(std::move(current));
     current = std::move(next);
 }
-RayScene::Slice RayScene::allocateStatic(size_t bytes) {
+RayScene::Slice RayScene::allocate(Pool& pool, size_t bytes) {
     Slice available;
-    auto it = std::find_if(free_.begin(), free_.end(), [bytes](auto& row) { return row.second.bytes >= bytes; });
-    if (it == free_.end()) {
-        auto page = storage(std::max(bytes, staticPage), true);
-        reserved_ += page->size;
+    auto it =
+        std::find_if(pool.free.begin(), pool.free.end(), [bytes](auto& row) { return row.second.bytes >= bytes; });
+    if (it == pool.free.end()) {
+        // Keep a lone character cheap, then amortize allocations for
+        // crowds. Round large skin pages to complete mesh sections.
+        auto grain = staticPage;
+        if (&pool == &skinPool_) {
+            const auto target = std::clamp(pool.reserved / 3, staticPage / 2, 4 * staticPage);
+            grain = std::max<size_t>(1, target / bytes) * bytes;
+        }
+        auto page = storage(std::max(bytes, grain), true);
+        pool.reserved += page->size;
         available = {page, page->address(), page->size};
     } else {
         available = std::move(it->second);
-        free_.erase(it);
+        pool.free.erase(it);
     }
     if (available.bytes > bytes) {
         const auto next = available.address + bytes;
-        free_.emplace(next, Slice{available.storage, next, available.bytes - bytes});
+        pool.free.emplace(next, Slice{available.storage, next, available.bytes - bytes});
     }
-    occupied_ += bytes;
-    ++built_;
+    pool.occupied += bytes;
     return {std::move(available.storage), available.address, bytes};
+}
+void RayScene::free(Pool& pool, Slice span) {
+    pool.occupied -= span.bytes;
+    auto next = pool.free.lower_bound(span.address);
+    if (next != pool.free.end() && next->second.storage == span.storage && span.address + span.bytes == next->first) {
+        span.bytes += next->second.bytes;
+        next = pool.free.erase(next);
+    }
+    if (next != pool.free.begin()) {
+        auto prev = std::prev(next);
+        if (prev->second.storage == span.storage && prev->first + prev->second.bytes == span.address) {
+            span.address = prev->first;
+            span.bytes += prev->second.bytes;
+            pool.free.erase(prev);
+        }
+    }
+    // The UAV barrier before the next builds orders reuse on the
+    // direct queue. A whole page stays alive until its fence completes.
+    if (span.bytes == span.storage->size) {
+        pool.reserved -= span.bytes;
+        d_.retire(std::move(span.storage));
+    } else {
+        const auto address = span.address;
+        pool.free.emplace_hint(next, address, std::move(span));
+    }
 }
 void RayScene::release(std::span<const GpuAddress> indices) {
     // Instance streams can be replaced even when all models survive.
     previous_.clear();
     for (auto key : indices) {
+        // Discard all actor slots before the index stream's address
+        // can be recycled for different topology.
+        auto skin = skins_.lower_bound(SkinKey{key, 0, 0, 0});
+        while (skin != skins_.end() && std::get<0>(skin->first) == key) {
+            free(skinPool_, std::move(skin->second.blas));
+            skin = skins_.erase(skin);
+        }
         discarded_ += speculative_.erase(key);
-        auto node = cached_.extract(key);
-        if (!node)
-            continue;
-        auto& span = node.mapped();
-        occupied_ -= span.bytes;
-        ++freed_;
-        auto next = free_.lower_bound(span.address);
-        if (next != free_.end() && next->second.storage == span.storage && span.address + span.bytes == next->first) {
-            span.bytes += next->second.bytes;
-            next = free_.erase(next);
-        }
-        if (next != free_.begin()) {
-            auto prev = std::prev(next);
-            if (prev->second.storage == span.storage && prev->first + prev->second.bytes == span.address) {
-                span.address = prev->first;
-                span.bytes += prev->second.bytes;
-                free_.erase(prev);
-            }
-        }
-        // The UAV barrier before the next builds orders reuse on the
-        // direct queue. A whole page stays alive until its fence completes.
-        if (span.bytes == span.storage->size) {
-            reserved_ -= span.bytes;
-            d_.retire(std::move(span.storage));
-        } else {
-            const auto address = span.address;
-            free_.emplace_hint(next, address, std::move(span));
+        if (auto node = cached_.extract(key)) {
+            free(rigidPool_, std::move(node.mapped()));
+            ++freed_;
         }
     }
 }
@@ -191,7 +211,8 @@ void RayScene::prepare(const std::shared_ptr<RawBuffer>& page, Preparation& plan
         const auto key = indexAddress(item);
         if (cached_.contains(key))
             continue;
-        const auto slice = allocateStatic(piece.output);
+        const auto slice = allocate(rigidPool_, piece.output);
+        ++built_;
         item.trace.x = uint(slice.address);
         item.trace.y = uint(slice.address >> 32);
         bottom(item, {0, piece.scratch, 0, false});
@@ -203,7 +224,7 @@ void RayScene::prepare(const std::shared_ptr<RawBuffer>& page, Preparation& plan
     d_.mark("rayPrefetch");
 }
 RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic, uint copies) {
-    const auto key = std::tuple{item.range.z, item.geometry.w, dynamic, copies};
+    const auto key = std::tuple{item.range.z, item.geometry.w, dynamic, copies, dynamic && canRefit(item)};
     if (auto it = sizes_.find(key); it != sizes_.end())
         return it->second;
     std::array<Geometry, 64> shapes;
@@ -212,7 +233,8 @@ RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic, uint cop
     d_.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
     if (!info.ResultDataMaxSizeInBytes)
         throw std::runtime_error("D3D12 invalid ray geometry");
-    const Size size{align(info.ResultDataMaxSizeInBytes), align(info.ScratchDataSizeInBytes)};
+    const Size size{align(info.ResultDataMaxSizeInBytes),
+                    align(std::max(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes))};
     sizes_.emplace(key, size);
     return size;
 }
@@ -284,11 +306,36 @@ void RayScene::selectWind(const Scene& scene) {
             break;
     }
 }
+void RayScene::planSkin(const Scene& scene, Task& task, size_t bytes) {
+    const auto& item = scene.draws[task.draw];
+    const auto owner = scene.owners[task.draw];
+    if (!owner || !canRefit(item))
+        return;
+    const SkinKey key{indexAddress(item), owner, item.range.z, item.geometry.w};
+    auto [it, added] = skins_.try_emplace(key);
+    auto& slot = it->second;
+    if (added) {
+        slot.blas = allocate(skinPool_, bytes);
+        slot.phase = phase_++;
+    } else if (slot.seen == serial_) {
+        // Multiple uses of the same primitive on a single model may
+        // have different poses. Keep their destinations disjoint.
+        return;
+    } else if ((serial_ + slot.phase) % 16 != 0) {
+        // Periodically repartition even if the topology is unchanged.
+        // Distribute full builds across frames in a crowd.
+        task.refit = true;
+        ++refits_;
+    }
+    task.persistent = slot.blas.address;
+    slot.seen = serial_;
+}
 bool RayScene::plan(Scene& scene) {
+    ++serial_;
     // Gathering can discard a staging ticket. Reclaim its old address
     // before a newly allocated page can match it, including offline probes.
     collect();
-    count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = windCopies_ = 0;
+    count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = windCopies_ = refits_ = 0;
     pending_.clear();
     sharedPoses_.clear();
     std::map<std::pair<GpuAddress, uint>, uint> posed;
@@ -305,7 +352,9 @@ bool RayScene::plan(Scene& scene) {
         for (uint start = 0; start < total; start += 64)
             motion_.push_back({id, first, vertexCount_, start, total, 0});
         pending_.push_back({id, scratch, moving, true, job, vertexCount_, copies});
-        moving += bytes.output;
+        planSkin(scene, pending_.back(), bytes.output);
+        if (!pending_.back().persistent)
+            moving += bytes.output;
         scratch += bytes.scratch;
         vertexCount_ += total;
         ++skinned_;
@@ -371,7 +420,8 @@ bool RayScene::plan(Scene& scene) {
             auto [it, created] = cached_.try_emplace(key);
             if (created) {
                 const auto bytes = bottomSize(item, false);
-                it->second = allocateStatic(bytes.output);
+                it->second = allocate(rigidPool_, bytes.output);
+                ++built_;
                 pending_.push_back({id, scratch, 0, false});
                 scratch += bytes.scratch;
                 ++rigid_;
@@ -391,6 +441,14 @@ bool RayScene::plan(Scene& scene) {
                  item.distances.x > 0 || item.distances.y > 0 ? Vec4(Vec3(scene.state.eyeTime), 0) : Vec4(0)});
         }
     }
+    for (auto it = skins_.begin(); it != skins_.end();) {
+        if (it->second.seen == serial_)
+            ++it;
+        else {
+            free(skinPool_, std::move(it->second.blas));
+            it = skins_.erase(it);
+        }
+    }
     unchanged_ = count_ && pending_.empty() && current_ == previous_ && top_;
     if (!count_ || unchanged_)
         return count_ > 0;
@@ -407,7 +465,7 @@ bool RayScene::plan(Scene& scene) {
     for (auto& task : pending_)
         if (task.dynamic) {
             auto& item = scene.draws[task.draw];
-            const auto address = moving_->address() + task.offset;
+            const auto address = task.persistent ? task.persistent : moving_->address() + task.offset;
             if (task.job != NoOffset) {
                 auto& job = batches_[task.job];
                 job.lo = uint(address);
@@ -428,7 +486,11 @@ void RayScene::bottom(const DrawData& item, const Task& task) {
     std::array<Geometry, 64> shapes;
     Build build{};
     build.Inputs = bottomInputs(shapes, item, task.dynamic, task.copies, vertex);
-    build.DestAccelerationStructureData = task.dynamic ? moving_->address() + task.offset : blasAddress(item);
+    build.DestAccelerationStructureData = task.job == NoOffset ? blasAddress(item) : moving_->address() + task.offset;
+    if (task.refit) {
+        build.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+        build.SourceAccelerationStructureData = build.DestAccelerationStructureData;
+    }
     build.ScratchAccelerationStructureData = scratch_->address() + task.scratch;
     d_.cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
 }
@@ -485,15 +547,17 @@ GpuAddress RayScene::build(const Scene& scene, GpuAddress frame, GpuAddress draw
     return top_->address();
 }
 Json RayScene::stats() const {
-    size_t capacity = reserved_;
+    size_t capacity = rigidPool_.reserved + skinPool_.reserved;
     for (auto* slot : {&top_, &scratch_, &instances_, &vertices_, &moving_})
         if (*slot)
             capacity += (*slot)->size;
     return {{"instances", count_},
             {"cached", cached_.size()},
             {"staticBuilds", rigid_},
-            {"staticBytes", occupied_},
-            {"staticCapacity", reserved_},
+            {"staticBytes", rigidPool_.occupied},
+            {"staticCapacity", rigidPool_.reserved},
+            {"skinBytes", skinPool_.occupied},
+            {"skinCapacity", skinPool_.reserved},
             {"totalBuilds", built_},
             {"prefetched", prefetched_},
             {"prefetchHits", hits_},
@@ -502,6 +566,7 @@ Json RayScene::stats() const {
             {"released", freed_},
             {"reused", reused_},
             {"deformedMeshes", skinned_},
+            {"refits", refits_},
             {"sharedPoses", sharedPoses_.size()},
             {"deformedVertices", vertexCount_},
             {"tlasReused", unchanged_},
