@@ -22,6 +22,7 @@ class Stage {
     Post post_;
     Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
+    Pipeline depthOnly_, motionDepth_;
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};
     int passes_{};

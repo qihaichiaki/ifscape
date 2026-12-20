@@ -6,7 +6,7 @@ template <size_t N> constexpr D3D12_SHADER_BYTECODE shader(const unsigned char (
     return {blob, N};
 }
 enum class Blend { Opaque, Alpha, Multiply, Add, Max };
-enum class Depth { Off, Write, Read, Sky, ReverseWrite, ReverseRead };
+enum class Depth { Off, Write, Read, Equal, ReverseWrite, ReverseRead };
 struct Pass {
     D3D12_SHADER_BYTECODE vertex, pixel;
     DXGI_FORMAT format{hdrFormat};

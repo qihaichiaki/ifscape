@@ -73,7 +73,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     auto& pipeline = traced ? traced_ : solid_;
     if (!pipeline) {
         Pass p{shader(dxil_MotionVS), traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS), hdrFormat,
-               Blend::Opaque, Depth::ReverseWrite};
+               Blend::Opaque, traced ? Depth::Equal : Depth::ReverseWrite};
         p.second = hdrFormat;
         pipeline = p.build(d_);
     }
@@ -116,6 +116,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     frame.raster.z = jitter_.x;
     frame.raster.w = jitter_.y;
     frame.lens.z = env.temporalSharpness;
+    d_.cmd->SetGraphicsRootShaderResourceView(9, d_.put(motion_));
     return true;
 }
 ID3D12PipelineState* Temporal::attach(CpuView hdr, CpuView z, bool traced) {
@@ -124,7 +125,6 @@ ID3D12PipelineState* Temporal::attach(CpuView hdr, CpuView z, bool traced) {
     constexpr float clear[4] = {};
     cmd->ClearRenderTargetView(targets[1], clear, 0, nullptr);
     cmd->OMSetRenderTargets(2, targets, false, &z);
-    cmd->SetGraphicsRootShaderResourceView(9, d_.put(motion_));
     return traced ? traced_.Get() : solid_.Get();
 }
 void Temporal::resolve(ID3D12Resource* color, uint hdr) {
