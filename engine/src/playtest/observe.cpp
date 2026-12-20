@@ -318,8 +318,10 @@ Json Runtime::observe(const Json& request) {
             const auto stats = live_->graphics->stats();
             if (stats.contains("stage")) {
                 const auto& stage = stats.at("stage");
-                for (const char* key : {"probeVolumes", "localLights", "lightOverflow", "spotShadows", "projectors",
-                                        "projectorOverflow", "volumeLights", "volumeOverflow", "reflectionDraws"})
+                for (const char* key :
+                     {"probeVolumes", "localLights", "lightOverflow", "spotShadows", "projectors", "projectorOverflow",
+                      "volumeLights", "volumeOverflow", "reflectionDraws", "clusters", "gridLights", "lightUploadBytes",
+                      "indirectShadows", "indirectOverflow"})
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
             }

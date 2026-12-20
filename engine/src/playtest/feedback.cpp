@@ -286,10 +286,8 @@ void Playtest::save() {
                 {"design",{c.width,c.height}},{"viewport",{rt_.width_,rt_.height_}},
                 {"fit",{v.x,v.y,v.width,v.height}},{"inputBeforePause",previousInput_}};
     // Render the exact scene without platform fields, debug controls or marks.
-    rt_.submit(false);
-    auto& g=*rt_.live_->graphics;
-    g.draw(c,rt_.width_,rt_.height_,true);
-    auto png=g.capture();
+    rt_.drawGameOnly();
+    auto png = rt_.live_->graphics->capture();
     require(!png.empty(),"未能取得原始画面");
     Json doc{{"schema",schema},{"id","fb-"+io_->nonce()},{"project",rt_.live_->project},{"platform",platform},
              {"createdUtc",utc()},{"note",note},{"snapshot",s},{"versions",versions},{"anchor",std::move(anchor)},
