@@ -171,7 +171,8 @@ void scriptTests() {
     manifest["config"]["walker"] = {{"feet", {1, 2, 3}}, {"velocity", {1, 0, 0}}};
     manifest["config"]["walkOptions"] = {{"speed", 3}, {"mask", 1}, {"turnWithSupport", true}};
     writeJsonFile(root/"game.json",manifest);
-    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}}]})"));
+    writeJsonFile(root / "scenes/main.json", Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}},
+        {"id":"ground","position":[0,-0.1,0],"body3d":{"size":[16,0.2,16]}}]})"));
     const std::string source = R"lua(
 local draws=0
 return {
@@ -189,6 +190,12 @@ return {
     local moved=c.character3D(actor)
     assert(moved.feet[1]>=6 and moved.feet[2]<actor.feet[2] and not moved.grounded)
     c.state.sensors=moved.sensors
+    c.navBake3D("field",{cell=.25})
+    local a={feet={-4,0,0},velocity={0,0,0}}
+    local next=c.navSteer3D("field","a",a,{4,0,0},{speed=2},{{feet={-2,0,2}},c.config.walker})
+    assert(next.status=="ready" and next.replanned and next.link=="" and next.move[1]>0)
+    local same=c.navSteer3D("field","a",a,{4,0,0},nil,c.array())
+    assert(not same.replanned and #same.target==3 and #same.move==2)
  end,
  update=function(c)
     c.state.draws=draws
@@ -224,15 +231,29 @@ return {
     }
     auto before=app.inspect();
     for (const auto invalid :
-         {"c.state.bad={1,[3]=3}", "c.state.bad=0/0", "c.state.bad=string.char(255)", "c.config.nested.step=9",
-          "c.state.bad={1,x=3}", "c.state.bad=c.state", "c.state.bad=require('other')",
-          "c.set('player',{visible=false,unknown=7})", "c.character3D({feet={1,[3]=2,[4]=3}})",
-          "c.character3D({feet={1,2,3,x=1}})", "c.character3D({feet={1,2,3},queued=1.5})",
+         {"c.state.bad={1,[3]=3}",
+          "c.state.bad=0/0",
+          "c.state.bad=string.char(255)",
+          "c.config.nested.step=9",
+          "c.state.bad={1,x=3}",
+          "c.state.bad=c.state",
+          "c.state.bad=require('other')",
+          "c.set('player',{visible=false,unknown=7})",
+          "c.character3D({feet={1,[3]=2,[4]=3}})",
+          "c.character3D({feet={1,2,3,x=1}})",
+          "c.character3D({feet={1,2,3},queued=1.5})",
           "c.character3D({feet={1,2,3},supportInstance=5})",
           "c.character3D({feet={1,2,3},supportInstance=9007199254740992,supportLocal={0,0,0},supportWorld={0,0,0}})",
-          "c.character3D(c.config.walker,{move={1,0,0}})", "c.character3D(c.config.walker,nil,{mask=-1})",
-          "c.character3D(c.config.walker,nil,{maxSpeed=4})", "c.character3D(c.config.walker,{jump=1})",
-          "local a={feet={1,2,3}} a.x=a c.character3D(a)", "c.character3D({feet={1,2,3},metadata={1,name=2}})"}) {
+          "c.character3D(c.config.walker,{move={1,0,0}})",
+          "c.character3D(c.config.walker,nil,{mask=-1})",
+          "c.character3D(c.config.walker,nil,{maxSpeed=4})",
+          "c.character3D(c.config.walker,{jump=1})",
+          "local a={feet={1,2,3}} a.x=a c.character3D(a)",
+          "c.character3D({feet={1,2,3},metadata={1,name=2}})",
+          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{[2]=c.config.walker})",
+          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{{radius=.5}})",
+          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{{feet={1,2,3},height=0/0}})",
+          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},{typo=true})"}) {
         write(std::string("return {update=function() end,start=function(c) ")+invalid+" end}");
         auto failed=app.control({{"op","reloadData"}});
         check(failed.at("ok")==false && Script::liveCount()==1,"invalid candidate rejected");

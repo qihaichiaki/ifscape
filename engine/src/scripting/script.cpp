@@ -481,6 +481,36 @@ struct Script::Impl {
         return values;
     }
 
+    template <class T> std::vector<T> sequence(int index, int limit, auto read) {
+        if (lua_isnoneornil(L, index))
+            return {};
+        valueBudget(0);
+        check(lua_istable(L, index), "expected a record array");
+        pushBacking(L, index);
+        const int table = lua_gettop(L);
+        int count = 0;
+        lua_Integer largest = 0;
+        lua_pushnil(L);
+        while (lua_next(L, table)) {
+            check(lua_isinteger(L, -2) && lua_tointeger(L, -2) >= 1, "expected an array starting at 1");
+            check(++count <= limit && count <= nodes, "record array size limit exceeded");
+            largest = std::max(largest, lua_tointeger(L, -2));
+            lua_pop(L, 1);
+        }
+        check(count == largest, "sparse record array");
+        std::vector<T> result(count);
+        for (int i = 0; i < count; ++i) {
+            lua_rawgeti(L, table, i + 1);
+            read(result[i]);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return result;
+    }
+    Vec3 position(int index) {
+        valueBudget(0);
+        return tuple<3>(index, "expected a 3D point", 0);
+    }
     Vec3 point(int level = 1) { return tuple<3>(-1, "expected a 3D point", level); }
     Vec4 rotation() { return tuple<4>(-1, "expected supportRotation {x,y,z,w}"); }
     uint64_t natural(View field, uint64_t limit) {
@@ -1250,8 +1280,7 @@ struct Script::Impl {
             return result(map.revision());
         }
         if (op == "navSteer3D")
-            return result(
-                navigation.steer(str(1), str(2), json(3), json(4), optionalData(5), optionalData(6, Json::array())));
+            return script3d::steer(*this, navigation);
         if (op == "navReset3D")
             return boolean(navigation.reset(str(1), str(2)));
         if (op=="sequence3D") {

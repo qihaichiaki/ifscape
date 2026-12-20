@@ -86,6 +86,8 @@ local route = c.navPath3D("hill", {-5,-1.67,0}, {5,1.67,0})
 
 频繁移动的同伴用局部避让。最后一个参数传入附近角色的 `{feet,velocity,radius,height}` 数组，省略半径和高度时 Lua 使用地图配置。给所有人读取同一时刻的姿势，再统一推进物理步。`horizon=1.25` 秒为速度预测时间。计算优先看同高度范围内最近的 24 人和附近的不可过边缘。采样避让不会施加物理推力。单人窄桥会车、排队和平台容量仍应由玩法仲裁。
 
+几十人以上时，用网格或已有的近邻查询筛选候选，只给每个角色传附近的 `{feet,velocity}` 快照。邻居数组从 1 开始，索引连续，候选距离相同时保持稳定的角色顺序。Lua 直接读取每个邻居的字段，所有额外状态仍会被校验并计入数据预算。避免把整张控制器状态表为每位邻居重复传递。
+
 ```lua
 local a = c.navSteer3D("hall", "red", red, redGoal, {speed=4}, {blue})
 local b = c.navSteer3D("hall", "blue", blue, blueGoal, {speed=4}, {red})
