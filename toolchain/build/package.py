@@ -153,6 +153,42 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
     return publish(project.id, platform, binary, dest, stem, notices, payload=files, profile=profile, identity=digest)
 
 
+def _copy_payload(binary, tree, payload):
+    # Preflight the complete destination set before any workers can write.
+    # A receipt with two spellings of the same Windows file must not race.
+    names, parents, seen = [], set(), set()
+    for name in inventory(binary) if payload is None else payload:
+        path = Path(name)
+        if path.name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
+            continue
+        if (
+            not path.name
+            or path.anchor
+            or path.as_posix() != name
+            or "\\" in name
+            or ":" in name
+            or any(p.endswith((" ", ".")) for p in path.parts)
+            or name.casefold() in seen
+        ):
+            raise Problem("bad_package", f"Invalid or duplicate package path: {name}")
+        names.append(name)
+        seen.add(name.casefold())
+        parents.add(path.parent)
+    for parent in parents:
+        (tree / parent).mkdir(parents=True, exist_ok=True)
+
+    def copy(name):
+        source = binary / name
+        if not source.resolve().is_relative_to(binary) or is_link(source):
+            raise Problem("linked_asset", f"Unexpected package input: {name}")
+        target = tree / name
+        shutil.copyfile(source, target)
+        if payload is not None and sha256(target) != payload[name]:
+            raise Problem("stale_build", f"File changed since staging: {name}")
+
+    ordered_map(copy, names)
+
+
 def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prepare=None, *,
             payload=None, profile=None, identity=None) -> dict:
     """Install a complete local distribution only if earlier output is unchanged."""
@@ -170,17 +206,7 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
     with tempfile.TemporaryDirectory(prefix="ifscape-package-", dir=scratch_dir()) as temp:
         stage = Path(temp)
         tree = stage / stem
-        for name in (inventory(binary) if payload is None else payload):
-            if Path(name).name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
-                continue
-            source = binary / name
-            if not source.resolve().is_relative_to(binary) or is_link(source):
-                raise Problem("linked_asset", f"Unexpected package input: {name}")
-            target = tree / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            if payload is not None and sha256(target) != payload[name]:
-                raise Problem("stale_build", f"File changed since staging: {name}")
+        _copy_payload(binary, tree, payload)
         if prepare:
             prepare(tree)
         files = inventory(tree)
