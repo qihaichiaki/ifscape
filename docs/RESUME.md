@@ -2,17 +2,27 @@
 
 先读根目录 AGENTS.md、README.md、VISION.md 与目标目录的局部规范。当前处于成型期。namica 指定以专业游戏生产能力为长期目标，优先 Windows 高品质原生 3D，Web 是可选平台，两端技术和预算可不同。Studio、AI 工具与游戏宿主分别演进。验证作品服务于引擎与工程建设，人物模型和动作优先采用来源清晰的成熟素材。
 
-## 本地恢复点
+## 下一次从哪里开始
 
-| 仓库 | 分支和进展 |
+- **开发引擎**用 `main` 作为集成基线。核对工作区和远端进度后，从最新主干新建 `codex/<任务名>`。验收合入后，确认提交已保留、工作树不再使用该分支，再清理临时分支。旧任务分支无需恢复。
+- **制作游戏**用已安装的工作包，按实际游戏需求补足引擎能力。体验中遇到的问题记入[问题清单](issues.md)，一条一句，是否处理和何时处理由后续讨论决定。
+- **复现交付**以标签 `v0.5.0`（`4b70c09`）为准。标签对应引擎、Studio 和 Windows 工作包的发行源码。日常开发继续沿用主干。
+
+## 本机工作目录
+
+| 位置 | 用途 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。用 `git log -6 --oneline` 核对集成进度，当前交付 Windows 原生创作工作包与源码 |
+| `D:\dev\ifscape` | 引擎源码仓库，默认分支为 `main` |
+| `D:\dev\ifscape_games\Ifscape` | 日常使用的 Windows 工作包，启动 `Ifscape.exe`，自动化用 `Ifscape.Cli.exe`。本次从 `201a5ad` 安装，与发行提交仅交接文档有差异 |
+| `D:\dev\ifscape_games\Projects` | 默认游戏工程库，工程独立于引擎仓库和安装目录 |
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `93e6c55`，原生大气、飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
-只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的预览及其用户数据都需保留。
+只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护工程原件、存档、反馈和设置。推送和对外发布按当次授权范围执行。
 
-交付目录为 `dist\v0.5.0`。引擎、Studio 和 Windows 工作包均取自 `4b70c09`。先看 `index.html` 和 `README.md`，再按需查看 `release.json` 和 `SHA256SUMS.txt`。原有预览目录保留。不要把独立工程放进工作包或引擎树。
+## 本机发行与验收
+
+发行目录为引擎仓库下的 `dist\v0.5.0`。先看 `index.html` 和 `README.md`，再按需查看 `release.json` 和 `SHA256SUMS.txt`。独立验收通过了 Windows 创作、反馈重开、导出与玩家包启动抽检，详情见本机 `.local\reviews\Ifscape-v0.5.0-review\README.md`。新检出的仓库不含这些本地文件，重新组装可参考[工作包构建说明](../apps/hub/README.md)。
 
 - 运行 `Ifscape\Ifscape.exe`。Lua 可直接创作与导出。C++ 需要外置 MSVC、Windows SDK 与 DXC、CMake、Ninja。Studio 使用本机浏览器。
 - `aerolith-windows\aerolith.exe` 为《浮光纪》，`chime-windows\chime.exe` 为《第十三声》。按 Tab 再按 Enter 观演，直接按 Enter 自己玩。F11 全屏，F10 截图。操作说明在各自源码的 `PLAY.md`，导出后在程序旁的 `README.md`。
@@ -22,14 +32,18 @@
 
 ## 接续检查
 
+先确认当前分支、工作区和工作树。联网时可先运行 `git fetch origin` 更新远端记录。下列最后一条命令依次显示本地和远端各自独有的提交数，离线时仅反映上次同步的状态。
+
 ```powershell
 git status -sb
-git log -6 --oneline
+git log -6 --first-parent --oneline
 git worktree list
-python ifscape.py hub templates --json
-python ifscape.py studio open templates/locomotion
-python -B -m tests --list
+git rev-list --left-right --count main...origin/main
 ```
+
+用 `python -B -m tests --list` 查找已有测试，按改动选测。验证安装包时，在安装目录中用 `.\Ifscape.Cli.exe hub verify --json` 检查文件，用 `.\Ifscape.Cli.exe paths get --json` 核对实际路径。更新安装前先确认个人数据和当前运行的会话。
+
+## 技术记录（按需查阅）
 
 - Windows `auto` 在支持 SM6.6、资源绑定层级 3 和 DXR1.1 的独显上优先使用 [D3D12](native-gpu.md)，其余使用 GL 4.3，已移除 GL 3.3。可显式选 `--renderer d3d12` 或 `--renderer gl43`。RTX 5080 上测过两条路径，另验证本机 AMD 核显的 D3D12 和自动选择逻辑，GL 实测仍在独显上。实体手柄和移动平台未验证。详见[布光](lighting.md)、[构建](build.md)和[帧分析](frame-profile.md)。
 - D3D12 已接入 GPU 实例剔除、间接绘制、HDR 时序重建与 2/4 倍覆盖、分区灯光、DXR 阴影、烘焙和实时漫反射光场、体积光、间接光遮蔽、单次反射、海水折射、云体、软粒子、景深、调色、Studio 点选及共享画面。全局反射沿用强度值，字段名改成 `reflections`。原生验证见 `tests/visual/` 下的 `d3d12.py`、`water.py`、`horizon.py`、`reflections.py` 和 `temporal.py`。后端选项见各自帮助。
