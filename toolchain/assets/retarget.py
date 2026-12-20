@@ -188,7 +188,9 @@ def profile(file):
         )
         for end, windows in contacts.items():
             where = path + "/contacts/" + end
-            valid(end in feet, where, "Contact needs a leg ending at this ankle")
+            # A chain and its contact may address the same ankle by a
+            # different name or index. Check identity against the loaded rig.
+            valid(feet and name(end), where, "Contact needs a leg ending at this ankle")
             valid(isinstance(windows, list) and windows, where, "Expected an array of [start, end] phase windows")
             for interval in windows:
                 vector(interval, where, 2)

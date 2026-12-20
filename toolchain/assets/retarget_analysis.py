@@ -166,11 +166,7 @@ def hands(job, roles):
     src, dst = job.src, job.dst
 
     def points(rig, node):
-        return [
-            rig.label(i)
-            for i in rig.nodes[node].get("children", [])
-            if "mesh" not in rig.nodes[i] and len(rig.names.get(rig.label(i), [])) == 1
-        ][:8]
+        return [rig.label(i) for i in rig.nodes[node].get("children", []) if "mesh" not in rig.nodes[i]][:8]
 
     def runtime(row, shoulder, elbow, hand):
         # contactFit3D rotates the two direct parents of node. Picking a
@@ -184,10 +180,7 @@ def hands(job, roles):
         if np.linalg.norm(job.b[tip].p - job.b[elbow].p) < 1.0e-7:
             row["contactIssue"] = "The first joint below the elbow has zero length. Check the runtime IK chain."
             return
-        label = dst.label(tip)
-        if len(dst.names.get(label, [])) != 1:
-            label = f"#{tip}"
-        rule = {"node": label}
+        rule = {"node": dst.label(tip)}
         slots = [
             key
             for key in row["targetPoints"]
