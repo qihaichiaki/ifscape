@@ -528,6 +528,31 @@ class NativeHost:
         finally:
             self.stage(source, preview)
 
+    def fresh_opening(self, source, recording):
+        # The new hidden player already loaded game.json and drew the opening.
+        # A seek would build a second complete world. Keep real replays and
+        # zero-tick tracks with button edges, arrival data or a custom seed.
+        if (
+            source.candidate
+            or source.management
+            or source.preserve
+            or source.command["replay"]
+            or self.s.editor_arrival
+            or source.doc.scene != source.project.game["scene"]
+        ):
+            return False
+        opening = {
+            "scene": source.doc.scene,
+            "seed": source.doc.docs["game.json"].get("seed", 1),
+            "arrival": {},
+            "steps": [],
+            "recordedTicks": 0,
+        }
+        if recording != opening:
+            return False
+        self.validate(recording)
+        return True
+
     def preview_candidate(self, request):
         source = self.s.pending_resources
         require(
@@ -535,12 +560,24 @@ class NativeHost:
             "候选资源已过期。",
             "stale_resources",
         )
+        recording = request.get("recording")
+        require(
+            isinstance(recording, dict) and type(recording.get("recordedTicks")) is int,
+            "候选资源缺少录制步数。",
+            "invalid_script",
+        )
+        opening = self.fresh_opening(source, recording)
         self.discard_candidate()
         host = NativeHost(self.s, self.driver)
         try:
-            result = host.mount(source, request.get("recording"), raw=True)
+            result = host.mount(source, None if opening else recording, raw=True)
+            if opening and any(
+                result["session"].get(k) != v
+                for k, v in (("ticks", 0), ("scene", recording["scene"]), ("seed", recording["seed"]), ("paused", True))
+            ):
+                result = host.seek(recording, preview=source.doc)
             require(
-                result["session"]["ticks"] == request["recording"]["recordedTicks"],
+                result["session"]["ticks"] == recording["recordedTicks"],
                 "更新后的试玩未能重播至原步数。",
                 "replay_failed",
             )

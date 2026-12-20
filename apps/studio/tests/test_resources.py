@@ -106,6 +106,16 @@ class Resources(unittest.TestCase):
         self.assertEqual(self.s.doc.raw[self.s.doc.scene], original)
         self.assertEqual(len(self.s.doc.redo), 1)
 
+    def test_checked_names_are_only_used_for_the_current_refresh(self):
+        self.edit("assets/灯.ibl")
+        self.script.write_bytes(b"return {}")
+        self.pending()
+        self.map.unlink()
+        with self.assertRaises(Problem) as error:
+            self.s.doc.check(self.s.doc.docs)
+        self.assertEqual(error.exception.code, "invalid_scene")
+        self.reject("invalid_scene")
+
     def test_direct_reload_matches_the_exact_written_bytes_and_base(self):
         name = self.project.game["script"]
         self.script.write_bytes(b"return {}\r\n")
@@ -225,6 +235,56 @@ class Resources(unittest.TestCase):
         self.s.pending_resources = pending
         host = self.s.native.candidate = NativeHost(self.s, Mock())
         return pending, host
+
+    def test_only_an_unmodified_fresh_opening_may_skip_seek(self):
+        self.native()
+        pending, _ = self.staged(b"return {}")
+        host = self.s.native
+        clip = {
+            "scene": pending.command["scene"],
+            "seed": pending.command["seed"],
+            "arrival": {},
+            "steps": [],
+            "recordedTicks": 0,
+        }
+        self.assertTrue(host.fresh_opening(pending, clip))
+        for change in (
+            {"seed": 22},
+            {"scene": "scenes/other.json"},
+            {"recordedTicks": 1},
+            {"steps": [{"op": "key", "key": "A", "down": True}]},
+            {"arrival": {"from": "sea"}},
+            {"initial": []},
+        ):
+            self.assertFalse(host.fresh_opening(pending, clip | change))
+        self.s.editor_arrival = {"door": "south"}
+        self.assertFalse(host.fresh_opening(pending, clip))
+        self.s.editor_arrival = {}
+        with patch.dict(pending.command, replay=True):
+            self.assertFalse(host.fresh_opening(pending, clip))
+        for field in ("preserve", "management", "candidate"):
+            with patch.object(pending, field, True):
+                self.assertFalse(host.fresh_opening(pending, clip))
+
+        request = {"key": pending.key, "recording": clip}
+        paused = dict(scene=clip["scene"], seed=clip["seed"], ticks=0, paused=True)
+        with (
+            patch.object(NativeHost, "mount", return_value={"session": paused}) as mount,
+            patch.object(NativeHost, "seek", return_value={"session": paused}) as seek,
+        ):
+            host.preview_candidate(request)
+            mount.assert_called_once_with(pending, None, raw=True)
+            seek.assert_not_called()
+            mount.return_value = {"session": dict(paused, ticks=1)}
+            host.preview_candidate(request)
+            seek.assert_called_once_with(clip, preview=pending.doc)
+            custom = clip | {"seed": 22}
+            mount.return_value = {"session": dict(paused, seed=22)}
+            host.preview_candidate(request | {"recording": custom})
+            mount.assert_called_with(pending, custom, raw=True)
+            with self.assertRaises(Problem) as caught:
+                host.preview_candidate({"key": pending.key})
+            self.assertEqual("invalid_script", caught.exception.code)
 
     def test_native_try_again_and_replace_a_live_bundle(self):
         self.native()

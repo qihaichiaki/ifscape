@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections import OrderedDict
+import hashlib
 import os
 from pathlib import Path
 import struct
+from threading import Lock
 from urllib.parse import unquote
 
 from toolchain.projects.project import Problem, parse_object, read_object
@@ -18,6 +21,11 @@ from . import root_motion
 def _metadata(file: Path) -> tuple[dict, int | None]:
     if file.suffix.lower() == ".gltf":
         return read_object(file), None
+    raw, binary = _chunks(file)
+    return parse_object(raw, str(file)), binary
+
+
+def _chunks(file):
     with file.open("rb") as stream:
         header = stream.read(20)
         if len(header) < 20:
@@ -26,7 +34,9 @@ def _metadata(file: Path) -> tuple[dict, int | None]:
         if ((magic, version, size) != (b"glTF", 2, file.stat().st_size) or kind != b"JSON"
                 or length % 4 or length > size - 20):
             raise Problem("invalid_glb", "invalid GLB 2.0 header, total size or JSON chunk")
-        data = parse_object(stream.read(length), str(file))
+        data = stream.read(length)
+        if len(data) != length:
+            raise Problem("invalid_glb", "truncated GLB JSON chunk")
         binary = None
         while stream.tell() < size:
             chunk = stream.read(8)
@@ -114,6 +124,39 @@ def local_model_path(file: Path, assets: Path, uri: str) -> Path:
     return ref
 
 
+_verified = OrderedDict()
+_verified_lock = Lock()
+
+
+def _check_embedded(file, assets, issue, dependencies):
+    # The structural checks below consume JSON and the BIN length, never vertex
+    # bytes. Recheck framing on every visit. Staging and the runtime still hash
+    # and load complete files, even if only the mesh or texture pixels changed.
+    raw, binary = _chunks(file)
+    key = hashlib.sha256(raw).digest(), binary
+    with _verified_lock:
+        if key in _verified:
+            _verified.move_to_end(key)
+            return
+    data = parse_object(raw, str(file))
+    valid = True
+
+    def report(path, message):
+        nonlocal valid
+        valid = False
+        issue(path, message)
+
+    _check_data(data, binary, file, assets, report, dependencies=dependencies)
+    if not valid or any("uri" in item for name in ("buffers", "images") for item in data.get(name, [])):
+        return
+    # Keep only digests. No file names, decoded models or references to a
+    # project survive, even in a Studio process that opens many unrelated games.
+    with _verified_lock:
+        _verified[key] = None
+        if len(_verified) > 8192:
+            _verified.popitem(last=False)
+
+
 def check_model(
     file: Path,
     assets: Path,
@@ -125,7 +168,40 @@ def check_model(
     dependencies=None,
     motion_only=False,
 ):
+    if (
+        dependencies is not None
+        and file.suffix.lower() == ".glb"
+        and not (collision or selections or placements or motion_only)
+    ):
+        return _check_embedded(file, assets, issue, dependencies)
     data, binary = _metadata(file)
+    _check_data(
+        data,
+        binary,
+        file,
+        assets,
+        issue,
+        collision=collision,
+        selections=selections,
+        placements=placements,
+        dependencies=dependencies,
+        motion_only=motion_only,
+    )
+
+
+def _check_data(
+    data,
+    binary,
+    file,
+    assets,
+    issue,
+    *,
+    collision=False,
+    selections=None,
+    placements=None,
+    dependencies=None,
+    motion_only=False,
+):
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
         issue("/asset/version", "expected glTF 2.0")
 

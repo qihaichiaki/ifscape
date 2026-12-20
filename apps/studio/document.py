@@ -364,9 +364,10 @@ class Document:
     def index(self, docs):
         return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
 
-    def check(self, docs, *, scene_index=None):
+    def check(self, docs, *, scene_index=None, verified_assets=None):
         index = scene_index or self.scene_index
         check = SceneCheck(self.project, index, pending_instance=getattr(self, "pending_instance", None))
+        check.asset_names = verified_assets
         check.file = self.scene
         check.scene(docs[self.scene], library=self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])

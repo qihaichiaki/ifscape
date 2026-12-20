@@ -205,9 +205,9 @@ def used_in_history(doc, removed):
     )
 
 
-def check_history(doc, removed, *, scene_index=None, graph_changed=False):
+def check_history(doc, removed, *, scene_index=None, graph_changed=False, verified_assets=None):
     """Deleting an asset used only by an undo or redo must not strand that action."""
-    doc.check(doc.docs, scene_index=scene_index)
+    doc.check(doc.docs, scene_index=scene_index, verified_assets=verified_assets)
     if not (removed or graph_changed) or not (doc.undo or doc.redo):
         return
     initial = bool(removed) and referenced(doc.first, removed)
@@ -275,7 +275,15 @@ class Pending:
             "工程 ID 或脚本入口模式已变动。请重新构建并打开工作台。",
             "rebuild_required",
         )
-        report = validate(project)
+        # Only this refresh may reuse its just-scanned, checked asset names.
+        # Unpublished replacements and private project copies have different
+        # disk layouts. Keep their normal per-reference verification.
+        names = None
+        if not candidate and not preview:
+            names = frozenset(
+                name for group in ("resources", "scripts") for name in versions[group] if name.startswith("assets/")
+            )
+        report = validate(project, mounted_assets=names)
         require(report["ok"], "更新后的工程未通过校验。", "invalid_resources", issues=report["issues"][:8])
         self.index = SceneIndex(project, versions)
         self.doc = (
@@ -290,7 +298,13 @@ class Pending:
             self.index.hashes[name] != session.versions["resources"].get(name) for name in self.index.names
         )
         for doc in [self.doc, *self.cache.values()]:
-            check_history(doc, removed, scene_index=self.index, graph_changed=graph_changed)
+            check_history(
+                doc,
+                removed,
+                scene_index=self.index,
+                graph_changed=graph_changed,
+                verified_assets=names if doc.project.path == project.path else None,
+            )
         if candidate:
             if candidate.kind == "instances":
                 self.doc = candidate.preview_document(session, self.index)
