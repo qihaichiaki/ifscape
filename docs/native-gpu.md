@@ -78,13 +78,17 @@ python ifscape.py run $p --renderer d3d12
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 
+为减少玻璃后的灯丝、金属微光和细边缘在采样点之间闪烁，D3D12 还记录每个像素在时序混合前的亮度和变化方向。只有深度连续、移动缓慢且亮暗反复交替时才放宽裁剪。周围像素同步变亮或变暗时优先保留灯光变化。时序缓存合计每像素 28 字节。细于一个像素的独立闪灯可能被平滑，静止表面上的微光消失后可能多留数帧。可运行 `tests/visual/temporal.py --renderer d3d12` 检查细线、连续闪灯和移动遮挡。
+
 ## 真实几何反射
 
 用 `environment.reflections` 控制场景中抛光表面的动态反射强度，范围 0 到 1。若只想让指定物件参与，把全局强度设为 0，在相应材质设置 `mirror`。两者取较强的一项。D3D12 使用 DXR 1.1，每个可见表面根据实际法线选择反射方向，能映出镜头后方的物件。无需设置平面位置。OpenGL 的 `mirrorScale` 和 `reflectionThickness` 对此路径无效。
 
 反射会替换一部分环境镜面光。命中后取三角形上实际的纹理、实例颜色、骨骼与材质，评估太阳、局部灯光和环境贴图。纹理采样使用[射线锥足迹](https://link.springer.com/chapter/10.1007/978-1-4842-7185-8_7)。`reflectionDistance` 以米为单位，超出范围或射线没有命中时保留原环境光。`reflectionRoughness` 为全局反射的粗糙度上限。专门指定的镜面使用材质粗糙度过滤，接触处更清晰。
 
-当前仅一次反射，支持不透明和镂空几何。透射、半透明和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
+当前支持一次镜面反射和后续介质折射。半透明混合和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
+
+启用[材质折射](materials.md)后，主视图、反射、水面和光场可以透过有色介质。主视图按可见表面追踪并过滤透射光，另需每像素 24 字节。检查 `stage.transmissiveDraws`、`stage.refractions` 和 `refractionTrace`。玻璃占据的屏幕面积、内外界面数量以及玻璃背后的复杂度都会影响帧耗。没有透射材质的场景使用独立的着色器变体。
 
 ## 镜头
 
