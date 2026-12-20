@@ -91,6 +91,7 @@ template<class F> void rejects(F fn, const char* label) {
     try { fn(); } catch (const std::exception&) { check(true,label); return; }
     check(false,label);
 }
+#include "cell_stream_tests.hpp"
 void arrivalTests() {
     const auto root=pathFromUtf8(TEST_OUTPUT)/"arrival";
     const auto cfg=Json::parse(R"({"id":"arrival","width":320,"height":180,"scene":"scenes/hall.json",
@@ -1856,7 +1857,13 @@ int main() {
         navigation3DTests();
         clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
-        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); arrivalTests(); scriptTests();
+        assetTests();
+        runtimeTests();
+        dataReloadTests();
+        mediaReloadTests();
+        arrivalTests();
+        cellStreamTests();
+        scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {
