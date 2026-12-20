@@ -298,6 +298,47 @@ class ActorIndex(unittest.TestCase):
             write_json(path, original)
         self.assertFalse(self.target.exists())
 
+    def test_paired_lateral_loops_keep_both_short_steps_when_only_one_is_below_the_cutoff(self):
+        from toolchain.assets.retarget_io import Writer
+        from toolchain.assets.retarget_pose import product
+
+        # Rotate the existing walk in either direction and retime it.
+        # Use opaque names to exercise the actual foot trajectory analysis.
+        variations = [
+            ("A", 90, 1.3),
+            ("B", -90, 1.64),
+            ("C", -90, 2.4),
+            ("D", 0, 1.75),
+            ("E", -45, 1.7),
+            ("F", -90, 1.1),
+        ]
+        path = "assets/models/pairs.glb"
+        with library(MODEL) as rig:
+            output = Writer(rig)
+            joint = rig.node("root"), "rotation"
+            times = np.linspace(0, rig.length("Walk"), 61)
+            original = rig.sample("Walk", times)
+            for name, yaw, rate in variations:
+                local = original.copy()
+                rad = np.radians(yaw * 0.5)
+                turn = np.array([0, np.sin(rad), 0, np.cos(rad)])
+                local[joint] = product(turn, original.get(joint, np.array([0, 0, 0, 1.0])))
+                output.clip(name, times / rate, local)
+            output.save(self.project / path)
+        actor = read_object(self.project / self.actor)
+        actor["mesh"]["model"] = path
+        write_json(self.project / self.actor, actor)
+        for order in ("ABCDE", "EDCBA", "BCDE", "ABCDEF"):
+            auto = self.bake(*(value for name in order for value in ("--loop", name)))
+            data = {r["clip"]: r for r in auto["actor"]["measured"]}
+            clips = {r["clip"]: r for r in auto["recipe"]["clips"] if r["clip"] in order}
+            paired = "A" in order and "F" not in order
+            self.assertEqual(data["B"].get("stancePair"), "A" if paired else None)
+            self.assertEqual(clips["B"].get("stance"), "Idle_Loop" if paired else None)
+            self.assertAlmostEqual(clips["B"]["velocity"][0], -1.61, delta=0.01)
+            for other in "CDE":
+                self.assertNotIn("stance", clips[other])
+
     def test_changed_input_cannot_publish_a_stale_profile(self):
         from toolchain.assets.motion_features import bake
 
