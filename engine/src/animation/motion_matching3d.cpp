@@ -226,6 +226,9 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     player.frame = std::move(frame);
     state->transition = std::move(transition);
     planContacts(*state, query, seconds);
+#ifndef IFSCAPE_RELEASE
+    state->evaluatedAt = c.frame;
+#endif
     mesh.graph = std::move(state);
     return player.frame;
 }

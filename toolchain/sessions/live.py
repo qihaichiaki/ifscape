@@ -196,4 +196,10 @@ def control(args):
                 result.pop(field, None)
     elif "trace" in result or "audioEvents" in result:
         result.pop("final",None)
+    if "pose" in result.get("trace", {}):
+        from toolchain.inspection.pose import summarize
+
+        result["pose"] = summarize(result["trace"])
+    elif result.get("ok") and "pose" in batch.get("trace", {}):
+        raise Problem("no_pose", "This host has no pose trace support. Rebuild the development player.")
     return result

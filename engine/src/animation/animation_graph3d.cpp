@@ -300,6 +300,9 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
     playback->tick.phase = frame.phase;
     playback->transition = std::move(transition);
     playback->frame = frame;
+#ifndef IFSCAPE_RELEASE
+    playback->evaluatedAt = c.frame;
+#endif
     mesh.graph = std::move(playback);
     return frame;
 }

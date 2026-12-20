@@ -40,6 +40,9 @@ struct GraphHistory {
     std::shared_ptr<const PoseTransition> transition;
 };
 struct GraphState {
+#ifndef IFSCAPE_RELEASE
+    uint64_t evaluatedAt = 0; // a held pose can outlive the events from its last step
+#endif
     std::shared_ptr<const Graph> owner;
     std::shared_ptr<MatchPlayback> matching;
     std::shared_ptr<MotionCorrection> correction;
