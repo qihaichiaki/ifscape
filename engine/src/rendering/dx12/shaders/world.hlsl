@@ -101,7 +101,8 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         }
     }
     float3 specular, gain;
-    float3 indirect = environmentLight(i.world, n, v, diffuse, f0, rough, specular, gain);
+    float3 face = normalize(front ? i.normal : -i.normal);
+    float3 indirect = environmentLight(i.world, n, face, v, diffuse, f0, rough, specular, gain);
 #ifdef IFSCAPE_RAYS
     float amount = reflectionAmount(item,rough);
     if (amount > 0) {

@@ -33,6 +33,10 @@ struct SceneData {
     uint4 reflected;     // incident radiance, receiver surface, filter, water
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
+    float4 fieldOrigin;   // first probe, normal bias in cell units
+    float4 fieldSpacing;  // spacing xyz, inverse visibility range
+    uint4 fieldSize;      // probe counts, raw SRV
+    float4 fieldMix;      // blend, intensity
     float4 planes[6];
 };
 

@@ -64,7 +64,8 @@ class Renderer final : public FrameRenderer {
             const auto ext = assetExtension(name);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                 images_.get(name);
-            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look")
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look" ||
+                     ext == ".irradiance")
                 stage().scene.preload(name);
         }
         if (needsStage(c))

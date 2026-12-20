@@ -298,9 +298,9 @@ python ifscape.py bake . --at -2.8 0.5 -2.4 --grid 8 3 7 --spacing 0.8 0.9 0.8 -
 - `irradianceBias` 取 0 到 0.5，按最短格间距的比例沿接收面法线偏移查询点。先试 0.06。偏移太小可能让墙角变黑，过大会让几何边缘跨入另一间房。
 - `--size` 每面可选 16、32、64 像素，默认 16。小光源随视角闪烁地落入不同采样点时再提高。`--bounces` 为 1 到 4，默认 1。第一轮记录天空、自发光、无光照材质和受直射光照亮的漫反射面，每多一轮读取前一轮完成的整张光场。`--exposure` 在最后一轮之后调整，额外 1 档使能量翻倍。时间较长时加大 `--timeout`。
 - 所有视角固定在同一回放帧，使用同一组阴影。采集高细节不透明和镂空表面，忽略艺术环境补光、已有局部探针与光场、反光高光、半透明、水、粒子、界面、后期。使用 `--exclude` 排除可动角色、携带灯和开关门，可多次指定。分区关卡先通过回放载入需要的区域。光场不会随门、灯或天气实时改变，场景当前可指定一个轴对齐规则网格。
-- 需要原生 GL 4.3 和至少三个片元着色器存储块。GL 3.3 和 Web 沿用原有环境照明。渲染报告的 `stage.irradiance`、研读记录的 `counts.irradiance` 标明是否支持、请求、启用以及当前网格与常驻显存。每点 1168 字节，文件另有 48 字节头。多张已加载的光场分别占用内存和显存。
+- Windows 的 D3D12 与 GL 4.3（至少三个片元着色器存储块）均可读取。D3D12 的 DXR 镜面和水面会读取命中点的漫反射光照。GL 3.3 和 Web 沿用原有环境照明。渲染报告的 `stage.irradiance`、研读记录的 `counts.irradiance` 标明是否支持、请求、启用以及当前网格与常驻显存。每点 1168 字节，文件另有 48 字节头。多张已加载的光场分别占用内存和显存。
 
-若境用六面光栅化和九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 复验白炉、红蓝双室、薄墙、移动接收体、光场切换和平台回退。
+若境用六面光栅化和九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 复验白炉、红蓝双室、薄墙、移动接收体和光场切换。用 `python -B tests/visual/irradiance.py --renderer d3d12 --work <工作目录> --reports <报告目录>` 在 D3D12 上复验。
 
 ## 先观察单一光源
 
