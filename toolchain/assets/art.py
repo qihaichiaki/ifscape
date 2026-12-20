@@ -31,6 +31,7 @@ def register(command):
         terrain,
         prefab,
         preflight,
+        relocate,
         retarget,
         retarget_plan,
         root_motion,
@@ -47,6 +48,7 @@ def register(command):
     terrain.register(actions)
     prefab.register(actions)
     preflight.register(actions)
+    relocate.register(actions)
     retarget.register(actions)
     retarget_plan.register(actions)
     root_motion.register(actions)
@@ -217,6 +219,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "move":
+        from . import relocate
+
+        return relocate.dispatch(args)
     if args.action == "batch":
         from . import batch
 
