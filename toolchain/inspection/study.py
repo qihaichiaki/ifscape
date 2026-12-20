@@ -403,7 +403,7 @@ def _project(position, camera, size):
     return [round(x, 2), round(y, 2)], in_depth and 0 <= x < width and 0 <= y < height
 
 
-def _declarations(project, scene, versions, ids, guard):
+def _declarations(project, scene, versions, ids, guard, *, cells=True):
     """Resolve declarative source pointers only when the file still matches the rendered build."""
     expected = versions["resources"].get(scene)
     if not expected or not scene.startswith("scenes/"):
@@ -446,6 +446,15 @@ def _declarations(project, scene, versions, ids, guard):
             at = origins(doc, scene, index, library, suffix)
             if suffix or library.files:
                 sources[part["id"]] = {**row, "instance": row["source"], "source": at[-1], "origins": at}
+    if cells and doc.get("partition"):
+        for slot, cell in enumerate(doc["partition"]["cells"]):
+            prefix = cell["id"] + "/"
+            local = {key[len(prefix) :] for key in ids if key.startswith(prefix)}
+            if not local:
+                continue
+            parts = _declarations(project, cell["scene"], versions, local, guard, cells=False)
+            for name, part in parts.items():
+                sources[prefix + name] = {**part, "cellSource": f"{scene}#/partition/cells/{slot}"}
     return sources
 
 
@@ -513,6 +522,8 @@ def _entity(item, state, mode, size, declaration):
         "mode": mode,
         **declaration,
     }
+    if "cell" in item:
+        row["cell"] = item["cell"]
     if item["parent"]:
         row["parent"] = item["parent"]
     if "mesh" in item:
@@ -578,6 +589,10 @@ def _moment(prepared, shot, image, declarations, size):
     audio = state.get("audio", {})
     stage = state["resources"]["gpu"].get("stage", {})
     counts = {"draws": perf["drawCalls"], "objects": len(state["entities"]), "particles": state["particles"]}
+    if "partition" in state:
+        part = state["partition"]
+        counts["cells"] = {key: len(part[key]) for key in ("active", "entered", "left")}
+        counts["cells"]["total"] = part["total"]
     if "drawnTrianglesWithShadows" in stage:
         counts["triangles"] = stage["drawnTrianglesWithShadows"]
     if mode == "3d":
@@ -594,6 +609,7 @@ def _moment(prepared, shot, image, declarations, size):
             "shadowCascades",
             "samples",
             "temporal",
+            "horizonOcclusion",
         ):
             if key in stage:
                 counts[key] = stage[key]

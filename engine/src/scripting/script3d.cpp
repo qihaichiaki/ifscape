@@ -277,16 +277,15 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
 }
 
 template <typename T>
-const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path, std::map<Key, T>& cache) {
-    const Key key{path, mesh.model};
-    auto found = cache.find(key);
+const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path, Cache<T>& cache) {
+    auto found = cache.find(Lookup{path, mesh.model});
     if (found == cache.end()) {
         try {
             T player(c, mesh.model, c.readJson(path));
             const auto count = keys_ + player.size();
             if (count > 8192 || players_.size() + graphs_.size() >= 256)
                 throw std::invalid_argument("Lua animations exceed 256 profiles or 8192 keys");
-            found = cache.emplace(key, std::move(player)).first;
+            found = cache.emplace(Key{path, mesh.model}, std::move(player)).first;
             keys_ = count;
         } catch (const std::exception& error) {
             throw std::invalid_argument(path + ": " + error.what());
@@ -295,11 +294,34 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
     return found->second;
 }
 
-Json Animations::graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, double seconds) {
+Json Animations::graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options) {
     auto& mesh = *actor.mesh;
     const auto& graph = load(c, mesh, path, graphs_);
     try {
-        return animation::graphStatus(mesh, graph.step(c, mesh, inputs, seconds));
+        double seconds = 1. / 60;
+        std::string_view output = "full";
+        if (options.is_number())
+            seconds = options.get<double>();
+        else {
+            fields(options, {"seconds", "output"});
+            if (const auto it = options.find("seconds"); it != options.end()) {
+                if (!it->is_number())
+                    throw std::invalid_argument("expected a number for seconds");
+                seconds = it->get<double>();
+            }
+            if (const auto it = options.find("output"); it != options.end()) {
+                const auto* mode = it->get_ptr<const std::string*>();
+                if (!mode || (*mode != "full" && *mode != "events" && *mode != "pose"))
+                    throw std::invalid_argument("output must be full, events or pose");
+                output = *mode;
+            }
+        }
+        const auto frame = graph.step(c, mesh, inputs, seconds);
+        if (output == "pose")
+            return nullptr;
+        if (output == "events")
+            return animation::eventsStatus(frame);
+        return animation::graphStatus(mesh, frame);
     } catch (const std::exception& error) {
         throw std::invalid_argument(actor.id + ": " + path + ": " + error.what());
     }

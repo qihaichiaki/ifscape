@@ -12,8 +12,7 @@ import tempfile
 import time
 import zlib
 
-from toolchain.sessions import web
-from toolchain.build.package import sha256
+from toolchain.build.content import sha256
 from toolchain.projects.project import Problem, Project, read_object, scratch_dir, write_json
 from toolchain.inspection.replay import capture_name, needs_render
 
@@ -144,6 +143,8 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
         temp = Path(temporary)
         start = time.perf_counter()
         if platform == "web":
+            from toolchain.sessions import web
+
             for key in ("width", "height"):
                 if type(project.game.get(key)) is not int or not 1 <= project.game[key] <= 16384:
                     raise Problem("invalid_resolution", f"game.json {key} must be an integer in 1..16384.")

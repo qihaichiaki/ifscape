@@ -140,6 +140,53 @@ void Textures::reviewImages(const Bytes& before,const Bytes& after) {
     cache_.merge(staged);
 }
 #endif
+void Textures::trim(const Assets::Names& keep, std::set<const Texture*>& referenced) {
+    const auto needed = [&](const auto& key) { return !key.first.starts_with("assets/") || keep.contains(key.first); };
+    // If only a secondary name survives, transfer the map node. This keeps
+    // the address used by retained glTF materials and discards the old name.
+    std::map<const Texture*, decltype(cache_)::key_type> promote;
+    std::erase_if(aliases_, [&](const auto& entry) {
+        if (!needed(entry.first))
+            return true;
+        referenced.insert(entry.second);
+        promote.try_emplace(entry.second, entry.first);
+        return false;
+    });
+    for (auto it = cache_.begin(); it != cache_.end();) {
+        auto node = it++;
+        const auto* live = &node->second;
+        if (needed(node->first))
+            referenced.insert(live);
+        else if (auto found = promote.find(live); found != promote.end()) {
+            auto value = cache_.extract(node);
+            value.key() = found->second;
+            aliases_.erase(found->second);
+            cache_.insert(std::move(value));
+        }
+    }
+    sharedBytes_ = 0;
+    for (const auto& [key, texture] : aliases_)
+        sharedBytes_ += texture->bytes;
+    const auto unreferenced = [&](const auto& row) { return !referenced.contains(row.second); };
+    std::erase_if(uploaded_, unreferenced);
+#if !defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+    if (cooked_) {
+        auto& store = *cooked_;
+        std::erase_if(store.uploads, [&](const auto& entry) {
+            if (!unreferenced(entry))
+                return false;
+            store.bytes -= entry.second->bytes;
+            store.levels -= store.mipCounts.at(entry.first);
+            store.mipCounts.erase(entry.first);
+            return true;
+        });
+        std::erase_if(store.used, [&](const auto& row) {
+            return !keep.contains(row.first) || !store.uploads.contains(row.second);
+        });
+    }
+#endif
+    std::erase_if(cache_, [&](const auto& row) { return !referenced.contains(&row.second); });
+}
 size_t Textures::bytes() const {
     size_t total=white_.bytes;
     for (const auto& [key,t]:cache_) total+=t.bytes;

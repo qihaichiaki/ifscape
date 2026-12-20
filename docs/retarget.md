@@ -33,6 +33,26 @@ python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile knight.json --
 
 实测配对 19 个节点，腿长比约 0.454，保留 76 段骑士原动作并新增 120 段。原地比较 `UAL_Walk_Loop` 的 121 个时刻，左踝相对根节点的前后行程约 26 厘米，骨盆起伏约 2.4 厘米。只配同名根节点时这两项都为零。骑士的头身、手臂比例和装备与源角色差异显著，需复核武器握持和落脚。工具保留全部原有装备节点。
 
+## 让不同身材的角色落脚
+
+给 `retarget-plan` 增加 `--plant 源动作名`，在原骨架上定位左右脚的承重时间，再按新角色的脚掌和腿长调整姿势。重复指定可处理多种速度。下面迁移整套动作，仅对走、慢跑和冲刺做脚部校正。最后两步生成原地角色和[动作图可用的步态配置](animation_graph3d.md)。
+
+```powershell
+python ifscape.py asset retarget-plan UAL1_RM.glb Knight.glb --prefix UAL_ --plant Walk_Loop --plant Jog_Fwd_Loop --plant Sprint_Loop --out feet.json --json
+python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile feet.json --out moving.glb --json
+python ifscape.py asset root-motion moving.glb --root root --yaw --clip UAL_Walk_Loop --clip UAL_Jog_Fwd_Loop --clip UAL_Sprint_Loop --out actor.glb --json
+python ifscape.py asset gait actor.glb --left toes.l --right toes.r --idle UAL_Idle_Loop --clip UAL_Walk_Loop --clip UAL_Jog_Fwd_Loop --clip UAL_Sprint_Loop --out gait.motion.json --json
+```
+
+若使用原地版 `UAL1.glb`，第二步直接输出 `actor.glb`，跳过第三步。此时配对表的 `travel` 记录源角色需要控制器补足的行程。原片已带位移时不会补第二次。读取 `plant.sourceFeet`、`targetFeet` 和 `clips` 检查配对和接触估计。
+
+- 每个片段应为水平直线移动的一个完整步态循环，左右脚各落地一次。使用 `--clip` 缩小迁移范围时，`--plant` 指定的动作也要在范围内。最多选 64 段做脚部校正。起跳、受击、转身和多步片段不适用。遇到 `retarget_plant` 时检查 `clip`、`missing` 或 `reason`。可用 `--clearance` 调整源脚接触高度容差，默认 0.011 米。若动作已经提取了根运动，请改用原片。
+- 要求两侧都有大腿、膝、脚踝及前脚掌关节。承重点取各自中立姿势下的前脚掌。鞋跟探针从脚踝向后估算，长度取脚踝到前脚掌水平距离的一半，高度与前脚掌相同。工具不会测量网格表面，长靴和高跟鞋要手动检查并调整 `targetSole`、`probes`、`floor`。
+- `legClips` 限定腿链生效的源动作，省略时腿链用于全部片段。片段的 `contactCycle: true` 让支撑窗可以跨越首尾，按模型已有位移对齐相邻周期，摆动期逐渐回到目标角色的自然姿势。它只指定脚部约束的周期性。另设 `loop: true` 才会要求整段动作首尾闭合。角色有独立运动根和骨盆时，腿部伸展所需的下沉只写到骨盆。
+- 双脚各有一个支撑窗的 `contactCycle` 会在新增动画的 `extras.ifscapeFootContacts` 中保存承重点、窗口和控制器行程。`asset root-motion` 会保留这些数据。`asset gait` 仍会重采样骨架测量实际滑移。若在其他工具中修改了动作，重新校准或删除过期的接触数据。
+
+上述带位移的骑士实测中，六个支撑窗的水平包围盒对角线从约 42–102 毫米降至 0.02–0.83 毫米。独立导出后再用 `asset gait` 测量，各窗的累计水平路程约 0.37–3.27 毫米。前一项反映滑动范围，后一项会累加来回移动。数据来自平地、单个片段和指定挂点，未测量整只鞋的接触面。实机还需检查混合过渡、转向和地形。
+
 ## 跑通一个样例
 
 在若境源码根目录运行下列 PowerShell 命令。需要若境美术工具所用的 NumPy。示例在新目录生成两份微型 GLB 和一份配对表，不需要 Blender。

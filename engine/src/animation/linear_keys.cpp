@@ -1,22 +1,32 @@
 #include "rig.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace ifscape::animation {
 namespace {
+using Group = std::vector<const Track*>;
+struct TimeOrder {
+    bool operator()(std::span<const float> a, std::span<const float> b) const {
+        if (a.size() != b.size())
+            return a.size() < b.size();
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end());
+    }
+};
+
 template <class T, class Convert>
-void packRows(KeyRows<T>& rows, const std::vector<Track>& tracks, Track::Channel channel, Convert convert) {
-    const size_t count = tracks.front().times.size();
-    for (const auto& track : tracks)
-        if (track.channel == channel)
-            rows.nodes.push_back(track.node);
+void packRows(KeyRows<T>& rows, const Group& tracks, Track::Channel channel, Convert convert) {
+    const size_t count = tracks.front()->times.size();
+    for (const auto* track : tracks)
+        if (track->channel == channel)
+            rows.nodes.push_back(track->node);
     const size_t width = rows.nodes.size();
     rows.values.resize(width * count);
     size_t column = 0;
-    for (const auto& track : tracks) {
-        if (track.channel != channel)
+    for (const auto* track : tracks) {
+        if (track->channel != channel)
             continue;
         for (size_t row = 0; row < count; ++row)
-            rows.values[row * width + column] = convert(track.values[row]);
+            rows.values[row * width + column] = convert(track->values[row]);
         ++column;
     }
 }
@@ -37,24 +47,42 @@ void write(const KeyRows<T>& rows, std::vector<Joint>& local, T Joint::* field, 
 } // namespace
 
 void Clip::pack() {
-    if (tracks.size() < 2 || tracks.front().times.empty())
+    if (tracks.size() < 2 || !linear.empty())
         return;
-    const auto& times = tracks.front().times;
+    // Compare the decoded times, since distinct glTF accessors can carry
+    // exactly the same keys. The views remain valid until packing is done.
+    std::map<std::span<const float>, Group, TimeOrder> clocks;
     for (const auto& track : tracks)
-        if (track.curve != Track::Linear || track.values.size() != times.size() || track.times != times)
-            return;
+        if (track.curve == Track::Linear && !track.times.empty() && track.times.size() == track.values.size() &&
+            std::all_of(track.times.begin(), track.times.end(), [](float t) { return std::isfinite(t); }))
+            clocks[track.times].push_back(&track);
 
-    auto packed = std::make_shared<LinearKeys>();
-    packed->times = times;
-    const auto xyz = [](Vec4 value) { return Vec3(value); };
-    packRows(packed->translations, tracks, Track::Translation, xyz);
-    packRows(packed->scales, tracks, Track::Scale, xyz);
-    // The sparse player normalizes both endpoints before each slerp.
-    // Do it once at import while preserving signs and full precision.
-    packRows(packed->rotations, tracks, Track::Rotation,
-             [](Vec4 v) { return glm::normalize(glm::quat(v.w, v.x, v.y, v.z)); });
-    linear = std::move(packed);
-    std::vector<Track>().swap(tracks);
+    std::vector<bool> grouped(tracks.size());
+    size_t count = 0;
+    for (const auto& [times, members] : clocks) {
+        if (members.size() < 2)
+            continue;
+        auto& packed = linear.emplace_back();
+        packed.times.assign(times.begin(), times.end());
+        const auto xyz = [](Vec4 value) { return Vec3(value); };
+        packRows(packed.translations, members, Track::Translation, xyz);
+        packRows(packed.scales, members, Track::Scale, xyz);
+        // The sparse player normalizes both endpoints before each slerp.
+        // Do it once at import while preserving signs and full precision.
+        packRows(packed.rotations, members, Track::Rotation,
+                 [](Vec4 v) { return glm::normalize(glm::quat(v.w, v.x, v.y, v.z)); });
+        for (const auto* track : members)
+            grouped[size_t(track - tracks.data())] = true;
+        count += members.size();
+    }
+    if (count) {
+        std::vector<Track> remainder;
+        remainder.reserve(tracks.size() - count);
+        for (size_t i = 0; i < tracks.size(); ++i)
+            if (!grouped[i])
+                remainder.push_back(std::move(tracks[i]));
+        tracks.swap(remainder);
+    }
 }
 
 void LinearKeys::sample(float time, std::vector<Joint>& local) const {

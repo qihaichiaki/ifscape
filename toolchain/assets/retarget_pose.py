@@ -232,7 +232,11 @@ def reach(model, chain, goal, angles, pole, weight=None):
     def project(v):
         return v - direction*dot(v, direction)
 
-    side = project(ab)
+    # Preserve the original bend plane. Projecting the upper segment
+    # directly onto the new axis can flip the knee as a toe passes under it.
+    chord = ab + bc
+    bend = ab - chord * dot(chord, ab) / np.maximum(dot(chord, chord), 1.0e-14)
+    side = project(np.where(norm(bend) > 1.0e-7, bend, ab))
     # The collinear case has no preferred plane. Pick a stable orthogonal axis.
     seed = np.eye(3)[np.argmin(np.abs(direction), axis=1)]
     side = unit(np.where(norm(side) > 1.e-7, side, project(seed)))
@@ -258,8 +262,13 @@ def smooth(x):
     return v*v*(3-2*v)
 
 
-def lock_sole(points, phase, windows, height, travel, loop):
+def lock_sole(points, phase, windows, height, travel, loop, motion=None, swing=None):
     """Lock the shoe in world space, then remove the controller's travel again."""
+    # A cyclic lock borrows the source's stance location but should return
+    # to the target's own stride arc between contacts.
+    fade = 0.055 if swing is None else 0.085
+    if swing is None:
+        swing = points
     correction = np.zeros_like(points)
     total = np.zeros((len(points), 1))
     contacts = []
@@ -277,14 +286,18 @@ def lock_sole(points, phase, windows, height, travel, loop):
         valid(not (active & inside).any(), "/contacts", "Contact windows overlap on the same ankle")
         active |= inside
         shift = (delta+centre)[:, None]*travel
+        if motion is not None:
+            # A moving pose already includes this cycle's displacement. Add
+            # only whole cycles to bring a wrapped stance into one world frame.
+            shift += np.rint(delta + centre - phase)[:, None] * motion
         anchor = np.broadcast_to(np.median((points+shift)[inside], axis=0), points.shape).copy()
         anchor[:, 1] = height
         planted[inside] = (anchor-shift)[inside]
-        strength = (1-smooth((np.abs(delta)-half)/.055))[:, None]
-        correction += strength*(anchor-shift-points)
+        strength = (1 - smooth((np.abs(delta) - half) / fade))[:, None]
+        correction += strength * (anchor - shift - swing)
         total += strength
         contacts.append((inside, shift, anchor))
-    eased = points + correction/np.maximum(1., total)
+    eased = swing + correction / np.maximum(1.0, total)
     return np.where(active[:, None], planted, eased), contacts
 
 
@@ -382,11 +395,18 @@ class Transfer:
                 "Map the source pelvis onto a target joint under the motion root",
             )
         self.legs = [(leg, *chain_indices(src, dst, self.map, leg)) for leg in spec.get("legs", [])]
+        self.leg_clips = set(spec.get("legClips", spec["clips"]))
+        self.hip = self.root_out if self.pelvis is None else self.map[self.pelvis]
+        valid(
+            all(dst.under(leg[0], self.hip) for _, _, leg in self.legs),
+            "/legs",
+            "The mapped pelvis must drive both legs",
+        )
         self.grips = {}
         active = set(self.map.values())
         for name, clip in spec["clips"].items():
             grips = []
-            leg_joints = {i for _, _, leg in self.legs for i in leg}
+            leg_joints = {i for _, _, leg in self.legs for i in leg} if name in self.leg_clips else set()
             for grip in clip.get("grips", []):
                 _, chain = chain_indices(src, dst, self.map, grip)
                 anchor = dst.node(grip["anchor"])
@@ -499,11 +519,17 @@ class Transfer:
         # Resolve rotations to target-local space before IK. Sockets, props
         # and any mapped finger bones must follow the corrected wrist.
         self.target.write(local, model, self.map.values(), positions)
-        positions = {self.root_out: positions[self.root_out]}
+        cyclic = rule.get("contactCycle", False)
+        wrap = cyclic or rule.get("loop", False)
+        displacement = None
+        if cyclic:
+            hips = positions[self.hip]
+            displacement = (hips[-1] - hips[0]) * np.array([1.0, 0.0, 1.0])
         angles = {}
         need = np.zeros(len(times))
         tasks = []
-        for leg, source_chain, target_chain in self.legs:
+        soles = {}
+        for leg, source_chain, target_chain in self.legs if name in self.leg_clips else ():
             i, j, key = source_chain[-1], target_chain[-1], leg["chain"][-1]
             offset = leg.get("sourceSole", [0., 0., 0.])
             sole = leg.get("targetSole", [0., 0., 0.])
@@ -511,7 +537,12 @@ class Transfer:
             footpath = neutral + self.delta(source[i].point(offset) - self.a[i].point(offset))
             windows = rule.get("contacts", {}).get(key, [])
             height = sole_height(leg, sole, self.b[j], model[j])
-            locked, contacts = lock_sole(footpath, phase, windows, height, stride, rule.get("loop", False))
+            initial = model[j].point(sole)
+            locked, contacts = lock_sole(
+                footpath, phase, windows, height, stride, wrap, displacement, initial if cyclic and windows else None
+            )
+            if cyclic and len(windows) == 1:
+                soles[self.dst.label(j)] = {"offset": sole, "window": windows[0]}
             if leg.get("probes") or "floor" in leg:
                 locked[:, 1] = np.maximum(height, locked[:, 1])
             goal = locked - rotate(model[j].q, model[j].scale*np.asarray(sole))
@@ -520,10 +551,12 @@ class Transfer:
             diff = goal-hip
             depth = np.sqrt(np.maximum(0., extent**2-diff[:, 0]**2-diff[:, 2]**2))
             need = np.maximum(need, -diff[:, 1]-depth)
-            tasks.append((leg, target_chain, sole, goal, contacts, model[j].point(sole)))
+            tasks.append((leg, target_chain, sole, goal, contacts, initial))
+        if len(soles) == len(tasks) == 2:
+            report["contactTrack"] = {"version": 1, "travel": report["travel"], "soles": soles}
         if tasks:
-            drop = spread_drop(np.minimum(need, self.limit), self.fps, rule.get("loop", False))
-            positions[self.root_out][:, 1] -= drop
+            drop = spread_drop(np.minimum(need, self.limit), self.fps, wrap)
+            positions[self.hip][:, 1] -= drop
             report["drop"] = round(float(drop.max()), 7)
             model = evaluate()
             for leg, chain, _, goal, _, _ in tasks:

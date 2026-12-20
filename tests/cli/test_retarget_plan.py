@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tests.cli.test_root_motion import MODEL, variant
 from toolchain.assets import art
 from toolchain.assets.retarget_match import role
-from toolchain.assets.retarget_io import library
+from toolchain.assets.retarget_io import CONTACTS, library
 from toolchain.assets.retarget_pose import Body
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, scratch_dir, write_json
@@ -122,6 +122,91 @@ class Plan(unittest.TestCase):
         report = self.run_cli("retarget", MODEL, self.target, "--profile", self.profile, "--out", self.out)
         self.assertEqual({"retarget_legs", "retarget_pelvis"}, {w["code"] for w in report["warnings"] if "code" in w})
         self.assertEqual({"root": "root"}, report["transfer"]["map"])
+
+    def test_plant_shorter_legs_distinguishes_motion_and_in_place_and_skips_air(self):
+        def shorter(doc):
+            rename(doc)
+            for node in doc["nodes"]:
+                scale = {"lowerleg": 0.67, "foot": 0.4}.get(node["name"].split(".")[0])
+                if scale:
+                    node["translation"] = [scale * value for value in node["translation"]]
+
+        variant(MODEL, self.target, shorter)
+        names = ["Walk_Loop", "Jog", "Sprint", "Jump_Loop", "Turn90_L"]
+        clips = [item for key in names for item in ("--clip", key)]
+        plant = [item for key in names[:3] for item in ("--plant", key)]
+        plan = self.plan(*clips, *plant, "--out", self.profile, target=self.target)
+        profile = plan["profile"]
+        self.assertEqual(names[:3], profile["legClips"])
+        self.assertEqual(["toes.l", "toes.r"], plan["plant"]["targetFeet"])
+        self.assertNotIn("travel", profile["clips"]["Walk_Loop"])
+        self.assertGreater(profile["clips"]["Jog"]["travel"][1], 5)
+        baked = self.run_cli("retarget", MODEL, self.target, "--profile", self.profile, "--out", self.out)
+        rows = baked["transfer"]["clips"]
+        for row in rows[:3]:
+            self.assertEqual(len(row["legs"]), 2)
+            for leg in row["legs"]:
+                self.assertGreater(leg["slideBefore"], 0.03)
+                self.assertLess(leg["slideAfter"], 0.002)
+                self.assertLess(leg["penetration"], 0.005)
+        for row in rows[3:]:
+            self.assertFalse(row["legs"])
+            self.assertNotIn("contactTrack", row)
+        self.assertGreater(rows[1]["drop"], 0.001)
+        with library(self.out) as rig:
+            self.assertNotIn("extras", rig.clips["copy_Jump_Loop"])
+            ids = [rig.node(k) for k in ("root", "lowerleg.l", "lowerleg.r")]
+            body = Body(rig, ids, None)
+            for key in ("copy_Jog", "copy_Sprint"):
+                times = np.linspace(0, rig.length(key), 121)
+                pose = body.fk(rig.sample(key, times), len(times))
+                # The in-place control root must not bob with the pelvis.
+                np.testing.assert_allclose(pose[ids[0]].p, 0, atol=1e-5)
+                for j in ids[1:]:
+                    q = pose[j].q
+                    turns = np.abs((q[:-1] * q[1:]).sum(axis=1))
+                    self.assertLess(np.degrees(2 * np.arccos(turns.min())), 12)
+        cooked = self.folder / "motion.glb"
+        self.run_cli("root-motion", self.out, "--root", "root", "--clip", "copy_Walk_Loop", "--yaw", "--out", cooked)
+        requested = [v for name in names[:3] for v in ("--clip", "copy_" + name)]
+        result = self.run_cli("gait", cooked, "--left", "toes.l", "--right", "toes.r", *requested)
+        self.assertEqual(["rootMotion", "contacts", "contacts"], [row["speedSource"] for row in result["clips"]])
+        for row, before in zip(result["clips"], plan["plant"]["clips"]):
+            self.assertEqual("retarget", row["contactSource"])
+            self.assertAlmostEqual(row["speed"], before["speed"] * profile["scale"], delta=0.00001)
+            for foot, source in zip(row["contacts"], before["contacts"]):
+                self.assertEqual(foot["start"], source["start"])
+                self.assertLess(foot["controlledSlide"], 0.007)
+
+        def break_window(doc):
+            clip = next(c for c in doc["animations"] if c["name"] == "copy_Jog")
+            clip["extras"][CONTACTS]["soles"]["foot.l"]["window"] = [0.9, 9e8]
+
+        stale = self.folder / "stale.glb"
+        variant(cooked, stale, break_window)
+        with self.assertRaises(Problem) as failure:
+            self.run_cli("gait", stale, "--left", "toes.l", "--right", "toes.r", "--clip", "copy_Jog")
+        self.assertEqual("gait_contact", failure.exception.code)
+
+    def test_plant_rejects_ambiguous_clips_and_incomplete_rigs(self):
+        for key in ("Turn90_L", "Idle_Loop", "Jump_Loop"):
+            info = self.fails("retarget_plant", "--clip", key, "--plant", key)
+            self.assertEqual(key, info["clip"])
+        self.fails("retarget_plant", "--clip", "Walk", "--plant", "Jog")
+        self.fails("invalid_retarget", "--plant", "Jog", "--plant", "Jog")
+        self.fails("invalid_retarget", "--plant", "Walk", "--clearance", "0")
+        self.fails("invalid_retarget", "--clearance", "0.01")
+
+        def missing(doc):
+            rename(doc)
+            next(n for n in doc["nodes"] if n["name"] == "toes.l")["name"] = "shoe"
+
+        variant(MODEL, self.target, missing)
+        info = self.fails("retarget_plant", "--plant", "Walk", target=self.target)
+        self.assertEqual(["left.toe"], info["missing"])
+        cooked = self.folder / "extracted.glb"
+        self.run_cli("root-motion", MODEL, "--root", "root", "--clip", "Walk_Loop", "--out", cooked)
+        self.fails("retarget_plant", "--plant", "Walk_Loop", source=cooked)
 
     def test_intentional_single_joint_and_inactive_motion(self):
         def edit(doc):

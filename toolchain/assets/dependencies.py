@@ -60,6 +60,7 @@ class Dependencies:
         self.forward = defaultdict(set)
         self.reverse = defaultdict(set)
         self.scenes = set()
+        self.cells = defaultdict(set)
         self.code = set()
         self.shared = set()
         self.assets = set()
@@ -107,6 +108,9 @@ class Dependencies:
                                 kind = "manifest"
                             elif name in self.scenes:
                                 kind = "scene"
+                                if re.fullmatch(r"/partition/cells/[0-9]+/scene", at) and target.startswith("scenes/"):
+                                    kind = "cell"
+                                    self.cells[name].add(target)
                             elif name.endswith(".sound.json"):
                                 kind = "soundBank"
                             elif name.endswith(".prefab.json"):

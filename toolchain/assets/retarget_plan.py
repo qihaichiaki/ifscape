@@ -28,6 +28,10 @@ def register(actions):
     )
     parser.add_argument("--clip", action="append", help="Source clip name, repeatable. Defaults to the entire library")
     parser.add_argument("--prefix", default="", help="Prefix for added clips to avoid name conflicts")
+    parser.add_argument(
+        "--plant", metavar="CLIP", action="append", help="Fit foot contacts on a selected straight stride, repeatable"
+    )
+    parser.add_argument("--clearance", type=float, help="Low-foot tolerance for --plant in meters (default 0.011)")
     parser.add_argument("--out", type=Path, help="New retarget profile JSON. Omit for read-only inspection")
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
@@ -55,7 +59,7 @@ def dispatch(args):
         raise Problem("missing_tools", "Retarget planning requires the NumPy art tools.") from exc
 
     digests = [sha256(source), sha256(target)]
-    result = analyze(source, target, args.clip, args.prefix, args.root, overrides)
+    result = analyze(source, target, args.clip, args.prefix, args.root, overrides, args.plant, args.clearance)
     if [sha256(guard(p)) for p in (source, target)] != digests:
         raise Problem("changed", "A retarget input changed during analysis. Run again.")
     if output:

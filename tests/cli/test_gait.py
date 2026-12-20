@@ -112,6 +112,18 @@ class Gait(unittest.TestCase):
         self.assertGreater(walk["midStride"], fit["linearStride"] + 0.2)
         self.assertLess(fit["fittedSlide"], fit["linearSlide"] * 0.8)
 
+    def test_extracted_motion_can_match_controller_distance_without_refitting_speeds(self):
+        options = ("--clip", "Jog_Fwd_Loop")
+        raw = self.measure(*options, source=MODEL)
+        self.assertNotIn("midStride", raw["profile"]["clips"][0])
+        result = self.measure(*options)
+        walk, jog = result["profile"]["clips"]
+        self.assertEqual([walk["speed"], jog["speed"]], [0.975, 5.357143])
+        self.assertTrue(all(row["speedSource"] == "rootMotion" for row in result["clips"]))
+        fit = result["clips"][0]["midpoint"]
+        self.assertEqual(walk["midStride"], fit["fittedStride"])
+        self.assertLess(fit["fittedSlide"], fit["linearSlide"] * 0.55)
+
     def test_invalid_inputs(self):
         for args in (
             ("--left", "ball_r"),

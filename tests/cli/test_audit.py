@@ -85,6 +85,20 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(self.audit("--max-bytes", total)["ok"])
         self.assertFalse(self.audit("--max-bytes", total - 1)["ok"])
 
+    def test_cells_are_loaded_together_but_portals_are_not(self):
+        root = "scenes/root.json"
+        write_json(self.project / root, {"partition": {"cells": [{"scene": self.scene}, {"scene": self.scene}]}})
+        info = self.audit("--scene", root)["scene"]
+        local = self.audit("--scene", self.scene)["scene"]
+        self.assertEqual(info["linkedBytes"], local["linkedBytes"])
+        self.assertEqual(info["partition"]["sourceScenes"], 1)
+        self.assertEqual(
+            info["partition"]["persistentBytes"] + info["partition"]["cellOnlyBytes"], info["withCommonBytes"]
+        )
+        why = self.audit("--why", self.buffer)["why"]
+        self.assertEqual(why["scenes"], [self.scene, root])
+        self.assertTrue(any(path[0]["kind"] == "cell" for path in why["paths"]))
+
     def test_why_keeps_original_evidence_and_code_separate(self):
         first = self.audit("--why", self.buffer)["why"]
         self.assertEqual(first["scenes"], [self.scene])

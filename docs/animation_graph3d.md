@@ -53,6 +53,28 @@ end
 
 省略输入表时使用全部默认值。可选的第四个参数传入本步秒数。只传角色名 `c.animationGraph3D("actor")` 可在绘制或调试时读取最近一帧，没有播放记录时返回 `nil`。用 `c.animationGraph3D("actor", false)` 重置。绘制回调只允许查询。每个脚本会话按资源路径与模型缓存图，和 `animation3D` 播放器合计最多 256 项、8192 个配置项。
 
+### 大量角色
+
+第四个参数也可以是选项表，`seconds` 默认 1/60。主角可沿用默认的 `output="full"`，需要播放脚步声的角色可以只取事件数组，远处的观众可以省略返回值。相同选项可在多个角色间重复使用。
+
+```lua
+local nearby = {output="events"}
+local distant = {output="pose"}
+local graph = "assets/actor.graph.json"
+
+-- update
+for _, actor in ipairs(crowd) do
+    local events = c.animationGraph3D(actor.id, graph, actor.input, actor.near and nearby or distant)
+    if events then
+        for _, event in ipairs(events) do
+            if event.name=="step" then playStep(actor, event.tag) end
+        end
+    end
+end
+```
+
+选项只控制送回 Lua 的数据量。三种模式都保留相同的相位、混合与事件触发逻辑，仍可按需读取 `c.animationGraph3D(actor.id)` 或在观察器查看最近一帧。若控制器需要 `rootDelta`、`yawDelta`，直接使用完整结果。轻量模式不会跳过动作模拟、蒙皮或绘制。
+
 ## C++ 调用
 
 引入 `<ifscape/animation_graph3d.hpp>`。在场景启动时为每个模型编译一次，同模型的多个角色可以共用一份只读图。每个角色每个模拟步调用一次 `step`，建议在角色控制器结算实际运动后、足部修正前调用。

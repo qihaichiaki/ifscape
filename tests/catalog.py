@@ -248,6 +248,7 @@ def all_checks(work, reports, jobs, base):
         "tests/regression/mesh3d.py",
         "tests/regression/model_nodes.py",
         "tests/regression/partition.py",
+        "tests/regression/residency.py",
         "tests/regression/prefabs.py",
         "tests/integration/scripting.py",
         "tests/visual/platform2d_render.py",

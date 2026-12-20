@@ -44,8 +44,8 @@ struct MorphTrack {
     void sample(float time,std::span<float> out) const;
 };
 struct RootCurve;
-// When all linear TRS tracks share one time axis, store consecutive
-// frames in one block per channel type. Missing channels stay unkeyed.
+// Group linear TRS channels that share a time axis. Exporters often use
+// dense keys for moving joints and just two endpoints for constant tracks.
 template <class T> struct KeyRows {
     std::vector<size_t> nodes;
     std::vector<T> values;
@@ -61,24 +61,25 @@ struct Clip {
     float duration{};
     std::vector<MorphTrack> morphs;
     std::shared_ptr<const RootCurve> root;
-    std::shared_ptr<const LinearKeys> linear;
+    std::vector<LinearKeys> linear;
     void pack();
     size_t trackCount() const {
-        return linear ? linear->translations.nodes.size() + linear->scales.nodes.size() + linear->rotations.nodes.size()
-                      : tracks.size();
+        size_t count = tracks.size();
+        for (const auto& group : linear)
+            count += group.translations.nodes.size() + group.scales.nodes.size() + group.rotations.nodes.size();
+        return count;
     }
     template <class F> void eachChannel(F apply) const {
-        if (linear) {
-            for (auto i : linear->translations.nodes)
+        for (const auto& group : linear) {
+            for (auto i : group.translations.nodes)
                 apply(i, Track::Translation);
-            for (auto i : linear->scales.nodes)
+            for (auto i : group.scales.nodes)
                 apply(i, Track::Scale);
-            for (auto i : linear->rotations.nodes)
+            for (auto i : group.rotations.nodes)
                 apply(i, Track::Rotation);
-        } else {
-            for (const auto& track : tracks)
-                apply(track.node, track.channel);
         }
+        for (const auto& track : tracks)
+            apply(track.node, track.channel);
     }
 };
 struct Pose {
@@ -123,6 +124,7 @@ struct Rig : NodeLayout {
 // same pose share one hierarchy traversal, even during a headless replay.
 class Sockets {
 public:
+  void trim(const std::set<std::string>& keep);
   const NodeLayout& layout(Assets& assets, const std::string& file);
   void validateNodes(Assets& assets, const Mesh& mesh, const NodeRules3D& rules);
   const Rig& rig(Assets& assets, const std::string& file);

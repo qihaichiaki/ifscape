@@ -7,7 +7,8 @@ import math
 import numpy as np
 
 from toolchain.projects.project import Problem
-from .retarget_io import library
+from .retarget import scalar
+from .retarget_io import CONTACTS, library
 from .retarget_pose import Body, slerp
 from .root_motion import FIELD
 
@@ -85,12 +86,49 @@ def sample(body, nodes, clip):
     return duration, residual[:, :-1], pose[:, :-1], stride, mode, rounded(seam)
 
 
+def contact_track(body, nodes, clip):
+    """Reuse authored windows only when the measured nodes coincide with both locked pivots."""
+    rig = body.rig
+    extras = rig.clips[clip].get("extras")
+    if not isinstance(extras, dict) or CONTACTS not in extras:
+        return None
+    track = extras[CONTACTS]
+
+    def valid(data):
+        if not data:
+            raise Problem("gait_contact", "Invalid baked foot contact track. Rebuild this clip.", clip=clip)
+
+    def vector(value, size):
+        valid(isinstance(value, list) and len(value) == size and all(map(scalar, value)))
+        return value
+
+    valid(isinstance(track, dict) and type(track.get("version")) is int and track["version"] == 1)
+    soles = track.get("soles")
+    valid(isinstance(soles, dict) and len(soles) == 2)
+    travel = np.array(vector(track.get("travel"), 2), dtype=float)
+    windows = []
+    for node in nodes:
+        ankle = next((i for i in (node, *rig.ancestors(node)) if rig.label(i) in soles), None)
+        if ankle is None:
+            return None
+        sole = soles[rig.label(ankle)]
+        valid(isinstance(sole, dict))
+        point = body.neutral[ankle].point(vector(sole.get("offset"), 3))
+        if np.linalg.norm(point - body.neutral[node].p) > 0.0001:
+            return None
+        start, end = vector(sole.get("window"), 2)
+        valid(0 <= start < 1 and 0 < end <= 1 and start != end)
+        windows.append((start, end + int(end < start)))
+    return travel, windows
+
+
 def cycle(body, nodes, feet, clip, clearance, pace):
     duration, sample_points, pose, stride, mode, seam = sample(body, nodes, clip)
     n = sample_points.shape[1]
     y = sample_points[:, :, 1]
     xz = sample_points[:, :, [0, 2]]
-    if np.ptp(y, axis=1).min() <= clearance * 1.5:
+    track = contact_track(body, nodes, clip)
+    if not track and np.ptp(y, axis=1).min() <= clearance * 1.5:
         raise Problem("gait_contact", "Both feet must lift. Check the nodes or lower --clearance.", clip=clip)
     # The minimum alone can contain a single toe penetration. Use a low
     # percentile per foot and also require low horizontal speed in world space.
@@ -99,6 +137,12 @@ def cycle(body, nodes, feet, clip, clearance, pace):
     tangent = (np.roll(xz, -span, axis=1) - np.roll(xz, span, axis=1)) * (0.5 * n / span)
     estimate = -np.median(tangent[low], axis=0)
     warnings = []
+    if track:
+        travel, windows = track
+        if mode == "support" and np.linalg.norm(travel) >= 0.02:
+            stride, mode = travel, "contacts"
+        else:
+            stride = stride + travel
     if mode == "support":
         stride = estimate
         warnings.append("estimatedSpeed")
@@ -115,8 +159,17 @@ def cycle(body, nodes, feet, clip, clearance, pace):
     contacts = []
     direction = stride / distance
     fits = []
-    for foot, heights, points, local, mask in zip(feet, y, xz, pose[:, :, [0, 2]], low & slow):
-        indices = support(mask, clip, foot)
+    for i, foot in enumerate(feet):
+        heights, points, local = y[i], xz[i], pose[i][:, [0, 2]]
+        if track:
+            start, end = windows[i]
+            # Match six-decimal phase boundaries without adding any swing samples.
+            indices = np.arange(math.ceil((start - 5e-7) * n), math.ceil((end - 5e-7) * n))
+            if len(indices) < 2:
+                raise Problem("gait_contact", "Baked support window is too short to measure.", clip=clip, foot=foot)
+        else:
+            indices = support(low[i] & slow[i], clip, foot)
+            start, end = indices[0] / n, (indices[-1] + 1) / n
         u = indices / n
         world = points[indices % n] + u[:, None] * stride
         drift = np.linalg.norm(np.diff(world, axis=0), axis=1).sum()
@@ -129,12 +182,12 @@ def cycle(body, nodes, feet, clip, clearance, pace):
         contacts.append(
             {
                 "node": foot,
-                "start": rounded(u[0]),
-                "end": rounded((indices[-1] + 1) / n),
-                "seconds": rounded(len(indices) * duration / n),
+                "start": rounded(start),
+                "end": rounded(end),
+                "seconds": rounded((end - start) * duration),
                 "minY": rounded(heights.min()),
                 "lift": rounded(np.ptp(heights)),
-                "startY": rounded(heights[indices[0]]),
+                "startY": rounded(heights[indices[0] % n]),
                 "slide": rounded(drift),
                 "supportSpeed": rounded(fitted / duration),
             }
@@ -162,6 +215,7 @@ def cycle(body, nodes, feet, clip, clearance, pace):
         "samples": n,
         "speed": rounded(distance / duration),
         "speedSource": mode if pace == "auto" else "support",
+        "contactSource": "retarget" if track else "estimated",
         "authoredSpeed": None if mode == "support" else rounded(np.linalg.norm(stride) / duration),
         "stride": rounded(distance),
         "directionXZ": [rounded(v) for v in direction],
@@ -241,7 +295,9 @@ def analyze(source, feet, clips, idle, clearance, pace):
                 raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
             if row["speed"] <= 0 or tracks and row["speed"] <= tracks[-1]["speed"]:
                 raise Problem("gait_speed", "Use clips with distinct speeds.", clip=row["clip"])
-            if i and rows[i - 1]["speedSource"] == row["speedSource"] == "support":
+            # Once travel lives outside the visual pose, an extracted clip
+            # can be distance-driven just like an authored in-place cycle.
+            if i and all(c["speedSource"] != "source" for c in (rows[i - 1], row)):
                 fit = midpoint(body, nodes, rows[i - 1], row)
                 rows[i - 1]["midpoint"] = fit
                 if fit["accepted"]:

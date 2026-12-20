@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
 import json
 import os
 import sys
 
-from apps.cli.commands import dispatch
-from toolchain.inspection.replay import register_trace
-from toolchain.assets import art
-from toolchain.inspection import compare
-from toolchain.sessions import live
-from toolchain.workspace import locations
-from toolchain.projects.project import VERSION, Problem, scratch_dir
+from toolchain.projects.project import TEMPLATES, VERSION, Problem, scratch_dir
+
+
+# Preserve command discovery order while avoiding unrelated tool imports on
+# short requests. Only this fixed registry can supply a module name.
+_MODULES = {
+    "paths": "toolchain.workspace.locations",
+    "live": "toolchain.sessions.live",
+    "asset": "toolchain.assets.art",
+    "compare": "toolchain.inspection.compare",
+    "feedback": "toolchain.inspection.feedback",
+    "studio": "apps.cli.studio",
+    "hub": "apps.cli.hub",
+    "session": "toolchain.sessions.sessions",
+}
 
 
 class Parser(argparse.ArgumentParser):
@@ -30,7 +39,7 @@ def _integer(minimum, maximum=2**31-1):
     return convert
 
 
-def parser():
+def parser(active=None):
     cli = Parser(prog="ifscape", description=f"Ifscape Engine {VERSION} · 若境引擎", allow_abbrev=False)
     cli.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     cli.add_argument("--json", action="store_true", help="compact JSON and quiet build logs")
@@ -41,31 +50,10 @@ def parser():
         sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="compact JSON")
         return sub
 
-    locations.register(command)
-    live.register(command)
-    art.register(command)
-    compare.register(command)
-    from toolchain.inspection import feedback
-    from apps.cli import studio, hub
-    from toolchain.sessions import sessions
-    feedback.register(command)
-    studio.register(command)
-    hub.register(command)
-    sessions.register(command)
-    preview = command("serve", "Preview a packaged static site locally without building")
-    preview.add_argument("directory", help="trusted game folder containing index.html")
-    preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
-    preview.add_argument("--persistent", action="store_true", help="keep hosting the original static files until Ctrl+C")
-    preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
-    preview.add_argument("--serve-seconds", type=_integer(1), help="stop hosting after N seconds")
-    command("list", "List games in the engine checkout")
-    new = command("new", "Create a standalone game in games/<id> or at an explicit path")
-    new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=hub.TEMPLATES, help="defaults to basic3d in Lua kits, 2d in source builds")
-    ids = new.add_mutually_exclusive_group()
-    ids.add_argument("--id", help="choose a specific internal game id")
-    ids.add_argument("--auto-id", action="store_true", help="allocate a short independent save id, even for a valid folder id")
-    new.add_argument("--title", help="game title, including Unicode")
+    if active in _MODULES:
+        import_module(_MODULES[active]).register(command)
+        return cli
+
     descriptions = {
         "validate": "Validate files, assets, scenes, references and scripts without running game code",
         "build": "Build the selected game and its runtime assets",
@@ -79,7 +67,31 @@ def parser():
         "benchmark": "Measure fixed updates or rendered frames after a warmup",
         "package": "Stage a standalone player and a zip with SHA-256 inventory",
     }
+    full = active not in descriptions and active not in ("new", "serve", "list")
+    if full:
+        for module in _MODULES.values():
+            import_module(module).register(command)
+    preview = command("serve", "Preview a packaged static site locally without building")
+    preview.add_argument("directory", help="trusted game folder containing index.html")
+    preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
+    preview.add_argument(
+        "--persistent", action="store_true", help="keep hosting the original static files until Ctrl+C"
+    )
+    preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
+    preview.add_argument("--serve-seconds", type=_integer(1), help="stop hosting after N seconds")
+    command("list", "List games in the engine checkout")
+    new = command("new", "Create a standalone game in games/<id> or at an explicit path")
+    new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
+    new.add_argument("--template", choices=TEMPLATES, help="defaults to basic3d in Lua kits, 2d in source builds")
+    ids = new.add_mutually_exclusive_group()
+    ids.add_argument("--id", help="choose a specific internal game id")
+    ids.add_argument(
+        "--auto-id", action="store_true", help="allocate a short independent save id, even for a valid folder id"
+    )
+    new.add_argument("--title", help="game title, including Unicode")
     for name, description in descriptions.items():
+        if not full and active != name:
+            continue
         sub = command(name, description)
         sub.add_argument("directory", nargs="?", metavar="PROJECT", help="game id or directory, defaults to cwd")
         sub.add_argument("--project", help="alternative to positional PROJECT")
@@ -148,6 +160,8 @@ def parser():
                              help="snapshot state at comma-separated ticks, starting at 0")
             sub.add_argument("--until", type=_integer(0, 2**31-1), metavar="TICK",
                              help="inspect only a prefix, immediately after this tick, before following commands")
+            from toolchain.inspection.replay import register_trace
+
             register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
@@ -252,6 +266,14 @@ def parser():
     return cli
 
 
+def _parse(argv):
+    # --json is the only non-terminating option before a command. Keep the
+    # original argv intact. Global help, unknown options, names and future
+    # flags all use the full parser, including its ordinary error suggestions.
+    active = next((arg for arg in argv if arg != "--json"), None)
+    return parser(active).parse_args(argv)
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -271,30 +293,23 @@ def main(argv=None):
                          indent=None if compact else 2, separators=(",", ":") if compact else None), flush=True)
 
     try:
-        args = parser().parse_args(argv)
+        args = _parse(argv)
+        module = import_module(_MODULES[args.command]) if args.command in _MODULES else None
         if args.command in ("paths", "hub"):
-            from apps.cli import hub
-            result = (locations if args.command == "paths" else hub).dispatch(args)
+            result = module.dispatch(args)
             emit(result)
             return 0 if result.get("ok", True) else 1
         path = str(scratch_dir())
         os.environ.update(TEMP=path, TMP=path, TMPDIR=path)
         if args.command == "studio":
-            from apps.cli import studio
-            result = studio.dispatch(args, emit)
-        elif args.command == "session":
-            from toolchain.sessions import sessions
-            result = sessions.dispatch(args)
+            result = module.dispatch(args, emit)
         elif args.command == "live":
-            result = live.control(args)
-        elif args.command == "asset":
-            result = art.dispatch(args)
-        elif args.command == "feedback":
-            from toolchain.inspection import feedback
-            result = feedback.dispatch(args)
-        elif args.command == "compare":
-            result = compare.dispatch(args)
+            result = module.control(args)
+        elif module:
+            result = module.dispatch(args)
         else:
+            from apps.cli.commands import dispatch
+
             result = dispatch(args, emit)
         if result is not None:
             emit(result)
