@@ -1,6 +1,7 @@
 """A closed glass flacon with a patterned transmission map in a nonuniform light field."""
 
 from io import BytesIO
+import base64
 import json
 from browser import write_json, require, shot
 from editing import command, inspect, point, save
@@ -130,6 +131,38 @@ def fixture(game, bone, room, lights):
     )
 
 
+def optical_samples(run, reports):
+    """The same physical orientation under two different sets of neighboring radiances."""
+    import numpy as np
+    from PIL import Image
+
+    def sheet(shape, angle):
+        items = [
+            {"material": dict(refraction=1 if angle else 0, emission=[0, 60 + i, 0] if angle else [80 + i, 0, 10])}
+            for i in range(12)
+        ]
+        clear = dict(refraction=1, thickness=1, roughness=0.04, ior=1.5, metallic=0)
+        items[5] = {"material": clear}
+        items[6] = {"material": dict(clear, roughness=0.56)}
+        items[9] = {"material": dict(roughness=0.21, metallic=0.33)}
+        items[10] = {"material": dict(roughness=0.04, metallic=1, mirror=1)}
+        rows = run.op("material.swatches", dict(items=items, shape=shape, angle=angle))["items"]
+        return [base64.b64decode(rows[i]["image"].split(",")[-1]) for i in [5, 6, 9, 10]]
+
+    for shape in ("sphere", "tile"):
+        # Angle 360 uses a separate cache key and the same camera as 0.
+        clear, rough, paint, mirror = sheet(shape, 0)
+        require(sheet(shape, 360) == [clear, rough, paint, mirror], shape + " preview depends on its neighbors")
+        values = []
+        for title, data in (("clear", clear), ("frosted", rough)):
+            (reports / ("glass-" + shape + "-" + title + ".png")).write_bytes(data)
+            values.append(np.asarray(Image.open(BytesIO(data)).convert("RGB"), dtype=np.int16))
+        require(
+            np.count_nonzero(np.max(np.abs(values[0] - values[1]), axis=2) > 20) > 2000,
+            shape + " cannot distinguish frosted glass",
+        )
+
+
 def exercise(page, run, game, reports):
     original = (game.path / MODEL).read_bytes()
     source = game.path / SCENE
@@ -138,6 +171,7 @@ def exercise(page, run, game, reports):
     rays = stage.get("shadowMethod") == "dxr"
     if rays:
         require(stage["refractions"]["enabled"] and stage["transmissiveDraws"] == 3, "missing optical geometry")
+        optical_samples(run, reports)
     page.mouse.click(*point(page, 640, 360))
     page.wait_for_selector(".picked-surface img")
     page.click('[data-action="materials"]')

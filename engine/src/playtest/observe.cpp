@@ -136,9 +136,11 @@ void checkFile(std::string_view file, bool model = false) {
 
 // Decode with the normal scene rules. A duplicated child may keep its
 // existing parent. Use placeholders only while validating the batch.
-void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read) {
-    if (!rows.is_array() || rows.empty() || rows.size() > 64)
-        throw std::invalid_argument("observer needs 1 to 64 visual additions");
+void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read, bool isolated) {
+    // An isolated contact sheet may need a separate optical target behind each of 64 samples.
+    const unsigned limit = isolated ? 128u : 64u;
+    if (!rows.is_array() || rows.empty() || rows.size() > limit)
+        throw std::invalid_argument("observer needs 1 to " + std::to_string(limit) + " visual additions");
     Json setup = {{"name", "preview"}, {"entities", rows}};
     std::set<std::string> anchors;
     for (const auto& row : rows) {
@@ -214,7 +216,7 @@ Json Runtime::observe(const Json& request) {
             World studio;
             studio.media_ = live_->assets;
             studio.sockets_ = live_->socketCache;
-            addVisuals(studio, request.at("additions"), read);
+            addVisuals(studio, request.at("additions"), read, true);
             sample(studio, nullptr);
         } else
             sample(c.world, nullptr);
@@ -359,7 +361,7 @@ Json Runtime::observe(const Json& request) {
         }
     }
     if (request.contains("additions"))
-        addVisuals(world, request.at("additions"), read);
+        addVisuals(world, request.at("additions"), read, isolated);
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
             if (auto* e = world.find(key.get<std::string>()))

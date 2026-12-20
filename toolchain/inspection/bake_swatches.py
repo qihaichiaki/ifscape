@@ -117,6 +117,54 @@ def _encode(mesh):
     return BinaryScene(mesh, materials={"surface": dict(roughness=0.38, anisotropy=0)}).bytes()
 
 
+def optical_target():
+    """One neutral, unlit target with contrasting slanted edges and a pair of color fiducials."""
+    mesh = Mesh("Optical target")
+    mesh.mat = "reference"
+    edge, back, front = 1.135, -2.2, 1.2
+    # Face all walls inward. The camera looks down -Z through the open front.
+    corners = [(-edge, -edge), (edge, -edge), (edge, edge), (-edge, edge)]
+    for i, (x, y) in enumerate(corners):
+        u, v = corners[(i + 1) % 4]
+        mesh.quad((x, y, front), (u, v, front), (u, v, back), (x, y, back), "515867")
+    # The wide neutral wedge reveals absorption. Adjacent fine lines reveal
+    # spatially varying blur and make a thin sheet distinguishable from a solid.
+    # Taper the ends toward the neutral backdrop so the pattern reads
+    # through the material and does not compete with the silhouette.
+    backdrop = "232730"
+
+    def point(x, y):
+        # A slanted swatch held inside a neutral vignette.
+        if abs(y) < edge:
+            y *= max(0.24, 0.89 - x * x) ** 0.5
+        return (x + (0 if abs(x) == edge else 0.16 * y), y, back)
+
+    x = -edge
+    for right, color in [
+        (-0.8, backdrop),
+        (-0.68, "46687a"),
+        (-0.57, "8fd5ee"),
+        (-0.52, "202937"),
+        (-0.38, "a4a6a9"),
+        (-0.2, "e9e4db"),
+        (0.25, "faf7ef"),
+        (0.35, "c2c5c9"),
+        (0.38, "282f3b"),
+        (0.43, "eaebec"),
+        (0.49, "272c37"),
+        (0.58, "d7dce1"),
+        (0.68, "2d3541"),
+        (0.82, "eeaf63"),
+        (edge, backdrop),
+    ]:
+        heights = [-edge, -0.88, -0.49, 0.49, 0.88, edge]
+        for lo, hi in zip(heights, heights[1:]):
+            a, b = [color if abs(y) <= 0.49 else backdrop for y in (lo, hi)]
+            mesh.quad(point(x, lo), point(right, lo), point(right, hi), point(x, hi), color, colors=[a, a, b, b])
+        x = right
+    return BinaryScene(mesh, materials={"reference": dict(unlit=True)}).bytes()
+
+
 def main():
     """python -m toolchain.inspection.bake_swatches NEW_DIRECTORY"""
     import argparse
@@ -126,7 +174,12 @@ def main():
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     args.out.mkdir(parents=True)
-    for name, fn in (("sphere.glb", lathe), ("tile.glb", tile), ("studio.ibl", light_box)):
+    for name, fn in (
+        ("sphere.glb", lathe),
+        ("tile.glb", tile),
+        ("target.glb", optical_target),
+        ("studio.ibl", light_box),
+    ):
         with (args.out / name).open("xb") as stream:
             stream.write(fn())
 
