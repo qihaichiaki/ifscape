@@ -18,9 +18,10 @@ from toolchain.projects.project import ROOT, Problem, write_json
 def register(command):
     cli = command("asset", "Inspect models, unpack GLB, bake image lighting or build a sprite atlas")
     actions = cli.add_subparsers(dest="action", required=True)
-    from . import blender, preflight, retarget, root_motion
+    from . import blender, gait, preflight, retarget, root_motion
 
     blender.register(actions)
+    gait.register(actions)
     preflight.register(actions)
     retarget.register(actions)
     root_motion.register(actions)
@@ -170,6 +171,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "gait":
+        from . import gait
+
+        return gait.dispatch(args)
     if args.action == "root-motion":
         from . import root_motion
 

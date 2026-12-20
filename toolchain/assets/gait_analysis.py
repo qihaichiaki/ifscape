@@ -1,0 +1,196 @@
+"""Offline biped contact estimates. All positions are in model space, with +Y up."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from toolchain.projects.project import Problem
+from .retarget_io import library
+from .retarget_pose import Body
+from .root_motion import FIELD
+
+
+def rounded(x):
+    return round(float(x), 6)
+
+
+def runs(mask):
+    """Circular [start,end) spans. A contact can cross phase zero."""
+    starts = np.flatnonzero(mask & ~np.roll(mask, 1))
+    ends = np.flatnonzero(~mask & np.roll(mask, 1))
+    if not starts.size:
+        return []
+    first = int(ends[0] < starts[0])
+    return [(int(i), int(j if j > i else j + mask.size)) for i, j in zip(starts, np.roll(ends, -first))]
+
+
+def support(mask, clip, foot):
+    # Bridge brief noise at the floor. Never join across a sustained swing.
+    n = mask.size
+    for start, end in runs(~mask):
+        if end - start <= round(n * 0.024):
+            mask[np.arange(start, end) % n] = True
+    windows = sorted(runs(mask), key=lambda pair: pair[0] - pair[1])
+    longest = windows[0][1] - windows[0][0] if windows else 0
+    if not 0.04 * n <= longest <= 0.82 * n:
+        raise Problem(
+            "gait_contact", "No sustained support. Check the foot node, clearance and clip.", clip=clip, foot=foot
+        )
+    if len(windows) > 1 and windows[1][1] - windows[1][0] >= longest * 0.65:
+        raise Problem("gait_contact", "Multiple support intervals. Choose a single stride.", clip=clip, foot=foot)
+    return np.arange(*windows[0])
+
+
+def sample(body, nodes, clip):
+    rig = body.rig
+    duration = rig.length(clip)
+    if duration <= 0:
+        raise Problem("gait", "Expected a positive clip duration.", clip=clip)
+    n = min(4096, max(160, math.ceil(duration * 240)))
+    if (n + 1) * len(body.order) > 1_000_000:
+        raise Problem("gait", "The combined clip length and foot hierarchy are too large.", clip=clip)
+    phase = np.linspace(0, 1, n + 1)
+    local = rig.sample(clip, phase * duration, transform_nodes=set(body.order))
+    frames = body.fk(local, n + 1)
+    pose = np.stack([frames[i].p for i in nodes])
+    points = pose.copy()
+    extras = rig.clips[clip].get("extras")
+    motion = extras.get(FIELD) if isinstance(extras, dict) else None
+    if motion:
+        keys = np.asarray(motion["keys"])
+        if np.abs(keys[:, 3]).max() > 5:
+            raise Problem("gait_direction", "Choose straight locomotion cycles without turning.", clip=clip)
+        x, z, yaw = (np.interp(phase, keys[:, 0], column) for column in keys[:, 1:].T)
+        c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+        px, pz = points[:, :, 0].copy(), points[:, :, 2].copy()
+        points[:, :, 0] = c * px + s * pz + x
+        points[:, :, 2] = c * pz - s * px + z
+        stride = np.array([x[-1], z[-1]])
+    else:
+        stride = (points[:, -1] - points[:, 0]).mean(axis=0)[[0, 2]]
+    # Remove endpoint motion to differentiate across the seam, retaining any
+    # within-stride acceleration from the source or reconstructed trajectory.
+    residual = points - phase[:, None] * np.array([stride[0], 0, stride[1]])
+    seam = np.linalg.norm(residual[:, -1] - residual[:, 0], axis=-1).max()
+    if seam > 0.02:
+        raise Problem(
+            "gait_seam", "Foot positions do not loop. Trim to one continuous cycle.", clip=clip, seam=rounded(seam)
+        )
+    if np.linalg.norm(stride) < 0.02:
+        mode = "support"
+    else:
+        mode = "rootMotion" if motion else "source"
+    return duration, residual[:, :-1], pose[:, :-1], stride, mode, rounded(seam)
+
+
+def cycle(body, nodes, feet, clip, clearance, pace):
+    duration, sample_points, pose, stride, mode, seam = sample(body, nodes, clip)
+    n = sample_points.shape[1]
+    y = sample_points[:, :, 1]
+    xz = sample_points[:, :, [0, 2]]
+    if np.ptp(y, axis=1).min() <= clearance * 1.5:
+        raise Problem("gait_contact", "Both feet must lift. Check the nodes or lower --clearance.", clip=clip)
+    # The minimum alone can contain a single toe penetration. Use a low
+    # percentile per foot and also require low horizontal speed in world space.
+    low = y < np.quantile(y, 0.08, axis=1, keepdims=True) + clearance
+    span = round(n * 0.012)
+    tangent = (np.roll(xz, -span, axis=1) - np.roll(xz, span, axis=1)) * (0.5 * n / span)
+    estimate = -np.median(tangent[low], axis=0)
+    warnings = []
+    if mode == "support":
+        stride = estimate
+        warnings.append("estimatedSpeed")
+    elif mode == "source":
+        if pace == "support":
+            raise Problem(
+                "gait_pace", "Use asset root-motion to separate travel before fitting playback speed.", clip=clip
+            )
+        warnings.append("motionInPose")
+    distance = np.linalg.norm(stride)
+    if distance < 0.02 or not np.isfinite(distance):
+        raise Problem("gait", "Unable to determine a stride direction.", clip=clip)
+    slow = np.linalg.norm(tangent + stride, axis=-1) < max(0.36 * duration, 0.35 * distance)
+    contacts = []
+    direction = stride / distance
+    fits = []
+    for foot, heights, points, local, mask in zip(feet, y, xz, pose[:, :, [0, 2]], low & slow):
+        indices = support(mask, clip, foot)
+        u = indices / n
+        world = points[indices % n] + u[:, None] * stride
+        drift = np.linalg.norm(np.diff(world, axis=0), axis=1).sum()
+        # Fit a constant horizontal correction also for authored trajectories.
+        # This exposes disagreement with the artist's travel distance.
+        t = u - u.mean()
+        planted = (points if mode == "source" else local)[indices % n]
+        fitted = -(t @ (planted - planted.mean(axis=0))) @ direction / (t @ t)
+        fits.append((u, planted, fitted))
+        contacts.append(
+            {
+                "node": foot,
+                "start": rounded(u[0]),
+                "end": rounded((indices[-1] + 1) / n),
+                "seconds": rounded(len(indices) * duration / n),
+                "minY": rounded(heights.min()),
+                "lift": rounded(np.ptp(heights)),
+                "startY": rounded(heights[indices[0]]),
+                "slide": rounded(drift),
+                "supportSpeed": rounded(fitted / duration),
+            }
+        )
+    separation = (contacts[1]["start"] - contacts[0]["start"]) % 1
+    if not 0.25 < separation < 0.75:
+        raise Problem("gait_contact", "Expected alternating foot contacts.", clip=clip, contacts=contacts)
+    if abs(separation - 0.5) > 0.10:
+        warnings.append("unevenTiming")
+    # Equal weight per foot avoids a long or noisy stance dominating its partner.
+    if pace == "support" or mode == "support":
+        distance = sum(fit for _, _, fit in fits) / len(fits)
+        if distance < 0.02 or not np.isfinite(distance):
+            raise Problem("gait_pace", "Unable to fit support velocity. Check the foot tracks.", clip=clip)
+    for contact, (u, planted, _) in zip(contacts, fits):
+        controlled = planted + u[:, None] * (distance * direction)
+        contact["controlledSlide"] = rounded(np.linalg.norm(np.diff(controlled, axis=0), axis=1).sum())
+        if mode == "support":
+            contact["slide"] = contact["controlledSlide"]
+    if max(c["slide"] for c in contacts) > 0.04:
+        warnings.append("contactSlide")
+    return {
+        "clip": clip,
+        "duration": rounded(duration),
+        "samples": n,
+        "speed": rounded(distance / duration),
+        "speedSource": mode if pace == "auto" else "support",
+        "authoredSpeed": None if mode == "support" else rounded(np.linalg.norm(stride) / duration),
+        "stride": rounded(distance),
+        "directionXZ": [rounded(v) for v in direction],
+        "seam": seam,
+        "contacts": contacts,
+        "warnings": warnings,
+    }
+
+
+def analyze(source, feet, clips, idle, clearance, pace):
+    with library(source) as rig:
+        nodes = [rig.node(foot) for foot in feet]
+        if any(node not in rig.active for node in nodes):
+            raise Problem("gait", "Choose foot nodes in the active scene.")
+        body = Body(rig, nodes, None)
+        if idle:
+            _, positions, _, stride, _, _ = sample(body, nodes, idle)
+            if np.linalg.norm(stride) >= 0.02 or np.ptp(positions, axis=1).max() > 0.1:
+                raise Problem("gait_idle", "Choose a stationary idle clip.", clip=idle)
+        rows = sorted((cycle(body, nodes, feet, clip, clearance, pace) for clip in clips), key=lambda row: row["speed"])
+    tracks = [{"clip": idle, "speed": 0}] if idle else []
+    for row in rows:
+        if np.dot(rows[0]["directionXZ"], row["directionXZ"]) < math.cos(math.radians(30)):
+            raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
+        if row["speed"] <= 0 or tracks and row["speed"] <= tracks[-1]["speed"]:
+            raise Problem("gait_speed", "Use clips with distinct speeds.", clip=row["clip"])
+        tracks.append({"clip": row["clip"], "speed": row["speed"], "sync": [c["start"] for c in row["contacts"]]})
+    sync = [0, 0.5]
+    threshold = {"minSpeed": rounded(rows[0]["speed"] * 0.25)} if idle else {}
+    events = [{"phase": p, "name": "step", "tag": node, **threshold} for p, node in zip(sync, feet)]
+    profile = {"sync": sync, "clips": tracks, "events": events}
+    return {"profile": profile, "clips": rows, "clearance": clearance, "pace": pace}
