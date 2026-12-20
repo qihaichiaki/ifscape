@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,42 @@ from toolchain.build import web_sdk
 
 SDK_VERSION = web_sdk.SDK_VERSION
 SDK = web_sdk.SDK
+DXC_HINT = (
+    "Windows 源码构建需要 DXC。请在 Visual Studio Installer 补装含 DXC 的 Windows 10/11 SDK，"
+    "或将 IFSCAPE_DXC 指向本机 x64 版 dxc.exe 的完整路径。"
+)
+
+
+def windows_dxc(env):
+    """Prefer the selected toolchain. Never search the current project for a compiler."""
+    value = env.get("IFSCAPE_DXC", "").strip()
+    if value:
+        file = Path(value.strip('"'))
+        if file.is_absolute() and file.name.casefold() == "dxc.exe" and file.is_file():
+            return file
+        raise RuntimeError(f"IFSCAPE_DXC 无效。{file}。{DXC_HINT}")
+    if env.get("WINDOWSSDKVERBINPATH"):
+        file = Path(env["WINDOWSSDKVERBINPATH"]) / "x64/dxc.exe"
+        if file.is_absolute() and file.is_file():
+            return file
+    if env.get("WINDOWSSDKDIR"):
+        root = Path(env["WINDOWSSDKDIR"]) / "bin"
+        if root.is_absolute():
+            version = env.get("WINDOWSSDKVERSION", "").rstrip("\\/")
+            if re.fullmatch(r"\d+(?:\.\d+){3}", version):
+                file = root / version / "x64/dxc.exe"
+                if file.is_file():
+                    return file
+            versions = [p for p in root.glob("*") if re.fullmatch(r"\d+(?:\.\d+){3}", p.name)]
+            for folder in sorted(versions, key=lambda p: tuple(map(int, p.name.split("."))), reverse=True):
+                file = folder / "x64/dxc.exe"
+                if file.is_file():
+                    return file
+    for directory in env.get("PATH", "").split(os.pathsep):
+        file = Path(directory.strip('"')) / "dxc.exe"
+        if file.is_absolute() and file.is_file():
+            return file
+    raise RuntimeError(DXC_HINT)
 
 
 def vs_root() -> Path | None:
@@ -117,6 +154,10 @@ def environment(platform: str, *, cache: Path | None = None) -> tuple[dict[str, 
     for tool in ["cmake", "ninja"] + (["cl"] if platform == "windows" and sys.platform == "win32" else []):
         if not shutil.which(tool, path=env["PATH"]):
             raise RuntimeError(f"{tool} missing. Install Visual Studio Desktop development with C++ and CMake tools.")
+    if platform == "windows" and sys.platform == "win32":
+        compiler = windows_dxc(env)
+        env["IFSCAPE_DXC"] = str(compiler)
+        flags.append(f"-DIFSCAPE_DXC:FILEPATH={compiler.as_posix()}")
     return env, flags
 
 
@@ -153,6 +194,8 @@ def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target:
         tools.extend((Path(env["EMSDK"]) / "upstream/emscripten/emcc.py", Path(env["EMSDK_PYTHON"])))
     elif sys.platform == "win32":
         tools.append(Path(shutil.which("cl", path=env["PATH"])))
+        dxc = Path(env["IFSCAPE_DXC"])
+        tools.extend((dxc, dxc.with_name("dxcompiler.dll"), dxc.with_name("dxil.dll")))
     fingerprint = hashlib.sha256(json.dumps(
         [[_stamp(p) for p in tools], [env.get(k) for k in variables]]).encode()).hexdigest()
     options = hashlib.sha256(json.dumps(config).encode()).hexdigest()

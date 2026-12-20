@@ -8,7 +8,7 @@ import json
 import os
 import sys
 
-from toolchain.projects.project import TEMPLATES, VERSION, Problem, scratch_dir
+from toolchain.projects.project import TEMPLATES, VERSION, WINDOWS_RENDERERS, Problem, scratch_dir
 
 
 # Preserve command discovery order while avoiding unrelated tool imports on
@@ -173,9 +173,11 @@ def parser(active=None):
                 metavar="N",
                 help="draw up to N preceding ticks for temporal effects before each Windows capture",
             )
-        if name in ("inspect", "benchmark", "screenshot", "test", "study"):
+        if name in ("run", "inspect", "benchmark", "screenshot", "test", "study"):
             sub.add_argument(
-                "--renderer", choices=("auto", "gl33", "gl43"), help="override the Windows renderer for this run"
+                "--renderer",
+                choices=WINDOWS_RENDERERS,
+                help="select the Windows renderer for this run only (d3d12 is opt-in, no automatic fallback)",
             )
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")

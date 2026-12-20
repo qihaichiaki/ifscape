@@ -117,7 +117,8 @@ const totals=rows.map(r=>{
  return [pairs.reduce((a,x)=>a+x[0],0),pairs.every(x=>x[1]!=null)?pairs.reduce((a,x)=>a+x[1],0):null];
 });
 let at=d.worst.sample-1,column=d.validGpuFrames?1:0,selected=null,limit=b.budget?.limitMs||1000/60;
-put('project',data.project+' · '+(d.viewport||[]).join(' × '));put('device',(d.device||'Windows')+'　·　预热 '+b.warmup+' 帧');
+put('project',data.project+' · '+(d.viewport||[]).join(' × '));
+put('device',[d.device||'Windows',d.graphics?.path,'预热 '+b.warmup+' 帧'].filter(Boolean).join('　·　'));
 put('wall',fmt(b.p95Ms));put('median','中位数 '+ms(b.p50Ms));put('gpu',fmt(d.gpu?.p95Ms));
 put('hardware',d.validGpuFrames?'有效 '+d.validGpuFrames+' 帧':'设备未提供时间戳');
 put('logic',fmt(d.update.p95Ms));put('submit','CPU 提交 P95　'+ms(d.cpuSubmit.p95Ms));

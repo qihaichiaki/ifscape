@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from toolchain.build.identity import digest, fingerprint, identify, verify_build
 from toolchain.build.package import sha256
 from toolchain.inspection.compare import differences, pixels
-from toolchain.inspection.replay import compose, lookup, pointer, sample_replay, validate_replay
+from toolchain.inspection.replay import compose, graphics_device, lookup, pointer, sample_replay, validate_replay
 from toolchain.projects.project import Problem, read_object, write_json
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, origins
 from toolchain.sessions.runner import execute, png_size
@@ -286,6 +286,8 @@ def _sample(prepared, *, probe=False):
     """The probe does not draw and only needs initial events plus the fixed-step trace."""
     samples = ["0"] if probe else [",".join(map(str, prepared.ticks))]
     script = dict(prepared.replay, trackAudio=not probe)
+    if probe:
+        script.pop("windowsRenderer", None)
     # start() can post events before StepTrace starts at tick 1.
     selection = SimpleNamespace(
         capture_at=None if probe else samples, snapshot_at=["0", *samples], until=prepared.route["until"]
@@ -732,6 +734,14 @@ def _compare(prepared, index, out, result):
             "selected": baseline,
         }
     against = {k: previous[k] for k in ("engine", "platform", "build")}
+    if previous.get("host") in ("webgl2", "opengl", "d3d12", "windows"):
+        against["host"] = previous["host"]
+    if isinstance(previous.get("device"), dict):
+        against["device"] = {
+            k: v
+            for k, v in previous["device"].items()
+            if k in ("path", "backend", "requested") and isinstance(v, str) and len(v) <= 64
+        }
     against["settings"] = _short(previous["route"].get("settings", []))
     against["fields"] = fields
     # Compare the same occurrence even if it moved outside the saved pictures,
@@ -802,6 +812,7 @@ def _index(args, project, result, prepared, versions, sources):
         "platform": args.platform,
         "dev": args.dev,
         "host": result["host"],
+        "device": graphics_device(shots[0]["state"]) or graphics_device(runtime),
         "size": size,
         "build": fingerprint(versions),
         "route": dict(prepared.route, settings=_short(prepared.route["settings"], 4096)),
@@ -890,6 +901,8 @@ def measure(args, project, binary, prepared):
         out.rename(folder)
     response = {
         "ok": index["ok"],
+        "host": index["host"],
+        "device": index["device"],
         "report": str(folder / "index.json"),
         "page": str(folder / "index.html"),
         "sheet": str(folder / "sheet.png"),

@@ -87,6 +87,14 @@ class LuaPlayerFixture(unittest.TestCase):
 
 
 class LuaPlayerTests(LuaPlayerFixture):
+    def test_native_renderer_choice_is_packaged_data_for_every_prebuilt_profile(self):
+        self.game.game["player"] = {"windowsRenderer": "d3d12"}
+        write_json(self.game.path / "game.json", self.game.game)
+        for profile in players.PROFILES:
+            binary = self.compile(profile=profile)
+            self.assertEqual(read_object(binary / "data/game.json")["player"]["windowsRenderer"], "d3d12")
+        self.compiler.assert_not_called()
+
     def test_all_profiles_use_distinct_programs_and_reuse_unchanged_outputs(self):
         for platform, files in players.PROGRAMS.items():
             for profile in players.PROFILES:

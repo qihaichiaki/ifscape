@@ -14,7 +14,7 @@ import zlib
 
 from toolchain.build.content import sha256
 from toolchain.projects.project import Problem, Project, read_object, scratch_dir, write_json
-from toolchain.inspection.replay import capture_name, needs_render
+from toolchain.inspection.replay import capture_name, graphics_device, needs_render
 
 
 def _native(exe: Path, script: dict, temp: Path, render: bool, timeout: int) -> dict:
@@ -129,6 +129,27 @@ def _store_wave(source: Path, out: Path, mix: dict) -> None:
             shutil.copyfileobj(pcm, target, length=256 * 1024)
 
 
+def _renderer_report(project, platform, script, render, data):
+    if platform == "web" or not render:
+        data["host"] = "webgl2" if platform == "web" else "headless"
+        return
+    device = graphics_device(data.get("final"))
+    if device:
+        data["device"] = device
+    actual = device.get("path")
+    data["host"] = {"gl33": "opengl", "gl43": "opengl", "d3d12": "d3d12"}.get(actual, "windows")
+    configured = project.game.get("player")
+    default = configured.get("windowsRenderer") if isinstance(configured, dict) else None
+    requested = script.get("windowsRenderer", default)
+    if data["ok"] and requested == "d3d12" and actual != "d3d12":
+        raise Problem(
+            "renderer_mismatch",
+            "显式选择了 Direct3D 12，玩家未报告该设备。请使用匹配版本的播放器重新构建，去掉 --no-build 后重试。",
+            requested=requested,
+            device=device,
+        )
+
+
 def execute(project: Project, platform: str, binary: Path, script: dict, out: Path, *,
             timeout: int, render: bool, screenshot: Path | None = None, wav: Path | None = None) -> dict:
     render = render or needs_render(script)
@@ -152,9 +173,9 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
         else:
             data = _native(binary / (project.id + ".exe"), script, temp, render, timeout)
         data["elapsedMs"] = round((time.perf_counter() - start) * 1000, 3)
-        data["host"] = "webgl2" if platform == "web" else ("opengl" if render else "headless")
         if not isinstance(data.get("ok"), bool) or (data["ok"] and not isinstance(data.get("final"), dict)):
             raise Problem("invalid_report", "Expected an engine report with ok and final.")
+        _renderer_report(project, platform, script, render, data)
         captures = data.get("captures", [])
         if not isinstance(captures, list) or not all(isinstance(c, dict) and capture_name(c.get("name")) for c in captures):
             raise Problem("invalid_report", "Invalid captures array.")

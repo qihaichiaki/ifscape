@@ -32,7 +32,19 @@ def hashes(root, folders, *, source=False):
             return sha256(path)
         with open(path, "rb", buffering=0) as file:
             data = file.read()
-        if b"\r" in data and path.suffix.lower() in {".c", ".cpp", ".cxx", ".cc", ".hpp", ".h", ".inl", ".inc", ".cmake"}:
+        if b"\r" in data and path.suffix.lower() in {
+            ".c",
+            ".cpp",
+            ".cxx",
+            ".cc",
+            ".hpp",
+            ".h",
+            ".inl",
+            ".inc",
+            ".cmake",
+            ".hlsl",
+            ".hlsli",
+        }:
             data = data.replace(b"\r\n", b"\n")
         return digest(data)
 

@@ -24,7 +24,10 @@ TARGETS = {
     "art": ("fonts", "numpy"),
 }
 BUILD_HINT = "安装 CMake 3.22 或更高版本和 Ninja，将两者的可执行文件目录加入 PATH 后重新启动若境中心。"
-NATIVE_HINT = "在 Visual Studio Installer 中选择「使用 C++ 的桌面开发」，包含 MSVC x64、Windows SDK 和 CMake 工具。"
+NATIVE_HINT = (
+    "在 Visual Studio Installer 中选择「使用 C++ 的桌面开发」，包含 MSVC x64、"
+    "Windows SDK（Windows 10 或 11，含 DXC）和 CMake 工具。"
+)
 PACKAGE_HINT = "请在新目录完整解压同一版本的工作包，再运行 Ifscape.Cli.exe hub verify。"
 
 
@@ -68,7 +71,13 @@ def _build(platform):
             if not any((folder / name).is_file() for folder in folders):
                 raise RuntimeError(f"Windows SDK 缺少 {name}，请核对 {key}。")
     sdk = env.get("WINDOWSSDKVERSION", "").strip("\\")
-    return [f"MSVC    {compiler}", f"Windows SDK    {sdk}", *lines]
+    dxc = env["IFSCAPE_DXC"]
+    try:
+        result = subprocess.run([dxc, "--version"], env=env, capture_output=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"无法运行 {dxc}。请检查同目录下的 dxcompiler.dll、dxil.dll。{toolchain.DXC_HINT}") from exc
+    version = result.stdout.decode("utf-8", "replace").strip().replace("\n", " ")[:150]
+    return [f"MSVC    {compiler}", f"Windows SDK    {sdk}", f"DXC    {dxc}    {version}", *lines]
 
 
 def _browser():

@@ -13,7 +13,7 @@ from toolchain.assets.irradiance import inspect_field
 from toolchain.assets.instances import inspect_instances
 from toolchain.assets.look import inspect_look
 from toolchain.assets.materials import MAPS, problems as material_problems
-from toolchain.projects.project import Problem, Project, read_object
+from toolchain.projects.project import WINDOWS_RENDERERS, Problem, Project, read_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
 from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
@@ -215,12 +215,11 @@ class Check:
             self.issue("/pixelArt", "expected a boolean")
         self.obj("", game, "config")
         self.fields("/player", self.obj("", game, "player"), flags="fullscreen screenshots")
-        if isinstance(game.get("player"), dict) and game["player"].get("windowsRenderer", "auto") not in (
-            "auto",
-            "gl33",
-            "gl43",
+        if (
+            isinstance(game.get("player"), dict)
+            and game["player"].get("windowsRenderer", "auto") not in WINDOWS_RENDERERS
         ):
-            self.issue("/player/windowsRenderer", "expected auto, gl33 or gl43")
+            self.issue("/player/windowsRenderer", "expected one of " + ", ".join(WINDOWS_RENDERERS))
         if isinstance(game.get("player"), dict) and game["player"].get("windowsTextures", "source") not in (
             "source",
             "bc7",
