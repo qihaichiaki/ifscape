@@ -4,6 +4,7 @@ import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,d
         lens,round,bodyFrame} from './geometry.js';
 import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
+import {MeshWires} from './collision-mesh.js';
 import {Placement} from './placement.js';
 import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
@@ -19,6 +20,7 @@ export class Scene{
     this.app=player.app;
     this.root=$('#scene');
     this.canvas=player.overlay;
+    this.meshWires=new MeshWires(this);
     this.guides=new Guides(this);
     this.placement=new Placement(this);
     this.bind();
@@ -116,14 +118,17 @@ export class Scene{
     }
     return this.pick(point);
   }
-  collisionView(point){
+  async collisionView(point){
     if(this.app.state.dimension!=='3d'||this.drag||this.placement.active)
       throw Error('请在三维场景中完成当前拖动，再查询碰撞层。');
     const player=this.player,{width,height}=this.canvas,canvas=document.createElement('canvas');
     canvas.width=width;canvas.height=height;
-    const g=new Guides(this,canvas),hidden=new Set(this.hidden()),{entities,scene,frame,generation}=player.last;
+    const frozen=player.last;
+    const g=new Guides(this,canvas),hidden=new Set(this.hidden()),{entities,scene,frame,generation}=frozen;
+    const meshes=await this.meshWires.ready(entities,hidden,this.app.state.selectedIds);
+    if(player.last!==frozen)throw Error('等待网格线框期间现场已变化。请暂停后重新获取。');
     g.viewpoint(this.camera());
-    const source={ticks:player.ticks,scene,frame,generation,camera3d:g.camera};
+    const source={ticks:player.ticks,scene,frame,generation,camera3d:g.camera,...meshes};
     if(point!==undefined){
       if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||!inside(point,this.canvas))
         throw Error('需要画面内的设计像素坐标。');

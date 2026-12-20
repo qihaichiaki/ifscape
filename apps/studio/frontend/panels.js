@@ -106,7 +106,7 @@ export class Panels{
   }
   componentLinks(e){
     const s=this.app.state,b=e.body3d;
-    const names={box:'盒',sphere:'球',capsule:'胶囊'};
+    const names={box:'盒',sphere:'球',capsule:'胶囊',mesh:'静态网格'};
     let body='';
     if(s.dimension==='3d'&&!e.body2d){
       const label=s.selectedIds.length>1?'批量调整碰撞':e.parent?'前往根对象调整碰撞':
@@ -154,7 +154,9 @@ export class Panels{
       const global=s.view.space==='world';
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
       const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
-      html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消${e.body3d?'<br>缩放不改变碰撞体，请单独调整物理尺寸。':''}</div><div id="driverHint" class="hint"></div>`);
+      const scaleHint=e.body3d?.shape==='mesh'?'<br>缩放会同时改变网格碰撞面。':
+        e.body3d?'<br>缩放不改变基本体，请单独调整物理尺寸。':'';
+      html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消${scaleHint}</div><div id="driverHint" class="hint"></div>`);
       if(e.light){
         const lamp=e.light;
         html+=group(lamp.cone?'聚光灯':'点光源','sun',
@@ -239,9 +241,10 @@ export class Panels{
       if(e?.body3d){
         const b=e.body3d;
         const hits=(r.contacts||[]).filter(c=>c.a===e.id||c.b===e.id).map(c=>c.a===e.id?c.b:c.a);
-        const dims=b.shape==='sphere'?'Ø '+num(b.size[0]):b.shape==='capsule'?
-          'Ø '+num(b.size[0])+' × '+num(b.size[1]):b.size.map(num).join(' × ');
-        fields.innerHTML+=`<span>${b.sensor?'触发区':'碰撞体'}</span><code>${dims} m</code>`+
+        const dims=b.shape==='mesh'?esc(b.model||e.mesh?.model||'网格'):
+          (b.shape==='sphere'?'Ø '+num(b.size[0]):b.shape==='capsule'?
+          'Ø '+num(b.size[0])+' × '+num(b.size[1]):b.size.map(num).join(' × '))+' m';
+        fields.innerHTML+=`<span>${b.sensor?'触发区':'碰撞体'}</span><code class="wrap">${dims}</code>`+
           `<span>接触</span><code class="wrap">${esc(hits.slice(0,6).join(' · ')||'—')}${hits.length>6?' 等 '+hits.length+' 项':''}</code>`;
       }
       const sub=$('#linkedState',inspector);

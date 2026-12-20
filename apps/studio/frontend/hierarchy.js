@@ -143,7 +143,8 @@ export class Hierarchy{
     if(this.scope==='body3d'&&!e.body3d)return false;
     if(!terms.length)return true;
     const name=[label(e),e.id,e.prefab,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
-      ...(e.body3d?[e.body3d.sensor?'触发区 sensor':'阻挡 solid',e.body3d.shape||'box',e.body3d.type||'static']:[]),
+      ...(e.body3d?[e.body3d.sensor?'触发区 sensor':'阻挡 solid',e.body3d.shape||'box',e.body3d.type||'static',
+        e.body3d.model,e.body3d.shape==='mesh'?'静态网格':'']:[]),
       this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
     return terms.every(k=>name.includes(k));
   }

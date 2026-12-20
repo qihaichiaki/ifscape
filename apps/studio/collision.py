@@ -5,7 +5,7 @@ from math import hypot
 from .document import BODY, body_fields, check_value, entity_path, require
 from .transforms import UNITS, mul, pose, rotation
 
-SHAPES = ("box", "sphere", "capsule")
+SHAPES = ("box", "sphere", "capsule", "mesh")
 UNIT = [[-0.5] * 3, [0.5] * 3]
 
 
@@ -70,13 +70,22 @@ def plan(item, args):
         result = dict(body or {})
         if shape := args.get("fit"):
             fit = item["fit"]
-            require(shape in fit, fit.get("error", "无法贴合。"), "missing_bounds", id=key)
             result["offset"] = [0, 0, 0]
-            if shape == "character":
+            if shape == "mesh":
+                # A surface already occupies its authored position; a box
+                # fit's centre would incorrectly displace the mesh.
+                result.update(shape="mesh", type="static", localOffset=[0, 0, 0])
+                result.pop("model", None)
+            elif shape not in fit:
+                require(False, fit.get("error", "无法贴合。"), "missing_bounds", id=key)
+            elif shape == "character":
                 result.update(fit[shape])
             else:
                 result.update(shape=shape, size=fit[shape], localOffset=fit["localOffset"])
         result.update(args.get("set", {}))
+        primitive = result.get("shape") != "mesh" and "model" not in args.get("set", {})
+        if primitive or result.get("model") == "":
+            result.pop("model", None)
     check_value(path, result, body)
     if result != body:
         return {"path": path, "value": result}
@@ -159,7 +168,8 @@ def listing(session, args):
             "一次只能选择设置、移除或恢复继承。",
         )
         require(
-            "fit" not in args or args["fit"] in (*SHAPES, "character"), "请指定 box、sphere、capsule 或 character。"
+            "fit" not in args or args["fit"] in (*SHAPES, "character"),
+            "请指定 box、sphere、capsule、mesh 或 character。",
         )
         require(isinstance(args.get("set", {}), dict), "set 必须是刚体属性对象。")
     children = {}
@@ -179,20 +189,25 @@ def listing(session, args):
         if only == "sensor" and not sensor or only == "solid" and sensor:
             continue
         model = entity.get("mesh", {}).get("model", "")
+        source = (body.get("model") or model) if body and body.get("shape") == "mesh" else ""
         prefab = entity.get("prefab", "")
         if terms:
             values = {**BODY, **body} if body is not None else {}
             kind = ("sensor 触发区" if sensor else "solid 阻挡") if body is not None else ""
-            text = " ".join([key, model, prefab, kind, values.get("type", ""), values.get("shape", "")]).casefold()
+            text = " ".join(
+                [key, model, source, prefab, kind, values.get("type", ""), values.get("shape", "")]
+            ).casefold()
             if not all(term in text for term in terms):
                 continue
         count += 1
         if not offset < count <= offset + limit:
             continue
-        item = {k: entity[k] for k in ("id", "position", "rotation", "parent", "prefab") if entity.get(k)}
+        item = {k: entity[k] for k in ("id", "position", "rotation", "scale", "parent", "prefab") if entity.get(k)}
         item["body3d"] = body
         if model:
             item["model"] = model
+        if source:
+            item["collisionModel"] = source
         if body is not None:
             item["center"] = center(entity, body)
         if not live:
@@ -205,6 +220,8 @@ def listing(session, args):
                 item["blocked"] = "此对象已有二维刚体。"
             elif body is not None and body.get("shape", "box") not in SHAPES:
                 item["blocked"] = "此形状暂时只能查看。"
+            elif source.startswith("@"):
+                item["blocked"] = "程序生成的碰撞网格请在游戏代码中调整。"
             elif suggest:
                 item["fit"] = fits(entities, key, children, boxes)
         items.append(item)

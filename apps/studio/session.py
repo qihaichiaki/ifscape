@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import inputs
+from . import collision_mesh, inputs
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -32,6 +32,7 @@ READS = {
     "materials",
     "lighting",
     "colliders",
+    "colliders.mesh",
     "resources.scan",
     "sequence.read",
     "input.read",
@@ -517,6 +518,8 @@ class Session:
                 return sequences.read(self, a)
             if op == "input.read":
                 return inputs.read(self, a)
+            if op == "colliders.mesh":
+                return collision_mesh.inspect_mesh(self, a)
             if op == "resources.scan":
                 return resources.scan(self, a)
             if op == "scenes":
