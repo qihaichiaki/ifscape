@@ -76,6 +76,8 @@ s.phase=f.phase
 
 已有原地步行动作或已用下文的 `asset root-motion` 分离根轨迹时，选左右脚各一个接近足底的节点，通常是前脚掌关节。给每种速度选同向、包含左右各一步的完整循环。以下命令适用于下文生成的 `actor.glb`。省略 `--out` 可先检查结果。工具只写新文件。
 
+重名或无名节点可用 `--left "#12" --right "#26"`，序号请从 `asset model 文件.glb --nodes --json` 的 `selector` 读取。左右脚必须指向不同节点。写出的脚步事件 `tag` 沿用命令中的写法，可直接用作 `c.socket` 的关节参数。
+
 ```powershell
 python ifscape.py asset gait assets/actor.glb --left ball_l --right ball_r --idle Idle_Loop --clip Walk_Loop --clip Jog_Fwd_Loop --clip Sprint_Loop --pace support --out assets/gait.motion.json --json
 ```
@@ -158,7 +160,7 @@ python ifscape.py asset root-motion templates/locomotion/assets/models/actor.glb
 python ifscape.py asset preflight assets/actor.glb
 ```
 
-- `--root` 选择唯一的运动根。它应是所有可见网格或蒙皮关节的共同祖先，能写入局部 TRS。原始文件保持只读。已有派生文件须用 `--replace` 提供上一版 SHA-256 才能覆盖。
+- `--root` 用唯一名称或 `"#序号"` 选择运动根。它应是所有可见网格或蒙皮关节的共同祖先，能写入局部 TRS。原始文件保持只读。已有派生文件须用 `--replace` 提供上一版 SHA-256 才能覆盖。
 - 默认处理全部片段。可重复指定 `--clip Walk_Loop --clip Jog_Fwd_Loop`，其他片段原样保留。若已对角色做[动作重定向](retarget.md)，在最终角色上提取。切勿在重复提取时使用已经带轨迹的片段。
 - 默认提取模型坐标 XZ 位移。`--yaw` 另提取绕 +Y 的转角。`--vertical` 把上下运动也从模型转交给玩法，适合[对准攀爬触点](motion_warp3d.md)。俯仰和倾斜留在骨架上。`asset gait`、`asset motion-index` 和平地支撑限制使用平面轨迹，请对走跑片段省略 `--vertical`。
 - 默认 `--origin first` 保留首帧起点。若混合时角色偏离胶囊，检查报告的 `startOffsets`，里面是各片段起点相对绑定姿势的 XZ 偏移，带 `--vertical` 时为 XYZ。`--origin bind` 会在这些轴上把每段动作移回绑定点，保留相对行程。

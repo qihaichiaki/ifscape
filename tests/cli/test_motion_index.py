@@ -8,6 +8,7 @@ import unittest
 
 from tests.cli.test_root_motion import MODEL
 from toolchain.assets import art
+from toolchain.assets.retarget_io import library
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, scratch_dir
 import numpy as np
@@ -86,6 +87,7 @@ class MotionIndex(unittest.TestCase):
             ("feet", {"left": "foot_l", "right": "calf_r"}),
             ("feet", {"left": "foot_l", "right": "foot_r", "maxShift": -1}),
             ("feet", {"left": "foot_l", "right": "foot_r", "lead": 0.5}),
+            ("feet", {"left": "foot_l", "right": "#9999999999999999999999"}),
             ("sampleRate", 9),
             ("left", "ball_r"),
             ("hips", None),
@@ -109,6 +111,20 @@ class MotionIndex(unittest.TestCase):
         report = self.bake(profile, out)
         self.assertEqual(report["feet"], dict(left="foot_l", right="foot_r", lead=0.12, maxShift=0.24))
         self.assertEqual(json.loads(out.read_text(encoding="utf8"))["feet"], report["feet"])
+
+    def test_node_addresses_are_equivalent_and_aliases_do_not_claim_two_slots(self):
+        profile = self.profile()
+        profile["feet"] = dict(left="foot_l", right="foot_r")
+        with library(self.model) as rig:
+            addresses = {k: f"#00{rig.node(k)}" for k in ("ball_l", "ball_r", "pelvis", "foot_l", "foot_r")}
+        named = self.bake(profile)
+        numbered = {**profile, **{k: addresses[profile[k]] for k in ("left", "right", "hips")}}
+        numbered["feet"] = {k: addresses[name] for k, name in profile["feet"].items()}
+        self.assertEqual(self.bake(numbered)["clips"], named["clips"])
+        for key, name in (("right", "ball_l"), ("hips", "foot_l")):
+            with self.subTest(key=key), self.assertRaises(Problem) as error:
+                self.bake({**profile, key: addresses[name]})
+            self.assertIn(error.exception.details["path"], ("/right", "/feet/left"))
 
     def test_bad_stride_has_actionable_contact_evidence(self):
         recipe = self.profile()

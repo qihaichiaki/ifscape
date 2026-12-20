@@ -19,7 +19,7 @@ KEY_LIMIT = 16384
 def register(actions):
     parser = actions.add_parser("root-motion", allow_abbrev=False, help="Separate root displacement from a GLB pose")
     parser.add_argument("source", type=Path, help="Self-contained animated GLB")
-    parser.add_argument("--root", required=True, help="Unique name of the motion root")
+    parser.add_argument("--root", required=True, help="Motion root name or #index")
     parser.add_argument("--clip", action="append", help="Clip to convert, repeat for more (default all clips)")
     parser.add_argument("--yaw", action="store_true", help="Also extract turning around model Y")
     parser.add_argument(

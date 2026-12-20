@@ -149,9 +149,7 @@ def split(writer, rig, body, root, name, yaw, origin, vertical):
 
 def bake(source, staged, node, clips, yaw, origin, vertical=False):
     with library(source) as rig, np.errstate(invalid="raise", over="raise", divide="raise"):
-        if len(rig.names.get(node, [])) != 1:
-            fail("Choose a unique motion root.", node=node)
-        root = rig.node(node)
+        root = rig.node(node, code="root_motion", path="/root")
         if "matrix" in rig.nodes[root]:
             fail("Use TRS on the animated motion root.", node=node)
         if not rig.visible(root):

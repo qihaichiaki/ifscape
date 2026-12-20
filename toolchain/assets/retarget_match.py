@@ -6,6 +6,7 @@ from collections import defaultdict
 import re
 
 from toolchain.projects.project import Problem
+from .model_nodes import indexed
 from .retarget import valid
 
 
@@ -89,7 +90,7 @@ def binding_warnings(job):
     found = candidates(rig, job.root_in)
     if not all(key in found for key in (*LEGS, "pelvis")):
         return []
-    aliases = job.spec.get("map", {})
+    aliases = {rig.node(key): value for key, value in job.spec.get("map", {}).items()}
     animated = {
         (c["target"]["node"], c["target"]["path"]) for name in job.spec["clips"] for c in rig.clips[name]["channels"]
     }
@@ -97,7 +98,7 @@ def binding_warnings(job):
         rig.label(i)
         for k in LEGS
         for i in found[k]
-        if i not in job.map and rig.label(i) not in aliases and (i, "rotation") in animated
+        if i not in job.map and i not in aliases and (i, "rotation") in animated
     ]
     warnings = []
     if missing:
@@ -110,12 +111,7 @@ def binding_warnings(job):
             }
         )
     for i in found["pelvis"]:
-        if (
-            job.pelvis is None
-            and i != job.root_in
-            and (i, "translation") in animated
-            and aliases.get(rig.label(i), i) is not None
-        ):
+        if job.pelvis is None and i != job.root_in and (i, "translation") in animated and aliases.get(i, i) is not None:
             warnings.append(
                 {
                     "code": "retarget_pelvis",
@@ -140,15 +136,35 @@ def unique(rig, roles, key):
     return items[0] if items else None
 
 
+def bindings(src, aliases):
+    result = {}
+    for key, alias in aliases.items():
+        i = src.node(key, path="/map/" + key)
+        valid(i not in result, "/map/" + key, "Map each source node only once, by name or by #index")
+        result[i] = (key, alias)
+    return result
+
+
+def target_root(src, dst, root, overrides):
+    # A glTF index has no identity in another file, even on an apparently
+    # identical skeleton. Only unique, shared names can match implicitly.
+    name = src.label(root)
+    valid(root in overrides or not indexed(name), "/root", "Map an unnamed or ambiguous root explicitly in map")
+    alias = overrides[root][1] if root in overrides else name
+    valid(alias is not None, "/root", "Map the root to the target pelvis")
+    return dst.node(alias, path="/root")
+
+
 def choose_roots(src, dst, explicit, overrides):
     if explicit is not None:
-        return src.node(explicit), dst.node(overrides.get(explicit, explicit))
+        i = src.node(explicit)
+        return i, target_root(src, dst, i, overrides)
     a, b = candidates(src), candidates(dst)
 
     def pair(key):
         i = unique(src, a, key)
-        if i is not None and src.label(i) in overrides:
-            return i, dst.node(overrides[src.label(i)])
+        if i in overrides:
+            return i, dst.node(overrides[i][1])
         return i, unique(dst, b, key)
 
     i, j = pair("pelvis")
@@ -186,6 +202,7 @@ def sample_chain(items, count):
 
 
 def suggest(src, dst, explicit, overrides):
+    overrides = bindings(src, overrides)
     root, target = choose_roots(src, dst, explicit, overrides)
     a, b = candidates(src, root), candidates(dst, target)
     pairs, methods, used = {}, {}, set()
@@ -201,14 +218,21 @@ def suggest(src, dst, explicit, overrides):
                 )
             return
         pairs[i] = j
-        methods[i] = "name" if method != "explicit" and src.label(i) == dst.label(j) else method
+        same_name = not indexed(src.label(i)) and src.label(i) == dst.label(j)
+        methods[i] = "name" if method != "explicit" and same_name else method
         used.add(j)
 
-    add(root, target, "root")
-    for key, value in overrides.items():
-        i, j = src.node(key), dst.node(value)
+    add(root, target, "explicit" if root in overrides else "root")
+    known = {i for items in a.values() for i in items}
+    target_roles = {items[0]: key for key, items in b.items() if len(items) == 1 and key != "spine"}
+    for i, (key, value) in overrides.items():
+        j = dst.node(value)
         valid(src.under(i, root) and dst.under(j, target), "/map/" + key, "Map only descendants of the selected roots")
         add(i, j, "explicit")
+        # An artist can identify an anonymous source ankle or wrist by
+        # pairing it with a named target. Never displace an existing role.
+        if i not in known and j in target_roles and target_roles[j] not in a:
+            a[target_roles[j]] = [i]
     roles = {}
     for key in sorted(a):
         if key == "spine":
@@ -227,14 +251,18 @@ def suggest(src, dst, explicit, overrides):
     count = min(len(x), len(y))
     for i, j in zip(sample_chain(x, count), sample_chain(y, count)):
         add(i, j, "spine")
-    aliases = {src.label(i): dst.label(j) for i, j in pairs.items() if src.label(i) != dst.label(j)}
+    aliases = {
+        src.label(i): dst.label(j)
+        for i, j in pairs.items()
+        if i in overrides or indexed(src.label(i)) or src.label(i) != dst.label(j)
+    }
     for i, node in enumerate(src.nodes):
         key = node.get("name")
-        if not key or "mesh" in node or i in pairs or key not in dst.names or not src.under(i, root):
+        if not key or indexed(key) or "mesh" in node or i in pairs or key not in dst.names or not src.under(i, root):
             continue
         j = dst.node(key)
         if i in x or j in used or "mesh" in dst.nodes[j] or not dst.under(j, target):
-            aliases[key] = None
+            aliases[src.label(i)] = None
     profile = {"root": src.label(root)}
     hips = roles.get("pelvis")
     if hips is not None and hips != root:

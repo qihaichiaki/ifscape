@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 
 import numpy as np
 
@@ -21,19 +20,11 @@ ROLES = [*REQUIRED, "spine", "neck", "left.toe", "right.toe"]
 
 
 def label(rig, node):
-    name = rig.label(node)
-    return name if name and not name.startswith("#") and len(rig.names[name]) == 1 else f"#{node}"
+    return rig.label(node)
 
 
 def joint(rig, key):
-    if re.fullmatch(r"#[0-9]+", key) and len(key) <= 11:
-        i = int(key[1:])
-        if i < len(rig.nodes):
-            return i
-    matching = rig.names.get(key, [])
-    if len(matching) == 1:
-        return matching[0]
-    raise Problem("ragdoll_joint", "Name a unique node or use #index.", node=key, candidates=matching)
+    return rig.node(key, code="ragdoll_joint")
 
 
 def resolve(rig, overrides):
