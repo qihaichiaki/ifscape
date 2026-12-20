@@ -71,6 +71,9 @@ class Plan(unittest.TestCase):
         self.assertNotIn("map", result["profile"])
         self.assertTrue(all(x["method"] == "name" for x in result["pairs"]))
         self.assertEqual(8, len(result["segments"]))
+        right = result["hands"][1]
+        self.assertEqual(right["contactFit"], {"node": "hand_r"})
+        self.assertIn("middle_01_r", right["sourcePoints"])
         self.assertTrue(all(x["moving"] == x["contributing"] for x in result["clips"]))
         selected = self.plan("--clip", "Walk", "--clip", "Jog", "--out", self.profile)
         self.assertEqual(selected["profile"], json.loads(self.profile.read_bytes()))
@@ -81,6 +84,33 @@ class Plan(unittest.TestCase):
         self.assertEqual("retarget_output", error.exception.code)
         self.assertEqual(selected["sha256"], sha256(self.profile))
         self.assertEqual(original, sha256(MODEL))
+
+    def test_hand_mapping_distinguishes_the_wrist_from_the_attachment(self):
+        def edit(doc, zero=False):
+            rename(doc)
+            nodes = doc["nodes"]
+            ids = {item["name"]: i for i, item in enumerate(nodes)}
+            tip = ids["hand.r"]
+            arm = nodes[ids["lowerarm.r"]]
+            ext = len(nodes)
+            arm["children"] = [ext if i == tip else i for i in arm["children"]]
+            nodes.append(dict(name="wrist.r", children=[tip], translation=[0, 0 if zero else 0.23, 0]))
+            nodes[tip].setdefault("children", []).append(ext + 1)
+            nodes.extend([dict(name="handslot.r", children=[ext + 2]), dict(name="item", mesh=0, skin=0)])
+
+        variant(MODEL, self.target, edit)
+        report = self.plan("--clip", "Sword_Attack", target=self.target)
+        row = report["hands"][1]
+        self.assertEqual(row["chain"], ["upperarm_r", "lowerarm_r", "hand_r"])
+        self.assertEqual(row["target"], ["upperarm.r", "lowerarm.r", "hand.r"])
+        self.assertEqual(row["helpers"], ["wrist.r"])
+        self.assertEqual(row["contactFit"], {"node": "wrist.r", "point": "handslot.r"})
+        self.assertNotIn("item", row["targetPoints"])
+        self.assertNotIn("hands", report["profile"])
+        variant(MODEL, self.target, lambda doc: edit(doc, True))
+        right = self.plan("--clip", "Sword_Attack", target=self.target)["hands"][1]
+        self.assertIn("zero length", right["contactIssue"])
+        self.assertNotIn("contactFit", right)
 
     def test_renamed_bones_shorter_spine_and_helper_rotations(self):
         variant(MODEL, self.target, rename)

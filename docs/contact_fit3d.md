@@ -66,6 +66,16 @@ end
 
 在 C++ 中包含 `<ifscape/contact_fit3d.hpp>`。每个角色保存一个 `ContactFit3D fit`，用 `fit.step(c, id, contacts, tuning)` 输入一组 `ContactTarget3D`。将 `fit.shift` 加到视觉根的世界位置，再把 `fit.constraints` 按顺序追加到 `mesh.constraints`。有父级时要把修正后的世界位置变回父级局部坐标。
 
+## 从导入报告选手部节点
+
+[动作配对报告](retarget.md)的 `hands[].contactFit` 给出 `node` 和可选的 `point`。例如 KayKit 骑士的右臂层级为上臂、前臂、腕骨、手、握持槽。烘焙把动作配到 `hand.r`。运行时使用下列输入，肩和肘参与求解，手与握持槽会跟随腕骨。若运行时也选 `hand.r`，腕骨会被当成肘关节，容易造成翻折。此例展示一次求解，逐帧使用时先移除上一步的约束。
+
+```lua
+local grip={node="wrist.r",point="handslot.r",target=worldTarget}
+local fit=c.contactFit3D("knight",{grip},{maxShift=0})
+c.constraint3D("knight",1,fit.constraints[1])
+```
+
 ## 参数和边界
 
 - 最多四个目标。每个 `node` 必须有父节点和祖父节点，两段骨长都非零。不同目标的祖父节点子树不能重叠。可用节点名或 `#索引`。

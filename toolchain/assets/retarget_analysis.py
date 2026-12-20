@@ -9,7 +9,7 @@ from toolchain.projects.project import Problem
 from .retarget import name, valid
 from .retarget_io import library
 from .retarget_match import LEGS, SIDES, suggest
-from .retarget_pose import Transfer, lengths, rotate
+from .retarget_pose import Transfer, chain_indices, lengths, rotate
 
 
 def selection(src, dst, names, prefix):
@@ -161,6 +161,71 @@ def coverage(job, warnings):
     return clips
 
 
+def hands(job, roles):
+    """Same mapped hand for baking, direct shoulder/elbow chain for runtime IK."""
+    src, dst = job.src, job.dst
+
+    def points(rig, node):
+        return [
+            rig.label(i)
+            for i in rig.nodes[node].get("children", [])
+            if "mesh" not in rig.nodes[i] and len(rig.names.get(rig.label(i), [])) == 1
+        ][:8]
+
+    def runtime(row, shoulder, elbow, hand):
+        # contactFit3D rotates the two direct parents of node. Picking a
+        # palm one node too far down makes the solver bend its wrist as an elbow.
+        if dst.parents.get(elbow) != shoulder or not dst.under(hand, elbow):
+            row["contactIssue"] = "Check the shoulder and elbow hierarchy before runtime IK."
+            return
+        tip = hand
+        while dst.parents[tip] != elbow:
+            tip = dst.parents[tip]
+        if np.linalg.norm(job.b[tip].p - job.b[elbow].p) < 1.0e-7:
+            row["contactIssue"] = "The first joint below the elbow has zero length. Check the runtime IK chain."
+            return
+        label = dst.label(tip)
+        if len(dst.names.get(label, [])) != 1:
+            label = f"#{tip}"
+        rule = {"node": label}
+        slots = [
+            key
+            for key in row["targetPoints"]
+            if any("mesh" in dst.nodes[i] for i in dst.nodes[dst.node(key)].get("children", []))
+        ]
+        if len(slots) == 1:
+            rule["point"] = slots[0]
+        elif tip != hand:
+            rule["point"] = dst.label(hand)
+        row["contactFit"] = rule
+
+    result = []
+    for side in SIDES:
+        keys = [side + "." + part for part in ("upperArm", "lowerArm", "hand")]
+        if not all(k in roles for k in keys):
+            continue
+        origin = [roles[k] for k in keys]
+        target = [job.map[i] for i in origin]
+        row = {
+            "side": side,
+            "chain": [src.label(i) for i in origin],
+            "target": [dst.label(i) for i in target],
+            "sourcePoints": points(src, origin[-1]),
+            "targetPoints": points(dst, target[-1]),
+        }
+        helpers = []
+        try:
+            chain_indices(src, dst, job.map, row, helpers)
+        except Problem as exc:
+            row["gripIssue"] = str(exc)
+        else:
+            if helpers:
+                row["helpers"] = helpers
+        runtime(row, *target)
+        result.append(row)
+    return result
+
+
 def analyze(source, target, names, prefix, root, overrides, plant=None, clearance=None):
     with library(source, motion_only=True) as src, library(target) as dst:
         chosen = selection(src, dst, names, prefix)
@@ -201,6 +266,7 @@ def analyze(source, target, names, prefix, root, overrides, plant=None, clearanc
             "profile": profile,
             "warnings": warnings,
             "pairs": pairs,
+            "hands": hands(job, roles),
             "segments": segments,
             "clips": clips,
             "coverage": {"mapped": len(job.map), "unmapped": len(missing), "clips": len(clips)},
