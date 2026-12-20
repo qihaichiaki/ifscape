@@ -166,6 +166,9 @@ class NativeHost:
                     "播放器缺少工作台所需的暂停、回放或画面观察功能。",
                     "unsupported_host",
                 )
+                if "standby" in host["ownerPreview"]:
+                    ready = player.session("standby", ownerPid=os.getpid())
+                    require(ready.get("ok"), "无法进入按需预览。", "unsupported_host", errors=ready.get("errors"))
             return player
         except Problem as error:
             player.close()

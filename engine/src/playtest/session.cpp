@@ -172,9 +172,10 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                                {"gameOnly", "camera2d", "camera3d", "point", "cells", "clearFog", "onlyMotion",
                                 "onlySequence", "inputTrack"}},
                               {"capture", "png"},
-                              {"ownerPreview", allowPreview ? Json::array({"primeInput", "remount", "rgba8",
-                                                                           "entityDelta", "release", "poseTrace"})
-                                                            : Json::array()}};
+                              {"ownerPreview", allowPreview
+                                                   ? Json::array({"primeInput", "remount", "rgba8", "entityDelta",
+                                                                  "release", "poseTrace", "standby"})
+                                                   : Json::array()}};
             if (rt_.live_ && rt_.live_->graphics) {
                 const auto stats = rt_.live_->graphics->stats();
                 if (stats.contains("device") && stats.at("device").value("path", "") == "d3d12") {

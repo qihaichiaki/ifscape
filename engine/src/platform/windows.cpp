@@ -301,6 +301,9 @@ public:
         double last=glfwGetTime();
         double deadline=last;
         Gamepads pads;
+#ifdef IFSCAPE_DEV
+        bool presented = false;
+#endif
         while (!glfwWindowShouldClose(w) && runtime.active()) {
             glfwPollEvents();
 #ifndef IFSCAPE_RELEASE
@@ -325,6 +328,11 @@ public:
                 glfwFocusWindow(w);
                 last = glfwGetTime();
             }
+            if (hidden && presented && live.waitForCommand(runtime)) {
+                last = deadline = glfwGetTime();
+                continue;
+            }
+            presented = true;
 #endif
 #endif
             if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {

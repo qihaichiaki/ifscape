@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import time
 import uuid
@@ -295,7 +296,8 @@ def exercise(exe, reports):
         host = description["host"]
         require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
         require(
-            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta", "release", "poseTrace"}
+            set(host["ownerPreview"])
+            == {"primeInput", "remount", "rgba8", "entityDelta", "release", "poseTrace", "standby"}
             and "point" in host["observe"],
             host,
         )
@@ -305,10 +307,21 @@ def exercise(exe, reports):
             require(not rejected["ok"] and rejected["session"] == first["session"], rejected)
         require(session("hold")["recording"] == first["recording"], "discovery changed inputs")
         write_json(reports / "discovery.json", description)
+        for invalid in (None, -1, 0, True, 4294967296, preview.proc.pid):
+            require(not session("standby", ownerPid=invalid)["ok"], "standby accepted an invalid owner")
+        require(session("standby", ownerPid=os.getpid())["ok"], "could not start on-demand preview")
+        require(not session("standby", ownerPid=os.getpid())["ok"], "replaced the previous preview owner")
+        drawn = session("hold")["final"]["performance"]["renderedFrames"]
+        time.sleep(0.3)
+        require(
+            drawn > 0 and session("hold")["final"]["performance"]["renderedFrames"] == drawn, "idle preview rendered"
+        )
         require(session("primeInput", recording=track)["ok"], "initial controls failed")
         require(not session("remount")["ok"], "remounted an independent input preview")
         require(not session("primeInput", recording=track)["ok"], "reprimed the same scene")
-        preview.send({"op": "step", "frames": 3})
+        for step in range(1, 4):
+            reply = preview.command(dict(studioPlayback=True, steps=[dict(op="step", frames=1)]))
+            require(reply["ok"] and reply["progress"] == dict(frame=step, generation=1) and "final" not in reply, reply)
         frame = session("hold")
         require(
             frame["session"]["generation"] == 1 and frame["final"]["state"]["distance"] == 3,
@@ -321,6 +334,27 @@ def exercise(exe, reports):
         closed = session("release")
         require(closed["ok"] and "final" not in closed, "release inspected a discarded world")
         require(preview.proc.wait(timeout=10) == 0, "preview did not exit cleanly")
+    with (
+        native(exe) as preview,
+        subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ) as owner,
+    ):
+        reply = preview.command(dict(op="session", action="standby", ownerPid=owner.pid))
+        require(reply["ok"], reply)
+        require(preview.command(dict(op="session", action="resume"))["ok"], "hidden resume failed")
+        deadline = time.monotonic() + 5
+        while (
+            not preview.command(dict(op="session", action="status"))["session"]["ticks"] and time.monotonic() < deadline
+        ):
+            time.sleep(0.05)
+        require(
+            preview.command(dict(op="session", action="hold"))["session"]["ticks"] > 0, "hidden preview did not advance"
+        )
+        owner.communicate(timeout=5)
+        require(preview.proc.wait(timeout=5) == 0, "hidden preview outlived its owner")
     with native(exe, record=reports / "recorded.json") as player:
 
         def command(action, *, expect=True, **payload):
@@ -330,6 +364,7 @@ def exercise(exe, reports):
 
         initial = command("status")
         require(command("describe")["host"]["ownerPreview"] == [], "recording host advertised private preview")
+        command("standby", ownerPid=os.getpid(), expect=False)
         command("release", expect=False)
         command("remount", expect=False)
         command("primeInput", expect=False, recording=track)

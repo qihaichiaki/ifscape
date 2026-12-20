@@ -97,6 +97,8 @@ python ifscape.py live PROJECT --dev --close --json
 
 把 `PROJECT` 和坐标换成实际工程及其设计画布上的位置。每次只发一个 `session` 操作。`describe` 只读取状态，`versions` 可省略。双方没有共同版本时请求失败，原现场保持不变。响应 `host.protocol` 为 `ifscape.session`，`host.version` 为协商版本，`host.actions` 和 `host.observe` 分别列出操作与观察选项。`ownerPreview` 供直接拥有该进程的预览工具使用，CLI 仅开放 `actions` 中的操作。
 
+工作台向自己启动的隐藏开发播放器协商 `standby`。首帧之后，暂停观察只在收到请求时绘制。等待期间继续处理窗口消息，启动者退出时回收私有预览。F5 显示游戏窗口后恢复普通玩家循环。单独的 Live 会话和 `--record` 录制不启用这项优化。
+
 Windows 工作台在重载草稿时可复用上次检查的实体快照。仅隐藏开发播放器协商 `entityDelta` 后启用。首次仍读取完整世界，后续逐个比较实际运行值，包含脚本、物理和父级变换引起的变化。缓存只保留一帧，按行和存储容量计不超过 64 MiB。对象不足 256 个、超过 131072 个、ID 集合改变或变化过大时传完整帧。浏览器丢失基线时重新读取同一次检查，不重复执行修改。`state --full`、`inspect` 和反馈仍能读取完整现场。
 
 关闭未显示的私有预览时，`ownerPreview` 中的 `release` 允许启动者省略最后一次世界检查。播放器仍按正常流程停止并报告资源释放结果，启动者等待进程退出。使用 `--record` 录制或已经显示过游戏窗口的播放器不会启用这个操作。
