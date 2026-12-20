@@ -1,4 +1,5 @@
 #include "images.hpp"
+#include "rendering/image_stream.hpp"
 #include "pipeline.hpp"
 #include "ReduceCS.dxil.hpp"
 #include <stb_image.h>
@@ -7,6 +8,50 @@
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
+struct Images::Stream final : ImageStream<Image> {
+    explicit Stream(Images& owner) : ImageStream(owner.assets_), owner(owner) {}
+    Images& owner;
+    bool allocate(Upload& next, bool) override {
+        next.texture = owner.allocate(next.width, next.height, next.mipCount, !next.levels.empty());
+        return true;
+    }
+    void copy(Upload& next, int, int rows, const uint8_t* data, size_t bytes) override {
+        // A camera cut can cancel the plan between two stripes. Keep the
+        // destination and its heap slot alive through this submission.
+        auto& device = owner.d_;
+        device.retire(next.texture);
+        device.copyImage(next.texture->data.Get(), unsigned(next.level), data, bytes, next.row, rows);
+        next.texture->bytes += bytes;
+    }
+    void complete(Upload& next) override {
+        auto& image = *next.texture;
+        owner.d_.barrier(image.data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead,
+                         image.compressed ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : 0);
+        if (!image.compressed && image.levels > 1)
+            owner.mips(image);
+    }
+};
+Images::~Images() = default;
+void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
+    if (!stream_ && !hints.empty())
+        stream_ = std::make_unique<Stream>(*this);
+    if (stream_)
+        stream_->plan(hints, limit, [&](const MediaHint& hint) -> std::string {
+            if (names_.contains({hint.path, hint.repeat}))
+                return {};
+            if (hint.repeat)
+                if (const auto* key = encoded(hint.path)) {
+                    auto found = encoded_.find(*key);
+                    if (found != encoded_.end() && !found->second.expired())
+                        return {};
+                    return std::string(bc7::folder) + *key + ".dds";
+                }
+            return hint.path;
+        });
+}
+bool Images::pump() {
+    return stream_ && stream_->pump(false);
+}
 Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, shader(dxil_ReduceCS))) {
     constexpr uint8_t white[]{255, 255, 255, 255};
     names_[{"", false}] = rgba(1, 1, white);
@@ -46,21 +91,28 @@ void Images::mips(Texture& image) {
     }
     d_.retire(std::move(views));
 }
-Image Images::rgba(int w, int h, const uint8_t* raw) {
-    if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || !raw)
-        throw std::runtime_error("invalid RGBA dimensions");
+Image Images::allocate(int w, int h, int count, bool compressed) {
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+        throw std::runtime_error("invalid image dimensions");
     auto out = std::make_shared<Texture>(d_);
     out->width = w;
     out->height = h;
-    out->levels = int(std::bit_width(unsigned(std::max(w, h))));
-    out->data = d_.texture(ldrFormat, w, h, D3D12_RESOURCE_STATE_COPY_DEST,
-                           out->levels > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
-                           out->levels);
+    out->levels = count;
+    out->compressed = compressed;
+    const auto flags = !compressed && count > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+    out->data =
+        d_.texture(compressed ? DXGI_FORMAT_BC7_UNORM : ldrFormat, w, h, D3D12_RESOURCE_STATE_COPY_DEST, flags, count);
+    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
+    return out;
+}
+Image Images::rgba(int w, int h, const uint8_t* raw) {
+    if (!raw)
+        throw std::runtime_error("empty RGBA image");
+    auto out = allocate(w, h, int(std::bit_width(unsigned(std::max(w, h)))), false);
     copy(*out, 0, raw, size_t(w) * h * 4);
     d_.barrier(out->data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead, 0);
     if (out->levels > 1)
         mips(*out);
-    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
     return out;
 }
 Image Images::decode(const std::string& key, std::span<const uint8_t> data, const ImagePixels& prepared) {
@@ -73,19 +125,33 @@ Image Images::decode(const std::string& key, std::span<const uint8_t> data, cons
         throw std::runtime_error("texture " + key + ": " + stbi_failure_reason());
     return rgba(w, h, pixels.get());
 }
-Image Images::bc7Image(const std::string& key) {
+const std::string* Images::encoded(const std::string& key) {
 #ifndef IFSCAPE_DEV
     if (!index_)
         index_.emplace().load(assets_);
-    const auto* hash = index_->lookup(key);
+    return index_->lookup(key);
+#else
+    (void)key;
+    return nullptr;
+#endif
+}
+Image Images::bc7Image(const std::string& key) {
+    const auto* hash = encoded(key);
     if (!hash)
         return {};
     if (auto known = encoded_[*hash].lock())
         return known;
+    const auto file = std::string(bc7::folder) + *hash + ".dds";
+    if (stream_) {
+        if (auto claimed = stream_->claim(file, true)) {
+            encoded_[*hash] = claimed->texture;
+            return std::move(claimed->texture);
+        }
+    }
     Bytes data;
     std::vector<bc7::Level> levels;
     try {
-        data = assets_.transient(std::string(bc7::folder) + *hash + ".dds", 96 * 1024 * 1024);
+        data = assets_.transient(file, 96 * 1024 * 1024);
         levels = bc7::layout(data);
     } catch (const std::runtime_error& e) {
         index_->failed.insert(*hash);
@@ -93,23 +159,12 @@ Image Images::bc7Image(const std::string& key) {
             index_->error = key + ": " + e.what();
         return {};
     }
-    auto out = std::make_shared<Texture>(d_);
-    out->width = levels.front().width;
-    out->height = levels.front().height;
-    out->levels = int(levels.size());
-    out->compressed = true;
-    out->data = d_.texture(DXGI_FORMAT_BC7_UNORM, out->width, out->height, D3D12_RESOURCE_STATE_COPY_DEST,
-                           D3D12_RESOURCE_FLAG_NONE, out->levels);
+    auto out = allocate(levels.front().width, levels.front().height, int(levels.size()), true);
     for (unsigned i = 0; i < levels.size(); ++i)
         copy(*out, i, data.data() + levels[i].offset, levels[i].size);
     d_.barrier(out->data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead);
-    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
     encoded_[*hash] = out;
     return out;
-#else
-    (void)key;
-    return {};
-#endif
 }
 Image Images::load(const std::string& key, bool material, std::span<const uint8_t> bytes) {
     const Key name{key, material};
@@ -121,12 +176,13 @@ Image Images::load(const std::string& key, bool material, std::span<const uint8_
     if (!out && bytes.data())
         out = decode(key, bytes);
     if (!out) {
+        auto staged = stream_ ? stream_->claim(key, material) : std::nullopt;
         ImagePixels prepared;
         const auto source = assets_.source(key, maxAssetBytes, &prepared);
         auto& link = sources_[source.identity];
         out = link.lock();
         if (!out) {
-            out = decode(key, source.data, prepared);
+            out = staged ? std::move(staged->texture) : decode(key, source.data, prepared);
             link = out;
         }
     }
@@ -152,6 +208,8 @@ void Images::trim(const Assets::Names& keep) {
     std::erase_if(encoded_, [](const auto& item) { return item.second.expired(); });
 }
 void Images::stats(Json& result) const {
+    if (stream_)
+        result["stream"] = stream_->stats();
     std::set<const Texture*> unique;
     size_t bytes{}, saved{}, compressed{}, levels{}, blocks{};
     for (const auto& [key, tex] : names_) {

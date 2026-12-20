@@ -24,6 +24,10 @@ class Images {
     std::map<uint64_t, std::weak_ptr<Texture>> sources_;
     std::map<std::string, std::weak_ptr<Texture>> encoded_;
     std::optional<bc7::Index> index_;
+    struct Stream;
+    std::unique_ptr<Stream> stream_;
+    const std::string* encoded(const std::string&);
+    Image allocate(int w, int h, int count, bool compressed);
     Image load(const std::string&, bool material, std::span<const uint8_t> bytes);
     Image decode(const std::string&, std::span<const uint8_t>, const ImagePixels& prepared = {});
     Image bc7Image(const std::string&);
@@ -34,6 +38,9 @@ class Images {
   public:
     bool pixelArt{};
     Images(Device&, Assets&);
+    ~Images();
+    void prefetch(const std::vector<MediaHint>&, size_t);
+    bool pump();
     Image get(const std::string& key, bool material = false);
     Image map(const ImageSource& src) { return src ? load(src.key, true, src.encoded) : Image{}; }
     QuadSheet sheet(const std::string& key);
