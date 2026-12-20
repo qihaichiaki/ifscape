@@ -264,6 +264,7 @@ class Workbench{
     }
     if(op==='motion')return readMotion(this,args);
     if(op==='focus')return readFocus(this,args);
+    if(op==='moveInView')return this.player.observer.moveInView(args);
     if(op==='input.extract')return extractInput(this,args);
     if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
@@ -286,6 +287,8 @@ class Workbench{
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
     const observer=this.player.observer;
     if(s.dimension==='3d'){
+      const level=btn('tool:moveXZ','moveXZ',withKey('等高拖动','tool:moveXZ')+' · 直接拖动物体，保持世界高度','等高',s.tool==='moveXZ'?'on':'');
+      $('#tools [data-action="tool:scale"]').insertAdjacentHTML('afterend',level);
       $('#viewbar .dim-label').insertAdjacentHTML('beforebegin',btn('lighting','sun','试调镜头、光照和环境','镜头与光照','lighting')+
         btn('sequence','timeline','编辑镜头、光照与海面序列','序列','sequence-link'));
     }
@@ -521,7 +524,11 @@ class Workbench{
     else if(action==='fly')this.player.observer.toggleFlight();
     else if(action==='shortcuts')await showShortcutPanel(this);
     else if(action==='layouts')this.menu('视图',a);
-    else if(action==='tool')this.op('tool',{name:key});
+    else if(action==='tool'){
+      if(key==='moveXZ'&&s.dimension!=='3d')return;
+      if(key==='moveXZ'&&s.view.mode==='game'&&!await this.op('view',{mode:'scene'}))return;
+      this.op('tool',{name:key});
+    }
     else if(action==='arrange')this.player.observer.arrange(key);
     else if(['duplicate','array','scatter','redrawBrush','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
@@ -690,6 +697,7 @@ class Workbench{
       ${this.bindings.holdFly?'<span>按住飞行</span><span>'+show('holdFly')+' 转向，松开退出</span>':''}
       <span>环绕 / 平移</span><span>${show('orbit')} / ${show('pan')}，也可按住 ${show('panKey')} 拖动左键平移。滚轮缩放。</span>
       <span>${toolKeys}</span><span>平移 / 移动 / 旋转 / 缩放</span>
+      <span>等高拖动 · ${show('tool:moveXZ')}</span><span>直接抓住模型拖动，保持世界高度。多选一起移动，Ctrl 按 0.25 米吸附。按 Esc 取消。接近地平线时请换用俯视镜头。</span>
       <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
       <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>

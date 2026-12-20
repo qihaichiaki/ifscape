@@ -81,8 +81,12 @@ export function bounds(scene,entities,ids,preview=null){
   return lo?{lo,hi,center:midpoint(lo,hi),size:sub(hi,lo),approximate}:null;
 }
 
-const translated=(row,delta)=>round(add(row.initial.position,inverseVec(row.parent.axes,delta)));
-export const moveBy=(rows,v)=>rows.map(row=>({id:row.id,position:translated(row,v)}));
+function translated(row,delta,precise=false){
+  const position=add(row.initial.position,inverseVec(row.parent.axes,delta));
+  // Rounding in rotated or scaled parent space can alter world elevation.
+  return precise?position:round(position);
+}
+export const moveBy=(rows,v,precise=false)=>rows.map(row=>({id:row.id,position:translated(row,v,precise)}));
 export function align(rows,reference,axis){
   return rows.map(row=>{
     const delta=[0,0,0];

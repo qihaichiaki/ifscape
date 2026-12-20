@@ -239,8 +239,9 @@ AI 可用 `catalog` 查看条目的 `file`、`source`、`registered`，用 `cata
 1. 在「场景」视口或层级树单击道具，按住 Shift 继续单击可加选或移出。最后加入的对象是主对象。按 F 聚焦，场景工具菜单可切换正视、俯视、右视正交参考。
 2. 按住 Shift 从左往右拖框会加入中心在框内的可见对象，反向拖框会加入所有相交的可见对象。Ctrl + Shift 拖框移出。灯光与探针图标也可选取。每组最多 64 个场景对象。
 3. 点检查器里的「贴放」，再点击台面。系统会暂时排除选中对象及其子树，拾取可见模型表面的世界坐标，把整组包围盒底面中心移到这里。Esc 取消。「落地」只调整高度，使底面落在世界 Y = 0。
-4. 拖动箭头沿单轴移动，拖动彩色小方块沿双轴平面移动。拖动旋转环或黄色中心柄绕整组中心旋转、等比缩放。按住 Ctrl 可按 0.25 世界单位、15°、0.1 倍吸附。检查器支持输入世界偏移，或将所选对象的某一轴原点对齐到主对象。
-5. Ctrl + Z 一次撤销整组操作，Ctrl + Y 重做。Ctrl + S 查看实际源值差异，确认后才写回工程。外部文件有变化时保存会中止并保留草稿。
+4. 按 **T 等高拖动**，直接抓住模型的可见部分拖到画面里的目标位置。无需预先选中。抓住所选对象或其子级会带动整组，保持各自的世界高度和彼此的间距。金色点标记原抓点，绿色点跟随移动，下方连线在所选物体的底面高度显示轨迹。按住 Ctrl 将 X、Z 位移分别吸附到 0.25 米，Esc 取消。视线太接近地平线时会取消拖动，可下俯镜头或切换俯视图。等高移动不会沿斜坡自动贴地。
+5. 按 W 恢复轴柄，拖动箭头沿单轴移动，拖动彩色小方块沿双轴平面移动。拖动旋转环或黄色中心柄绕整组中心旋转、等比缩放。按住 Ctrl 可按 0.25 世界单位、15°、0.1 倍吸附。检查器支持输入世界偏移，或将所选对象的某一轴原点对齐到主对象。
+6. Ctrl + Z 一次撤销整组操作，Ctrl + Y 重做。Ctrl + S 查看实际源值差异，确认后才写回工程。外部文件有变化时保存会中止并保留草稿。
 
 父子同时选中时只改最上层选中对象的局部变换。子对象随父级移动，选择独立对象为主项才可对齐。对齐和贴放使用所选项的开局包围盒，缺失模型边界时按原点估算。贴放保留朝向，不做碰撞消解。非均匀缩放的父级可能引入剪切，旋转工具按父级朝向换算。运行时脚本、动画与物理会改变画面，检查器会提示当前值与草稿不同。脚本生成的对象只读。
 
@@ -427,6 +428,12 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 在 Studio 开启「本机协作」后，`ifscape studio state --session ID --json` 查看修订号与当前选择。`selection` 是主项，`selectedIds` 按加入顺序列出所选项。用 `ifscape studio op --session ID --base N --op select --args "@selection.json" --json` 切换多选。`selection.json` 的内容例如 `{"ids":["cube","ground"]}`。
 
 大场景按需读取可重复传 `--select`。例如 `ifscape studio state --session ID --full --select /revision --select /document/values/entities/cube/position --json`。`state` 和 `document` 会在工作台端选出字段再传输，结果仍放在 `selected` 下，以完整 JSON Pointer 为键。`document` 操作省略路径开头的 `/document`。对象 ID 中的 `~` 写成 `~0`，`/` 写成 `~1`。字段不存在会返回 `missing_field`。
+
+### 按画面构图试算位移
+
+暂停后用 `capture` 查看画面。把同一视图中模型上的一个设计像素从 `from` 拖到 `to`，例如 `studio op --session ID --base N --op moveInView --args '{"view":"scene","from":[542,242],"to":[474,338],"ids":["courier"]}' --json`。可选 `view` 为观察镜头 `scene`（默认）或玩家镜头 `game`，`snap:true` 启用 0.25 米吸附。可附 `scene`、`generation`、`ticks` 锁定现场。
+
+省略 `ids` 只移命中模型。传入 1 到 64 个 ID 会限制起点必须命中其中一项或它的子级，并让整组随动。核对 `result.hit`、实际移动的根列表 `roots`、世界抓点 `anchor`、位移 `delta`、移动后的抓点 `destination` 及其投影 `pixel`。相机几乎平视抓点时返回 `unstable_plane`。试算不改变选择、草稿或修订号。要应用结果，按返回的 `revision` 调用 `edit`，将 `result.changes` 原样传入 `args.changes`，随后复核画面。运行中脚本或物理会改变模型姿态，精确布景宜先停止到开局。
 
 ### 场景和来源
 

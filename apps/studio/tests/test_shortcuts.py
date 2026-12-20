@@ -23,6 +23,16 @@ class Shortcuts(unittest.TestCase):
         self.session = Session(template("2d"))
         self.path = self.home / "userdata/studio/shortcuts.json"
 
+    def test_level_tool_is_scene_specific(self):
+        with self.assertRaises(Problem):
+            request(self.session, "tool", name="moveXZ")
+        self.assertEqual(self.session.tool, "move")
+        scene = Session(template("3d"))
+        self.assertEqual(request(scene, "tool", name="moveXZ")["tool"], "moveXZ")
+        scene.remember()
+        scene.visit(scene.route)
+        self.assertEqual(scene.tool, "moveXZ")
+
     def test_persist_across_games_and_reset_without_editing(self):
         session = self.session
         self.assertEqual(session.state()["shortcuts"], {"v": 1, "bindings": {}, "revision": 0})
