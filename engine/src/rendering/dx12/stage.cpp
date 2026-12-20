@@ -138,10 +138,11 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    if (post_.lens.active())
+    const bool readDepth = post_.lens.active() || scene.state.traceSettings.w > 0;
+    if (readDepth)
         d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
-    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, temporal);
-    if (post_.lens.active())
+    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
+    if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     return passes_ + 1 + int(temporal) + post;
 }

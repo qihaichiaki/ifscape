@@ -32,7 +32,8 @@ void MarkLightsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint light = group.x * 64 + lane;
     if (light < frame.counts.z) {
-        if (overlap(lights[light].origin, group.y))
+        bool medium = group.y == frame.lightGrid.x + frame.lightGrid.y + DepthBands;
+        if (medium ? lights[light].volume.y > 0 : overlap(lights[light].origin, group.y))
             InterlockedOr(bits[lane >> 5], 1u << (lane & 31));
     }
     GroupMemoryBarrierWithGroupSync();

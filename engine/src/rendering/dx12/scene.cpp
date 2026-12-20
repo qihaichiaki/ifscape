@@ -220,7 +220,9 @@ void Scene::environment(const Context& c, Viewport viewport) {
                           Vec4(radiance(lamp.color) * lamp.intensity, cone > 0 ? std::cos(cone) : -2.f),
                           Vec4(axis, std::cos(cone * (1 - lamp.softness))),
                           Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0), Vec4(0), Vec4(0)});
-        if (!lamp.cookie.empty() && lamp.cone > 0) {
+        if (lamp.scatter > 0)
+            state.traceSettings.w += 1;
+        if ((!lamp.cookie.empty() || lamp.scatter > 0) && lamp.cone > 0) {
             auto& light = lights.back();
             Vec3 up(world[1]);
             if (glm::length(glm::cross(axis, up)) < 1e-6f)
@@ -229,7 +231,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
             const float scale = .5f / std::tan(cone);
             light.cookieU = Vec4(right * scale, 0);
             light.cookieV = Vec4(glm::cross(axis, right) * scale, 0);
-            light.volume.w = float(images_.get(lamp.cookie)->id());
+            if (!lamp.cookie.empty())
+                light.volume.w = float(images_.get(lamp.cookie)->id());
         }
         lights.back().cookieU.w =
             lamp.sourceRadius > 0 ? lamp.sourceRadius : env.shadowSoftness * std::min(.1f, .02f * lamp.range);
@@ -334,6 +337,7 @@ Json Scene::stats() const {
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;
     result["probes"] = maps_.size();
+    result["scatteringLights"] = uint(state.traceSettings.w);
     size_t bytes = 0;
     for (const auto& [name, lut] : looks_)
         bytes += lut->bytes();
