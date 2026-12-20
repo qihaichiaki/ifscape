@@ -85,6 +85,7 @@ class Renderer final : public FrameRenderer {
             stage_->scene.trim(keep);
         images_.trim(keep);
     }
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { images_.prefetch(hints, limit); }
     void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
         if (w < 1 || h < 1)
             return;
@@ -108,6 +109,8 @@ class Renderer final : public FrameRenderer {
         calls_ += overlay_.draw(c, color);
         d_.barrier(target_->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d_.mark("canvas");
+        if (continuous && images_.pump())
+            d_.mark("streamUpload");
         frame.finish(finish);
         uploaded_ = d_.lastUpload();
         d_.latest = target_.get();

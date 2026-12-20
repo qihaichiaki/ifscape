@@ -81,6 +81,8 @@ Windows 先准备视点附近场景直接声明的贴图、模型源文件和光
 
 离开准备范围会撤销未用的作业。尚未完成就到达时，播放器在使用点同步补齐所需内容，保持同一画面质量。计数 `partial` 表示用到了分批上传的部分成果。瞬移、超预算、模型解析、内部贴图、外部缓冲、复杂碰撞和首次着色器使用仍可能产生峰值。纯模拟和单帧取景不会专门补画预取帧。
 
+Windows 的 D3D12 和 OpenGL 共用预取队列。D3D12 按[设备的复制布局](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-getcopyablefootprints)写入行，BC7 按整块传输。统计值是有效数据量，不含上传缓冲对齐和等待 GPU 完成的旧资源。用 `tests/regression/prefetch.py --renderer d3d12 --textures source` 或 `--textures bc7` 对照，另指定 `--work`、`--reports` 两个临时目录。
+
 ## 实现与边界
 
 分区索引按最长轴递归划分。候选项以最近观察点为准，活动集合按稳定 ID 顺序提交。Windows 工作线程在准备范围内读取、解析场景和外部预制件，同一来源复用配方。Web 进入时同步处理，打包的 Web 资源仍由虚拟文件系统持有。模拟不按后台作业完成顺序改变结果，准备不及时会在进入时等待。

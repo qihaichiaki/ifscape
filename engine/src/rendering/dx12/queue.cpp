@@ -47,12 +47,27 @@ Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RE
           "allocate texture");
     return result;
 }
-void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* bytes, size_t size) {
+void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* bytes, size_t size, unsigned firstRow,
+                       unsigned rowCount) {
     const auto desc = image->GetDesc();
+    if (level >= desc.MipLevels * desc.DepthOrArraySize)
+        throw std::runtime_error("D3D12 invalid image subresource");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
     UINT64 total{}, rowSize{};
     UINT rows{};
     gpu->GetCopyableFootprints(&desc, level, 1, 0, &layout, &rows, &rowSize, &total);
+    if (rowCount || firstRow) {
+        // CopyTextureRegion addresses texels. The placed footprint has
+        // one row per BC block and a pitch aligned to the device layout.
+        const UINT block = desc.Format == DXGI_FORMAT_BC7_UNORM ? 4 : 1;
+        const UINT height = std::max(1u, desc.Height >> (level % desc.MipLevels));
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !rowCount || firstRow >= height ||
+            rowCount > height - firstRow || firstRow % block || (rowCount % block && firstRow + rowCount != height))
+            throw std::runtime_error("D3D12 invalid image row range");
+        rows = (rowCount + block - 1) / block;
+        layout.Footprint.Height = rows * block;
+        total = size_t(rows - 1) * layout.Footprint.RowPitch + rowSize;
+    }
     if (rowSize * rows * layout.Footprint.Depth != size || !size)
         throw std::runtime_error("D3D12 invalid image payload size");
     auto block = upload(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
@@ -66,7 +81,7 @@ void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* byt
     dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst.pResource = image;
     dst.SubresourceIndex = level;
-    cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    cmd->CopyTextureRegion(&dst, 0, firstRow, 0, &src, nullptr);
 }
 void Frame::reset() {
     retired.clear();
