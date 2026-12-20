@@ -102,8 +102,9 @@ export class Panels{
       ${btn('arrange:surface','focus','选择另一个模型的表面放置','贴放')}
       ${this.isolate(s)}</div>
       ${!many&&s.document.instances?.[s.selection]?.path?
-        '<div class="hint">复制、阵列或移除请先返回实例根。</div>':`<div class="stage-row">${btn('duplicate','duplicate','原位复制所选及子对象 (Ctrl+D)','复制')}
+        '<div class="hint">复制、阵列、散布或移除请先返回实例根。</div>':`<div class="stage-row">${btn('duplicate','duplicate','原位复制所选及子对象 (Ctrl+D)','复制')}
         ${btn('array','layers','阵列复制 (Ctrl+Shift+D)','阵列')}
+        ${btn('scatter','grid','在三维表面绘制散布范围','散布')}
         ${btn('remove','trash','移除所选及子对象 (Delete)','移除')}</div>`}
       <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
       ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;

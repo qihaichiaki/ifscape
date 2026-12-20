@@ -1,0 +1,101 @@
+import {$,$$,btn,esc,num} from './ui.js';
+import {pose} from './geometry.js';
+
+export function surfaces(scene,doc,ids){
+  const selected=new Set(ids),items=[];
+  const area=(model,tr)=>{
+    const box=scene.box({mesh:{model}});
+    if(!box)return 0;
+    const extent=box[1].map((v,i)=>v-box[0][i]);
+    const span=i=>tr.axes.reduce((sum,axis,j)=>sum+Math.abs(axis[i])*extent[j],0);
+    return span(0)*span(2);
+  };
+  for(const [id,e] of Object.entries(doc)){
+    const model=e.mesh?.model;
+    const proxy=e.body3d?.shape==='mesh';
+    const visible=model==='@cube'||/\.(glb|gltf)$/i.test(model||'');
+    if(!visible&&!proxy)continue;
+    let root=id;
+    while(root&&!selected.has(root))root=doc[root]?.parent;
+    if(root||e.body3d?.type&&e.body3d.type!=='static')continue;
+    const score=area(model||e.body3d.model,pose(doc,id));
+    items.push({id,visible,proxy,score});
+  }
+  return items.sort((a,b)=>b.score-a.score);
+}
+
+const field=(name,id,value,params='',required=true)=>
+  `<label>${name}<input type="number" id="brush${id}" value="${value}" step="any" ${params} ${required?'required':''}></label>`;
+const integer=(name,id,value,min,max)=>
+  `<label>${name}<input type="number" id="brush${id}" value="${value}" min="${min}" max="${max}" step="1" required></label>`;
+const span=(name,id,a,b,params,optional=false)=>`<div class="brush-range"><span>${name}</span>
+  ${field('下限',id+'Min',a,params,!optional)}${field('上限',id+'Max',b,params,!optional)}</div>`;
+
+export function form(items,size,ids){
+  const spacing=Math.max(.1,Math.ceil(Math.max(size[0],size[2])*11)/10);
+  return `<aside class="array-form brush-form">
+    <div class="brush-row"><label>目标表面<select id="brushTarget">
+      ${items.map(({id})=>`<option value="${esc(id)}">${esc(id)}</option>`).join('')}</select></label>
+      <label>投影依据<select id="brushSurface"><option value="model">模型</option><option value="collider">网格碰撞体</option></select></label></div>
+    <div class="array-vec">
+      ${field('半径 m','Radius',Math.max(1,num(spacing*2.5)),'min="0.000001"')}
+      ${field('间距 m','Spacing',spacing,'min="0"')}
+      ${integer('目标份数','Count',32,1,1024)}
+    </div>
+    <div class="brush-row"><div class="brush-seed">${integer('随机种子','Seed',1,0,4294967295)}
+      <button id="brushShuffle" title="换一个随机种子">换种</button></div>
+      <label class="brush-toggle"><input type="checkbox" id="brushStrict">必须足量</label></div>
+    <div class="brush-ranges">
+      ${span('坡度 °','Slope',0,40,'min="0" max="90"')}
+      ${span('高度 m','Height','','','placeholder="不限"',true)}
+      ${span('倍率','Scale',.85,1.15,'min="0.001" max="1000"')}
+      ${span('偏航 °','Yaw',0,360,'min="-360" max="360"')}
+    </div>
+    <div class="brush-row"><label>对齐点<select id="brushAnchor"><option value="base">底面中心</option>
+      <option value="pivot">主项原点</option></select></label>${field('抬高 m','Lift',0)}</div>
+    <label class="brush-toggle"><input type="checkbox" id="brushAlign">随坡倾斜</label>
+    <div class="array-origin">原件　<code>${esc(ids.join('、'))}</code></div>
+  </aside>`;
+}
+
+export function controls(items,changed){
+  const element=id=>$('#brush'+id),target=element('Target'),source=element('Surface');
+  const read=id=>element(id).valueAsNumber;
+  const toggle=id=>element(id).checked;
+  const pair=id=>[read(id+'Min'),read(id+'Max')];
+  function select(id){
+    const item=items.find(row=>row.id===id);
+    if(!item)return false;
+    target.value=id;
+    source.options[0].disabled=!item.visible;
+    source.options[1].disabled=!item.proxy;
+    source.value=item.visible?'model':'collider';
+    source.disabled=!item.visible||!item.proxy;
+    return true;
+  }
+  select(items[0].id);
+  $('.brush-form').oninput=e=>{
+    if(e.target===target)select(target.value);
+    changed(e.target===source||e.target===target);
+  };
+  $('#brushShuffle').onclick=()=>{
+    element('Seed').value=crypto.getRandomValues(new Uint32Array(1))[0];changed();
+  };
+  return {
+    select,radius:()=>read('Radius'),
+    copy(ids,strokes){
+      if($$('.brush-form input:invalid').length)throw Error('请检查标红的数值。');
+      const spec={target:target.value,surface:source.value,strokes,radius:read('Radius'),spacing:read('Spacing'),
+        count:read('Count'),seed:read('Seed'),strict:toggle('Strict'),anchor:element('Anchor').value,
+        minSlope:read('SlopeMin'),maxSlope:read('SlopeMax'),scale:pair('Scale'),yaw:pair('Yaw'),
+        lift:read('Lift'),align:toggle('Align')};
+      if(element('HeightMin').value)spec.minHeight=read('HeightMin');
+      if(element('HeightMax').value)spec.maxHeight=read('HeightMax');
+      return {ids,scatter:spec};
+    }
+  };
+}
+
+export function footer(){
+  return btn('dismiss','','取消','取消')+btn('applyBrush','plus','将散布结果加入场景草稿','添加到草稿','primary','disabled');
+}

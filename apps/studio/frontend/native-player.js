@@ -140,8 +140,8 @@ export class NativePlayer extends Player {
     }catch(e){if(!this.app.closed){this.playing=this.panel=false;this.app.error(e);}}
     finally{this.polling=false;}
   }
-  async observe(query){
-    try{return await this.call('observe',{query});}
+  async observe(query,preview=false){
+    try{return await this.call('observe',{query,...(preview?this.frameOptions():{})});}
     catch(error){
       // Let the domain-specific sampler classify malformed requests.
       if(error.info?.code==='player_error'&&(query.onlyMotion||query.onlySequence||query.sequence||query.inputTrack))
@@ -149,8 +149,8 @@ export class NativePlayer extends Player {
       throw error;
     }
   }
-  async draw(query,canvas,crop){
-    const result=await this.observe(query);
+  async draw(query,canvas,crop,{preview=false}={}){
+    const result=await this.observe(query,preview);
     if(!result.ok)throw Error(result.errors.join(' '));
     await paint(canvas,result.image,crop);
     return result;

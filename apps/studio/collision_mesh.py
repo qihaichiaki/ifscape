@@ -57,11 +57,32 @@ def metadata(raw, model):
     return doc, binary
 
 
+def mounted_bytes(session, name, limit):
+    mounted = session.versions["resources"]
+    require(name.startswith("assets/") and name in mounted, "请使用已载入的模型及其缓冲文件。", "missing_resource")
+    path = guard(session.project.path / name)
+    require(path.is_file() and path.resolve() == path, "模型文件已移动或改为链接。", "source_conflict")
+    require(
+        path.stat().st_size <= limit,
+        "网格预览最多读取 96 MiB，JSON 最多 16 MiB。请使用低模代理。",
+        "mesh_preview_limit",
+    )
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    require(
+        len(data) <= limit and digest(data) == mounted[name],
+        "模型或缓冲文件已在外部修改，请检查资源更新。",
+        "source_conflict",
+    )
+    return data
+
+
 class Source:
     def __init__(self, session, model):
         self.session = session
         self.model = model
         self.remaining = MAX_BYTES
+        self.files = {}
         self.doc, self.binary = metadata(self.read(model), model)
         self.views = objects(self.doc, "bufferViews")
         self.buffers = objects(self.doc, "buffers")
@@ -70,23 +91,9 @@ class Source:
         self.cache = {}
 
     def read(self, name):
-        mounted = self.session.versions["resources"]
-        require(name.startswith("assets/") and name in mounted, "请使用已载入的模型及其缓冲文件。", "missing_resource")
-        path = guard(self.session.project.path / name)
-        require(path.is_file() and path.resolve() == path, "模型文件已移动或改为链接。", "source_conflict")
         limit = min(self.remaining, MAX_JSON) if name.lower().endswith(".gltf") else self.remaining
-        require(
-            path.stat().st_size <= limit,
-            "网格预览最多读取 96 MiB，JSON 最多 16 MiB。请使用低模代理。",
-            "mesh_preview_limit",
-        )
-        with path.open("rb") as stream:
-            data = stream.read(limit + 1)
-        require(
-            len(data) <= limit and digest(data) == mounted[name],
-            "模型或缓冲文件已在外部修改，请检查资源更新。",
-            "source_conflict",
-        )
+        data = mounted_bytes(self.session, name, limit)
+        self.files[name] = self.session.versions["resources"][name]
         self.remaining -= len(data)
         return data
 
@@ -248,19 +255,9 @@ class Source:
         return {"total": total, "offset": offset, "sampled": sample and count < total, "triangles": rows}
 
 
-def inspect_mesh(session, args):
-    require(args.keys() <= {"model", "stamp", "offset", "limit", "sample"}, "请检查网格取样字段。")
-    require(args.get("stamp", session.stamp) == session.stamp, "工程资源已更新。", "source_conflict")
-    model = args.get("model")
-    require(isinstance(model, str) and model.lower().endswith((".glb", ".gltf")), "请选择一个 GLB 或 glTF 文件。")
-    offset, limit, sample = args.get("offset", 0), args.get("limit", 256), args.get("sample", False)
-    require(
-        type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 512,
-        "需要非负起点，每页最多 512 个三角形。",
-    )
-    require(type(sample) is bool and (not sample or not offset), "均匀取样时请省略 offset。")
+def read_mesh(model, operation):
     try:
-        result = Source(session, model).page(offset, limit, sample)
+        return operation()
     except (
         KeyError,
         TypeError,
@@ -274,4 +271,18 @@ def inspect_mesh(session, args):
         raise Problem("invalid_collision_mesh", "无法读取碰撞网格，请检查模型格式。", model=model) from e
     except OSError as e:
         raise Problem("source_conflict", "无法访问已载入的模型，请检查资源更新。", model=model) from e
+
+
+def inspect_mesh(session, args):
+    require(args.keys() <= {"model", "stamp", "offset", "limit", "sample"}, "请检查网格取样字段。")
+    require(args.get("stamp", session.stamp) == session.stamp, "工程资源已更新。", "source_conflict")
+    model = args.get("model")
+    require(isinstance(model, str) and model.lower().endswith((".glb", ".gltf")), "请选择一个 GLB 或 glTF 文件。")
+    offset, limit, sample = args.get("offset", 0), args.get("limit", 256), args.get("sample", False)
+    require(
+        type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 512,
+        "需要非负起点，每页最多 512 个三角形。",
+    )
+    require(type(sample) is bool and (not sample or not offset), "均匀取样时请省略 offset。")
+    result = read_mesh(model, lambda: Source(session, model).page(offset, limit, sample))
     return {"revision": session.revision, "stamp": session.stamp, "model": model, **result}
