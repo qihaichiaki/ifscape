@@ -405,7 +405,19 @@ def placements(items, session, used):
         require(
             isinstance(item, dict)
             and set(item)
-            <= {"source", "id", "position", "rotation", "scale", "parent", "parentNode", "size", "light", "motion"},
+            <= {
+                "source",
+                "id",
+                "position",
+                "rotation",
+                "scale",
+                "parent",
+                "parentNode",
+                "size",
+                "light",
+                "motion",
+                "capsules",
+            },
             "放置参数无效。",
         )
         source = item.get("source")
@@ -422,6 +434,13 @@ def placements(items, session, used):
             stem = f"{item['parent']}_{stem}"
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
+        if "capsules" in item:
+            cloth = (entry.get("visual", {}).get("mesh") or {}).get("cloth")
+            require(
+                entry["kind"] == "prefab" and isinstance(cloth, dict) and isinstance(item["capsules"], list),
+                "仅布料预制件支持碰撞胶囊列表。",
+            )
+            row["mesh"] = {"cloth": {"capsules": item["capsules"]}}
         if "light" in item:
             options = item["light"]
             require(

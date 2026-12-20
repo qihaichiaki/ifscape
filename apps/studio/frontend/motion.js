@@ -240,6 +240,8 @@ class Motion extends Trial{
   showSkeleton(){this.guides.skeleton=true;this.syncGuides();}
   chooseBone(index,byIndex=false){
     if(!this.sockets.length)return;
+    const outfit=$('#propTools[open] #outfit[open]',this.panel);
+    if(outfit){outfit.assignBone(index,byIndex);return;}
     this.sockets[this.active]={node:!byIndex&&this.meta.nodes[index][1]||'#'+index,offset:[0,0,0]};
     this.invalidate();this.fields('bones');
   }
