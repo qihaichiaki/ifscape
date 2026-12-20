@@ -46,7 +46,10 @@ double squareDistance(Vec3 point, Vec3 low, Vec3 high) {
 } // namespace
 
 CellIndex::CellIndex(const Json& spec) {
-    fields(spec, {"follow", "loadDistance", "keepDistance", "prepareDistance", "cells"});
+    fields(spec, {"follow", "loadDistance", "keepDistance", "prepareDistance", "prefetchMiB", "cells"});
+    const auto& memory = spec.contains("prefetchMiB") ? spec.at("prefetchMiB") : Json(64);
+    require(memory.is_number_integer() && memory >= 0 && memory <= 512, "prefetchMiB must be an integer from 0 to 512");
+    prefetchBytes = memory.get<size_t>() * 1024 * 1024;
     follow = spec.value("follow", std::string{});
     load = distanceField(spec, "loadDistance", 32.f);
     keep = distanceField(spec, "keepDistance", load + 8.f);

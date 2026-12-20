@@ -24,8 +24,11 @@ def check_partition(check, value, locations):
             check.issue(where + "/" + key, f"unknown partition field {key!r}")
         return True
 
-    if not fields(value, base, {"cells", "follow", "loadDistance", "keepDistance", "prepareDistance"}):
+    if not fields(value, base, {"cells", "follow", "loadDistance", "keepDistance", "prepareDistance", "prefetchMiB"}):
         return
+    memory = value.get("prefetchMiB", 64)
+    if type(memory) is not int or not 0 <= memory <= 512:
+        check.issue(base + "/prefetchMiB", "expected an integer from 0 to 512")
     follow = value.get("follow", "")
     if not isinstance(follow, str) or (follow and follow not in locations):
         check.issue(base + "/follow", "expected the id of a persistent scene entity")
