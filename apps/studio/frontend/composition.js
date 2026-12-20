@@ -32,6 +32,7 @@ export async function compose(app,action){
     return;
   }
   if(!player.native||player.playing||player.stopped)await player.operate('pause');
+  if((action==='array'||action==='scatter')&&!await scene.instances.ready(s.document.values.entities,ids))return;
   if(action==='duplicate'){
     const result=await app.op('compose',{copy:{ids}},s.revision);
     if(result&&!player.failure){

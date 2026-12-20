@@ -625,7 +625,7 @@ class Session:
             if op == "catalog.preview":
                 source = a.get("source")
                 if isinstance(source, str) and source.startswith("assets/") and source.endswith(".instances"):
-                    entry = instance_assets.inspect(self, source)
+                    entry = instance_assets.inspect(self, source, a.get("model"), a.get("lodModel"))
                 else:
                     entry = composition.resolve(self, source)
                 return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}

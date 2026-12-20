@@ -399,6 +399,8 @@ ifscape studio op --session ID --base N --op compose --args "@layout.json" --jso
 
 在资源面板打开「实例组」查看实例数量、簇数、原点范围、显存估算和场景引用。命令行使用 `catalog.preview`，参数如 `{"source":"assets/field.instances"}`。工作台在打开时校验文件版本，位置范围为组内各实例原点的合并边界。
 
+选中实例根后，检查器会显示整组的包围中心和尺寸。按 F 可聚焦整组，落地与贴放也使用整组范围。AI 可向 `catalog.preview` 附加 `model` 和可选的 `lodModel`，例如 `{"source":"assets/field.instances","model":"assets/fir.glb"}`。返回的 `item.box` 处于实例根的局部坐标系，顺序为下界、上界。它把模型包围盒按每个实例的平移、旋转和缩放合并，保守包含远景模型和隐藏节点，未计入风摆。模型缺少可读取的包围盒时返回 `null`。
+
 ### 贴合碰撞体并核对运行现场
 
 `ifscape studio op --session ID --op colliders --json` 列出草稿里的三维碰撞体。支持 `query`、`offset`、`limit` 和 `only`，后者可取 `body`、`sensor`、`solid`、`missing`、`all`。返回的 `body3d` 是实例合并预制体后的已声明属性，缺省值见顶层 `defaults`，没有刚体时为 `null`。

@@ -257,11 +257,13 @@ class SceneCheck(Check):
         return super().has_partition(name)
 
     def reference(self, path, name, prefix="assets/"):
-        if self.pending_instance and name == self.pending_instance and path.endswith("/mesh/instances"):
-            return
         if prefix == "scenes/" and self.scene_index and isinstance(name, str) and name in self.scene_index.cache:
             return
         super().reference(path, name, prefix)
+
+    def instances(self, path, mesh, *, planned=False):
+        proposed = self.pending_instance is not None and mesh.get("instances") == self.pending_instance
+        super().instances(path, mesh, planned=planned or proposed)
 
 
 class Document:

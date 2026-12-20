@@ -82,15 +82,37 @@ export class Panels{
     }
     this.app.op('edit',{path,value,space,label});
   }
+  measurement(s,box){
+    const mesh=s.document.values.entities[s.selection]?.mesh;
+    const entry=s.selectedIds.length===1&&mesh?.instances?this.app.player.observer.instances.get(mesh):null;
+    const xyz=v=>v.map(num).join('　');
+    if(entry?.pending)return '<span>实例组</span><code>正在计算边界…</code>';
+    const detail=entry?.info?`<span>实例组</span><code>${entry.info.count} 个实例 · ${entry.info.clusters} 簇</code>`:'';
+    return detail+`<span>包围中心</span><code>${xyz(box.center)}</code><span>整体尺寸</span><code>${xyz(box.size)}</code>`;
+  }
+  boundHint(box){
+    return box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。';
+  }
+  updateBounds(){
+    // A late measurement must not reset a text field, focus or the undo cursor.
+    const panel=this.roots.get('inspector'),target=$('#groupBounds[data-pending-box]',panel);
+    if(!target)return;
+    const s=this.app.state,observer=this.app.player.observer;
+    const box=bounds(observer,s.document.values.entities,s.selectedIds);
+    if(!box)return;
+    target.innerHTML=this.measurement(s,box);
+    target.toggleAttribute('data-pending-box',box.approximate);
+    $('#groupHint',panel).textContent=this.boundHint(box);
+  }
   arrangement(s,group){
     const ids=s.selectedIds,doc=s.document.values.entities,observer=this.app.player.observer;
     const box=bounds(observer,doc,ids),entries=roots(doc,ids),many=ids.length>1;
-    const xyz=v=>v.map(num).join('　');
     const axis=['X','Y','Z'];
-    let html='';
+    const cluster=doc[s.selection]?.mesh?.instances;
+    let html=many||cluster?`<div class="kv" id="groupBounds" ${box.approximate?'data-pending-box':''}>
+      ${this.measurement(s,box)}</div>`:'';
     if(many){
-      html+=`<div class="kv"><span>包围中心</span><code>${xyz(box.center)}</code><span>整体尺寸</span><code>${xyz(box.size)}</code></div>
-        <div class="stage-caption">世界坐标偏移</div><div class="components stage-offset">
+      html+=`<div class="stage-caption">世界坐标偏移</div><div class="components stage-offset">
           ${axis.map((name,i)=>`<label class="component axis-${i}"><span>${name}</span><input type="number" data-offset="${i}" aria-label="整体偏移 ${name}" value="0" step="any"></label>`).join('')}
           ${btn('arrange:offset','move','应用偏移')}</div>
         <div class="stage-caption">按主对象原点对齐</div><div class="stage-row">
@@ -106,7 +128,7 @@ export class Panels{
         ${btn('array','layers','阵列复制 (Ctrl+Shift+D)','阵列')}
         ${btn('scatter','grid','在三维表面绘制散布范围','散布')}
         ${btn('remove','trash','移除所选及子对象 (Delete)','移除')}</div>`}
-      <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
+      <div class="hint"><span id="groupHint">${this.boundHint(box)}</span>
       ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;
     return group(many?'整体变换':'布景','move',html);
   }

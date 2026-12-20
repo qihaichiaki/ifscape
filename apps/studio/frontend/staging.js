@@ -36,7 +36,7 @@ function treeIndex(scene){
 
 export const hasParts=(scene,id)=>!!treeIndex(scene)?.has(id);
 
-function selectionBounds(scene,entities,ids){
+export function selectionBounds(scene,entities,ids){
   const s=scene.app?.state;
   if(entities!==s?.document?.values.entities&&entities!==scene.player?.last?.entities)return ids;
   const tree=treeIndex(scene);
@@ -63,7 +63,8 @@ export function bounds(scene,entities,ids,preview=null){
   for(const id of ids){
     if(!Object.hasOwn(entities,id))continue;
     const e=entities[id],tr=pose(entities,id,preview),box=scene.box(e);
-    if(e.mesh?.model==='@sphere'){
+    if(e.mesh?.instances&&!box)approximate=true;
+    if(e.mesh?.model==='@sphere'&&!e.mesh.instances){
       const extent=transpose(tr.axes).map(v=>.5*len(v));
       include(add(tr.origin,extent));include(sub(tr.origin,extent));
     }else if(box){
