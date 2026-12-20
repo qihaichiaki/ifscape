@@ -129,16 +129,25 @@ void decode(const Json& value, std::optional<DiffuseGI>& field) {
     }
     if (value.contains("response"))
         decode(value.at("response"), volume.response);
+    if (value.contains("scroll"))
+        decode(value.at("scroll"), volume.scroll);
+    if (value.contains("period"))
+        decode(value.at("period"), volume.period);
     volume.samples();
     field = volume;
 }
 Json encode(const std::optional<DiffuseGI>& field) {
     if (!field)
         return false;
-    return {{"at", encode(field->first)},
-            {"grid", field->grid},
-            {"spacing", encode(field->spacing)},
-            {"response", field->response}};
+    Json result = {{"at", encode(field->first)},
+                   {"grid", field->grid},
+                   {"spacing", encode(field->spacing)},
+                   {"response", field->response}};
+    if (field->scroll != "fixed")
+        result["scroll"] = field->scroll;
+    if (field->period != 1)
+        result["period"] = field->period;
+    return result;
 }
 template<class T> void decode(const Json& value,std::vector<T>& layers)
     requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D> || std::is_same_v<T,MorphWeight3D>) {
@@ -502,6 +511,8 @@ size_t DiffuseGI::samples() const {
     }
     require(count <= limit, "irradiance volume exceeds 8192 samples");
     require(response >= 0 && response <= 2, "expected diffuseGI response in 0..2 seconds");
+    require(scroll == "fixed" || scroll == "xz" || scroll == "xyz", "expected diffuseGI scroll fixed, xz or xyz");
+    require(period >= 1 && period <= 8, "expected diffuseGI period in 1..8 renders");
     return count;
 }
 Vec3 Body3D::displacement(Vec3 rotation) const {

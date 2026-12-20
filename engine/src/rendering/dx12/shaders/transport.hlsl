@@ -28,10 +28,28 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint base = FieldStride*index;
     uint3 size = frame.fieldSize.xyz;
     uint3 cell = uint3(index%size.x,index/size.x%size.y,index/(size.x*size.y));
-    float3 start = frame.fieldOrigin.xyz + cell*frame.fieldSpacing.xyz;
+    // Read the previous grid in its own coordinate system. Never wrap
+    // through a wall when new cells enter at the leading edge.
+    int3 priorCell = int3(cell) + gridShift;
+    bool retained = all(priorCell >= 0) && all(priorCell < int3(size));
+    uint3 source = uint3(priorCell);
+    uint oldBase = FieldStride*(source.x + size.x*(source.y + size.y*source.z));
+    if (refreshPeriod > 1 && retained && (cell.x + 11*cell.y + 13*cell.z) % refreshPeriod != refreshBand) {
+        ByteAddressBuffer history = ResourceDescriptorHeap[frame.fieldSize.w];
+        result.Store(MomentOffset+base+4*lane,history.Load(MomentOffset+oldBase+4*lane));
+        if (lane < 9) result.Store4(base+16*lane,history.Load4(oldBase+16*lane));
+        return;
+    }
+    bool blendHistory = memory > 0 && retained;
+    // Derive both ray origins and stratum indices from integer world
+    // coordinates so they remain invariant when the window moves.
+    int3 lattice = int3(cell) + gridOffset;
+    float3 start = (liveGrid ? gridAnchor : frame.fieldOrigin.xyz) + float3(lattice)*frame.fieldSpacing.xyz;
+    uint3 worldCell = uint3(lattice);
+    uint seed = worldCell.x + size.x*(worldCell.y+size.y*worldCell.z);
     // Adjacent probes visit different strata on a live update. Offline
     // baking integrates the full direction table at the frozen tick.
-    uint pattern = (phase + (index * 2654435761u >> 24)) & phases;
+    uint pattern = (phase + (seed * 2654435761u >> 24)) & phases;
     float3 sh[9] = (float3[9])0;
     float2 moments = 0;
     [loop]
@@ -52,9 +70,9 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         sh[8] += sample.rgb * term.third.x;
     }
     uint address = base+MomentOffset+4*lane;
-    if (memory>0) {
+    if (blendHistory) {
         ByteAddressBuffer history = ResourceDescriptorHeap[frame.fieldSize.w];
-        uint pair = history.Load(address);
+        uint pair = history.Load(oldBase+MomentOffset+4*lane);
         float2 old = float2(pair&65535u,pair>>16)/65535.0;
         // Trust a newly arrived blocker immediately. Reveal lighting
         // more gradually when it moves away from the probe.
@@ -79,9 +97,9 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 9) {
         float3 value = partial[lane][0];
         float3 rate = 0;
-        if (memory>0) {
+        if (blendHistory) {
             ByteAddressBuffer history = ResourceDescriptorHeap[frame.fieldSize.w];
-            float3 average = asfloat(history.Load3(base));
+            float3 average = asfloat(history.Load3(oldBase));
             float3 change = partial[0][0]-average;
             // A dim blue bounce should react when the blue doorway
             // closes, even if a stronger red emitter has not changed.
@@ -90,10 +108,10 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             // The feedback solver carries a fraction of the old light
             // even without temporal filtering. When two successive
             // estimates agree on the direction of change, relax faster.
-            float3 prior = asfloat(uint3(history.Load(base+12),history.Load(base+28),history.Load(base+44)));
+            float3 prior = asfloat(uint3(history.Load(oldBase+12),history.Load(oldBase+28),history.Load(oldBase+44)));
             float3 trend = smoothstep(.002,.025,rate*prior);
             keep *= 1-trend;
-            value = lerp(value,asfloat(history.Load3(base+16*lane)),keep);
+            value = lerp(value,asfloat(history.Load3(oldBase+16*lane)),keep);
             value *= 1 + trend*clamp(change/(.001+partial[0][0])*.65,-.6,.28);
         }
         // Live probes keep their three normalized slopes in SH padding.

@@ -304,6 +304,8 @@ struct DiffuseGI {
     std::array<uint32_t, 3> grid{1, 1, 1};
     Vec3 spacing{1};
     float response = .18f; // seconds for a stable light estimate to forget 90% of its past
+    std::string scroll = "fixed"; // center selected axes (xz or xyz) on the camera target in whole cells
+    int period = 1;               // refresh retained samples in this many renders, new samples immediately
     static constexpr uint32_t limit = 8192;
     size_t samples() const;
 };

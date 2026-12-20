@@ -616,6 +616,11 @@ class Check:
                 value = gi.get("response", 0.18)
                 if not number(value) or not 0 <= value <= 2:
                     self.issue(path + "/response", "expected 0 to 2 seconds")
+                if gi.get("scroll", "fixed") not in ("fixed", "xz", "xyz"):
+                    self.issue(path + "/scroll", "expected fixed, xz or xyz")
+                period = gi.get("period", 1)
+                if type(period) is not int or not 1 <= period <= 8:
+                    self.issue(path + "/period", "expected 1 to 8 renders")
         volume = env.get("irradiance", "")
         if volume != "":
             if (

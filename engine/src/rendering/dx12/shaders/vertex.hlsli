@@ -13,6 +13,12 @@ cbuffer Args : register(b1) {
     uint phase;
     uint phases;
     float memory;
+    int3 gridShift;
+    uint refreshPeriod;
+    int3 gridOffset;
+    uint refreshBand;
+    float3 gridAnchor;
+    uint liveGrid;
 #endif
 };
 

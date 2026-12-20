@@ -56,6 +56,8 @@ python ifscape.py run $p --renderer d3d12
 
 取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。当前实现没有自动重定位或级联网格，布点仍需避开实体内部。
 
+[移动光场](lighting.md#沿街道和地形移动)采用[跟随目标的整格移动](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)。每个格点的射线起点、采样序列和轮换分组都取决于整数世界坐标。当前轮投射时按上一轮的网格原点读取间接反弹，写入新位置对应的缓冲区。距离矩、照度及其变化率一起保留，未重叠的格点不使用旧值。
+
 ## 间接光遮蔽
 
 同时设置 `horizonOcclusion: true` 和正数 `ambientOcclusion` 可以增强墙角、手指和道具接触面的立体感。`occlusionRadius` 以米为单位，建议从角色鞋长到两倍鞋长起调。D3D12 使用 DXR 1.1 的短射线，屏幕外的投影物也能遮蔽间接光。直射光、发光分量、无光照材质、半透明接收面和 UI 保持原值。
