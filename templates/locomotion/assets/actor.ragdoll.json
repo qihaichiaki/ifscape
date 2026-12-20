@@ -1,0 +1,19 @@
+{
+  "frequency": 0.6,
+  "mask": 65535,
+  "bones": [
+    {"node": "pelvis", "end": "spine_02", "radius": 0.13, "mass": 14},
+    {"node": "spine_02", "end": "neck_01", "radius": 0.156, "mass": 17, "limit": 40},
+    {"node": "Head", "end": [0,0.17,0], "radius": 0.108, "mass": 4.8, "limit": 45},
+    {"node": "upperarm_l", "end": "lowerarm_l", "radius": 0.059, "mass": 2.3, "limit": 110},
+    {"node": "lowerarm_l", "end": "hand_l", "radius": 0.055, "mass": 1.7, "joint": "hinge", "axis": [1,0,0], "limit": 150},
+    {"node": "thigh_l", "end": "calf_l", "radius": 0.087, "mass": 7, "limit": 100},
+    {"node": "calf_l", "end": "foot_l", "radius": 0.065, "mass": 4, "joint": "hinge", "axis": [1,0,0], "limit": 150},
+    {"node": "foot_l", "end": [0,0.154,-0.033], "radius": 0.061, "mass": 1.2, "joint": "fixed"},
+    {"node": "upperarm_r", "end": "lowerarm_r", "radius": 0.059, "mass": 2.3, "limit": 110},
+    {"node": "lowerarm_r", "end": "hand_r", "radius": 0.055, "mass": 1.7, "joint": "hinge", "axis": [1,0,0], "limit": 150},
+    {"node": "thigh_r", "end": "calf_r", "radius": 0.087, "mass": 7, "limit": 100},
+    {"node": "calf_r", "end": "foot_r", "radius": 0.065, "mass": 4, "joint": "hinge", "axis": [1,0,0], "limit": 150},
+    {"node": "foot_r", "end": [0,0.154,-0.033], "radius": 0.061, "mass": 1.2, "joint": "fixed"}
+  ]
+}

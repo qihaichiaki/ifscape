@@ -13,6 +13,7 @@
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
 #include <ifscape/reaction3d.hpp>
+#include <ifscape/ragdoll3d.hpp>
 #include <ifscape/contact_fit3d.hpp>
 #include <ifscape/soundbank.hpp>
 #include <ifscape/navigation3d.hpp>

@@ -260,6 +260,9 @@ struct Entity : Transform {
     std::optional<Light3D> light;
     std::optional<Probe3D> probe;
     uint64_t instance = 0; // assigned by World, read-only and not serialized
+    // Optional lifetime dependency for runtime-created independent roots,
+    // e.g. skeletal rigid bodies. Does not inherit a transform.
+    uint64_t ownerInstance = 0;
 };
 struct Camera2D {
     Vec2 center{640,360};
@@ -745,6 +748,7 @@ private:
     friend class AnimationGraph3D;
     friend class MotionMatching3D;
     friend struct Reaction3D;
+    friend class Ragdoll3D;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };
