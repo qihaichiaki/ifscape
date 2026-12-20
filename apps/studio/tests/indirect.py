@@ -11,6 +11,7 @@ from fixtures import build_player
 import studio_reflections
 import studio_caustics
 import studio_follow
+import studio_probes
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
@@ -82,6 +83,8 @@ def fixture(work, reports, jobs, renderer):
         ]
     )
     measure(args, game, binary, plan(args, game))
+    if renderer != "gl43":
+        studio_probes.prepare(game, binary)
     add_points(game, work)
     studio_reflections.prepare(game, work)
     studio_caustics.prepare(game, work)
@@ -385,6 +388,7 @@ def main():
             dynamic(page, run, game, reports, rays=rays)
             if rays:
                 studio_follow.exercise(page, run, reports)
+                studio_probes.exercise(page, run, reports)
             points(page, run, game, reports, rays=rays)
             studio_reflections.exercise(page, run, game, reports, method="dxr" if rays else "screen")
             if rays:

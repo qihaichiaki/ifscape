@@ -63,9 +63,9 @@ async function fitField(scene,frame,options,current){
 export async function sampleField(scene,args){
   const {app,player}=scene,s=app.state,frame=player.last;
   checkStaging(scene,args);
-  const {view='game',environment:patch={},image=false,fit}=args;
-  if(!permitted(args,['view','environment','fit','image','scene','ticks','generation'])||
-      !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean')
+  const {view='game',environment:patch={},image=false,lightingLayout=false,fit}=args;
+  if(!permitted(args,['view','environment','fit','image','lightingLayout','scene','ticks','generation'])||
+      !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean'||typeof lightingLayout!=='boolean')
     fail('请选择 game 或 scene 视图，仅传入间接光或日光焦散参数。');
   const environment={...patch};
   let fitted;
@@ -87,7 +87,8 @@ export async function sampleField(scene,args){
     if(n!==undefined&&(!Number.isFinite(n)||n<0||n>max))fail(key+' 需要 0 到 '+max+' 之间的数值。');
   }
   const camera3d=view==='game'?frame.camera3d:scene.camera(),hidden=view==='game'?[]:scene.hidden();
-  const reply=await player.observe({op:'observe',camera3d,hidden,environment,image,lightingStats:true});
+  const reply=await player.observe({op:'observe',camera3d,hidden,environment,image,lightingStats:true,
+    ...lightingLayout&&{lightingLayout:true}});
   checkStaging(scene,args);
   if(frame!==player.last||s.revision!==app.state.revision)invalid('画面已更新，请重新取样。','stale_revision');
   if(!reply.ok)fail(reply.errors?.join(' ')||'光场试调失败。');
@@ -103,13 +104,21 @@ export async function sampleField(scene,args){
 export function liveInfo({at,spacing,grid}){
   return {live:true,origin:at,spacing,grid,points:grid[0]*grid[1]*grid[2]};
 }
-export function livePoints(info){
+export function livePoints(info,adjustments){
   const {origin,grid:[nx,ny],spacing}=info;
-  return Array.from({length:info.points},(_,index)=>{
+  const samples=Array.from({length:info.points},(_,index)=>{
     const cell=[index%nx,Math.floor(index/nx)%ny,Math.floor(index/(nx*ny))];
     const position=cell.map((n,i)=>origin[i]+spacing[i]*n);
     return {index,position,color:'#39ae9c'};
   });
+  for(const [index,dx,dy,dz,inactive] of adjustments||[]){
+    const p=samples[index],offset=[dx,dy,dz];
+    if(!Number.isInteger(index)||!p||!triple(offset)||typeof inactive!=='boolean')fail('实时光场点位无效，请重新取样。');
+    p.nominal=p.position;p.offset=offset;p.inactive=inactive;
+    p.position=p.nominal.map((v,i)=>v+offset[i]);
+    p.relocated=!inactive&&offset.some(v=>v!==0);
+  }
+  return samples;
 }
 const recenter=(volume,center)=>{
   const {grid,spacing}=volume;
@@ -239,7 +248,7 @@ export class LiveControls{
     if(!this.moving)return;
     const track=$('#liveTracking');
     track.textContent=data?.live&&triple(data.offset)?
-      `当前首点　${data.origin.map(num).join('　')} m\n相对基准　${data.offset.join('　')} 格`:
+      `网格原点　${data.origin.map(num).join('　')} m\n相对基准　${data.offset.join('　')} 格`:
       '尚未启用实时采样，显示基准位置。';
   }
   status(data){

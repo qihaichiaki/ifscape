@@ -181,6 +181,8 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 #fieldExtent{border-top:1px solid var(--hair);padding-top:6px}
 #fieldMap{width:100%;display:block;cursor:crosshair;margin:6px 0;outline-offset:2px}
 #fieldMap:focus-visible{outline:1px solid var(--mint)}
+#fieldChecks button{background:#28363e;color:#88f3ef;flex:1}
+#fieldChecks [data-probe=inactive]{color:#ff9a91}
 #liveField{margin-bottom:6px;padding:2px 8px;background:#17272c;border-radius:5px}
 #liveField .field-controls{margin:4px 0}
 #liveField button{background:#2b393f}
@@ -193,7 +195,7 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 #liveField #liveResponse input{width:64px}
 #liveResponse span{color:var(--muted);font-size:11px}
 #liveCost{font-size:11px;line-height:1.6;color:var(--mint);margin:4px 0}
-#fieldBaked{justify-content:flex-start}
+#fieldBaked,#fieldAudit{justify-content:flex-start}
 .plane-editor{margin-top:10px;border-top:1px solid var(--hair);padding-top:5px}
 .plane-editor summary{cursor:pointer;line-height:28px;color:#cfd7e3;font-weight:600}
 #planeStatus{float:right;color:var(--mint);padding-right:3px;font-weight:400}

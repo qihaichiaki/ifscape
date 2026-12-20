@@ -435,6 +435,7 @@ export class Lighting extends Trial{
       this.lastReference=identity;
       return;
     }
+    if(canvas===this.after&&this.field?.auditing)request={...request,lightingLayout:true};
     const result=await super.render(request,canvas);
     if(canvas!==this.after||!this.desk.isConnected)return result;
     if(!this.again||this.playClock)this.grade?.read();

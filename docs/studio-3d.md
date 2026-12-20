@@ -554,11 +554,13 @@ python ifscape.py studio op --session ID --op pixel --args '{"point":[384,168],"
    - 多选地面与天花板，或选择包含墙体的预制件，再打开试调。点「房间内部」，工作台沿世界坐标轴划分选区包围盒，将点放在每格中央。
    - 只选地板时点「地板上方」，第一层放在选区最高点上方半个垂直间距处。两种操作都保留每轴点数。包围盒可能包含实心部分，须在分层图上核对。
    - 房间内默认「固定世界」。沿街行走可选「水平 XZ」，爬山或飞行可选「三轴 XYZ」。选中的轴让网格中心跟随镜头目标整格移动。按选区分格或沿用烘焙范围仅确定基准和间距，跟随与轮换设置保持不变。
-   - 试调窗口按住 Shift 拖动平移镜头。查看「当前首点」与「相对基准」，分层图里的同一序号会随网格改变世界位置。镜头目标应靠近需要间接光的区域。过肩镜头若把目标放到远方，光场也会离开角色。
+   - 试调窗口按住 Shift 拖动平移镜头。查看「网格原点」与「相对基准」，分层图里的同一序号会随网格改变世界位置。镜头目标应靠近需要间接光的区域。过肩镜头若把目标放到远方，光场也会离开角色。
 2. 可选用[烘焙命令](lighting.md)将间接光写入工程内的 `assets/*.irradiance`。刷新资源后，点选文件，或在试调窗选择「烘焙文件」。用「沿用烘焙范围」把实时光场对齐到同一网格。静态几何、材质或灯光变化后需要重新烘焙。
 3. 勾选「只对比间接光」。左侧保留原有环境漫反射，右侧试用当前光场。启用 DXR 实时光场并选择烘焙文件后，可勾选「左侧使用烘焙文件」。两侧保持相同的取景和调色。混合为 0 时恢复原有漫反射，强度用于调节反弹光能。法线偏移按最短格距的比例计算，面板显示对应米数。
 4. 「查看范围」临时切到斜视全景。调节高度层，在俯视图单击或用方向键选点，核对世界位置。实时点用青色标出位置。烘焙点还可读线性平均入射光 RGB 和可视距离。距离最大值为格对角的 1.25 倍。最近值小于最短格距的 5% 时橙框提示临近表面，可据此核对穿墙漏光。俯视图保留本层全部点，密集层在三维画面里抽样显示。
-5. 点「还原取景」返回之前的镜头和对比状态。试调默认仅写光照，写入镜头需要额外勾选。点「应用到草稿」后可整组撤销，保存不会改写烘焙文件。
+5. 烘焙光场直接读取偏移与失效点。实时光场另勾选「检查偏移与失效点」，暂停画面时才会从显卡读取布局。青环表示采样位置有偏移，红叉表示失效且不参与间接光。点「下一个」可跨层跳转，也可 Ctrl + 单击视口中的标记。多个点重叠时取靠近镜头的点。分层图保留规则格号，三维视图用青线连接原格点与实际位置。
+   - 遮挡检测有距离限制。厚实墙体内部的点可能没有任何标记，仍需结合实体几何核对。失效点集中时先调整间距和基准坐标，再重新烘焙。
+6. 点「还原取景」返回之前的镜头和对比状态。试调默认仅写光照，写入镜头需要额外勾选。点「应用到草稿」后可整组撤销，保存不会改写烘焙文件。
 
 试调画面使用首帧的两轮追踪。「每点更新」设为每 4 次时，稳定画面每次约更新四分之一的格点，每个更新点追踪 256 条主射线。新点立即采光，因此快速移动时的成本会高于面板所示平均值。网格完全移出上次范围时需重新追踪两轮。响应时间可设为 0 到 2 秒，默认 0.18 秒。按 F5 在连续画面里检查光照变化的滞后与闪烁，或用 `study --history 16` 观察收敛后的画面。详见[沿街道和地形移动](lighting.md#沿街道和地形移动)。
 
@@ -1037,7 +1039,9 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
 
 打开点光源 `/entities/lantern/light/shadows` 后，D3D12 可用 `/entities/lantern/light/sourceRadius` 设置灯面半径，单位为米。GL 可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，GL 下的 `runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 分别反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。D3D12 的实际投影方法见 `runtime.shadowMethod`。`shadowLights` 为本帧局部投影灯数，`pointShadows` 为其中的点光数。
 
-传 `{"only":"irradiance","query":"双室"}` 可查场景可用的光场和采样网格。传 `{"only":"irradiance","file":"assets/双室.irradiance","layer":1,"offset":0,"limit":24}` 可查看第二个 Y 层。省略 `layer` 可跨层查询，采样点按 X 最快、再 Y、最后 Z 排列。`items` 中的 `index`、`cell` 从 0 开始，`position` 为世界坐标，`rgb`、`near`、`distance` 分别为线性平均入射光、最近和平均可视距离。单次默认返回 24 点，最多 8192 点。若磁盘版本不同于当前挂载内容，请先核对资源更新。
+传 `{"only":"irradiance","query":"双室"}` 可查场景可用的光场和采样网格。传 `{"only":"irradiance","file":"assets/双室.irradiance","layer":1,"offset":0,"limit":24}` 可查看第二个 Y 层。省略 `layer` 可跨层查询，采样点按 X 最快、再 Y、最后 Z 排列。可加 `"status":"relocated"` 或 `"status":"inactive"` 先筛选偏移或失效点，再在匹配项里分页。单次默认返回 24 点，最多 8192 点。若磁盘版本不同于当前挂载内容，请先核对资源更新。
+
+`items` 中的 `index`、`cell` 从 0 开始。`nominal` 为规则格点，`position` 为加上该点 `offset` 之后的实际位置，均采用世界坐标米。`inactive:true` 的点不参与照明。有效点的 `rgb`、`near`、`distance` 分别为线性平均入射光、最近和平均可视距离。
 
 在灯光试调面板悬停渲染统计可查看当前播放器的灯光预算。D3D12 的 `runtime.clusters.method` 为逐灯遍历 `direct` 或三轴分区 `axes`。`runtime.lights`、`scatteringLights`、`probes` 给出局部灯、参与散射的灯和已加载光照图数。GL 的 `method` 为 `compute` 或 `texture`。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md#衡量每一盏灯的代价)。
 
@@ -1074,5 +1078,6 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
 - 比较 `result.png`，另取 `diffuseGI:false` 查看已配置的烘焙结果，或传 `irradianceBlend:0` 看原环境漫反射。每次请求从当前运行状态独立试算。省略 `image` 返回诊断和改动列表。
 - 可直接传 `{"fit":{"ids":["floor","ceiling"],"mode":"room"},"image":true}` 按世界包围盒布点，或传 `{"fit":{"ids":["floor"],"mode":"floor","height":3}}` 覆盖地板上方三米。`fit.grid` 优先，其次沿用实时网格或烘焙文件的点数，均无时为 `[8,3,8]`。`fit` 与 `environment.diffuseGI` 互斥。检查 `result.diffuseGI` 和 `result.fit.approximate` 确认网格和边界精度。
 - `fit` 和 `environment.diffuseGI` 都支持 `scroll` 与 `period`。例如 `{"fit":{"ids":["road"],"mode":"floor","scroll":"xz","period":4}}`。省略时按选区分格沿用原设置。跟随可选 `fixed`、`xz` 或 `xyz`，轮换周期是 1～8 的整数。
-- 从 `result.lighting.irradiance` 读取试调的 `enabled`、`live`、`samples`、`history`、`rays` 和 `gpuBytes`。`origin` 为实际首点，`offset` 是相对 `at` 的累计格数。后端未提供的字段会省略。需要保留时，将非空 `result.changes` 交给同一版本的 `edit`。另查 `lighting` 返回的 `runtime.irradiance`，用 `shift`、`retained` 和 `updated` 核对最近移动格数、重叠点数与本次采光点数。单帧试调会重新建场，不能据此估算稳定运行时的实际更新量。
+- 从 `result.lighting.irradiance` 读取试调的 `enabled`、`live`、`samples`、`history`、`rays` 和 `gpuBytes`。`origin` 为当前网格原点，`offset` 是相对 `at` 的累计格数。后端未提供的字段会省略。需要保留时，将非空 `result.changes` 交给同一版本的 `edit`。另查 `lighting` 返回的 `runtime.irradiance`，用 `shift`、`retained` 和 `updated` 核对最近移动格数、重叠点数与本次采光点数。单帧试调会重新建场，不能据此估算稳定运行时的实际更新量。
+- 显式传 `"lightingLayout":true` 可从显卡读取当前 DXR 实时光场的 `relocated`、`inactive` 数量和稀疏 `adjustments`。每行 `[index,dx,dy,dz,inactive]` 只记录偏移或失效点。序号以本帧 `origin` 为起点，X 最快，再 Y、最后 Z。先用 `origin + cell × spacing` 求格点坐标，再叠加 `[dx,dy,dz]` 米得到采样位置。
 - `/environment/diffuseGI` 接受完整网格对象或 `false`。烘焙文件由 `/environment/irradiance` 指定，空路径停用文件。两种光场共用 `irradianceBlend`、`irradianceIntensity` 和 `irradianceBias`。

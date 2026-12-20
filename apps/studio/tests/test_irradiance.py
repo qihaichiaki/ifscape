@@ -6,7 +6,7 @@ import unittest
 
 from apps.studio.session import Session
 from apps.studio.tests.environment import studio_home, ROOT
-from toolchain.assets.irradiance import HEADER, SH, MOMENTS, LIMIT
+from toolchain.assets.irradiance import HEADER, SH, MOMENTS, LIMIT, STRIDE
 from toolchain.projects.project import Problem, Project, read_object, write_json
 
 FIELD = "assets/双室.irradiance"
@@ -54,10 +54,40 @@ class Field(unittest.TestCase):
         self.assertEqual([a["index"], b["index"]], [7, 16])
         self.assertEqual(b["cell"], [0, 1, 1])
         self.assertEqual(b["position"], [-1, 1.5, 1.25])
+        self.assertEqual(b["nominal"], b["position"])
+        self.assertEqual(b["offset"], [0, 0, 0])
+        self.assertFalse(b["inactive"])
         self.assertEqual(b["rgb"], [16, 2, 3])
         self.assertEqual(b["near"], b["distance"])
         self.assertEqual(self.op("lighting", only="irradiance", file=FIELD, offset=16, limit=1)["items"], [b])
         self.assertFalse(self.s.doc.diff())
+
+    def test_adjusted_and_embedded_points_are_separate_and_keep_lattice_indices(self):
+        data = bytearray(self.data)
+        for index, move in ((3, [0.1, 0, 0, 0]), (7, [0.125, -0.25, 0.0625, 0]), (16, [0, 0.2, 0, 1])):
+            start = HEADER.size + index * STRIDE
+            coeff = list(SH.unpack_from(data, start))
+            coeff[15:28:4] = move
+            SH.pack_into(data, start, *coeff)
+        self.file.write_bytes(data)
+        self.s = Session(self.game)
+        args = dict(only="irradiance", file=FIELD)
+        shifted = self.op("lighting", **args, status="relocated", offset=1, limit=1)
+        self.assertEqual(shifted["total"], 2)
+        self.assertEqual(shifted["irradiance"]["relocated"], 2)
+        p = shifted["items"][0]
+        self.assertEqual(p["index"], 7)
+        self.assertEqual(p["nominal"], [0.5, 1.5, 1])
+        self.assertEqual(p["position"], [0.625, 1.25, 1.0625])
+        self.assertEqual(self.op("lighting", **args, layer=1, status="relocated")["items"], [p])
+        blocked = self.op("lighting", **args, layer=1, status="inactive")
+        self.assertEqual(blocked["total"], 1)
+        self.assertEqual(blocked["items"][0]["index"], 16)
+        self.assertTrue(blocked["items"][0]["inactive"])
+        self.assertEqual(self.op("lighting", **args, layer=0, status="inactive")["total"], 0)
+        for extra in (dict(status="bad"), dict(status=True), dict(status="inactive", file=None)):
+            with self.assertRaises(Problem):
+                self.op("lighting", **{**args, **extra})
 
     def test_missing_or_modified_source(self):
         args = dict(only="irradiance", file=FIELD)
