@@ -167,7 +167,7 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float visible=1;
     if (traced && frame.sunLight.w>0 && any(frame.sunLight.rgb>0))
         visible=waterSun(i,depth);
-    float3 direct=visible*frame.sunLight.rgb;
+    float3 direct=visible*frame.sunLight.rgb*cloudShadow(world);
     float3 irradiance=frame.ambient.rgb*.82+direct*(.36*saturate(dot(n,sun)));
     float crest=smoothstep(.21,.94,(world.y-tide.x)/max(.001,tide.y));
     float facing=pow(saturate(dot(-v,sun)),4);
@@ -180,7 +180,7 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     if (mirrors>0) {
         float4 hit=0;
         if (traced) hit=traceScene(world,reflected,width,cone+.002,min(frame.fogWind.y,frame.lens.y));
-        float3 incoming=hit.a>0 ? fogFrom(hit.rgb,reflected,hit.a,world.y) : skyRadiance(reflected,false);
+        float3 incoming=hit.a>0 ? fogFrom(hit.rgb,reflected,hit.a,world.y) : waterSky(reflected);
         water=lerp(water,incoming,mirrors*fresnel);
         // Filter the solar lobe as the high frequencies disappear.
         float r2=lerp(.0016,.020,smoothstep(.018,.93,pixel)*saturate(variance));

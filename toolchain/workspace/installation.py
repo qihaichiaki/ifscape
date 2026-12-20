@@ -8,7 +8,7 @@ from toolchain.build.identity import CMAKE_FILES
 from toolchain.build import lua_players, web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
-from toolchain.build.package import sha256
+from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, STARTER_FILES, Problem, VERSION, read_object
 
 PACKAGE_TOOLS = ".local/tools"
@@ -164,39 +164,45 @@ def verify():
     failures = {}
     checked = 0
 
-    def check(name, expected):
-        nonlocal checked
+    def inspect(entry):
+        name, expected = entry
         try:
             file = guard(home / name)
             if not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected):
-                failures[name] = "missing_digest"
-            elif not file.is_file():
-                failures[name] = "missing"
-            elif sha256(file) != expected:
-                failures[name] = "changed"
+                return "missing_digest"
+            if not file.is_file():
+                return "missing"
+            if sha256(file) != expected:
+                return "changed"
+        except (OSError, Problem):
+            return "unavailable"
+
+    def check(entries):
+        nonlocal checked
+        # Each worker guards the full path immediately before reading it.
+        # Fold in receipt order so diagnostics do not depend on I/O timing.
+        for name, issue in zip(entries, ordered_map(inspect, list(entries.items()))):
+            if issue:
+                failures[name] = issue
             else:
                 checked += 1
-        except (OSError, Problem):
-            failures[name] = "unavailable"
 
-    for name in core_files():
-        check(name, files.get(name))
+    anchors = {name: files.get(name) for name in core_files()}
     hosts = package.get("luaPlayers", [])
     if compact or hosts or lua_players.INDEX in files:
-        check(lua_players.INDEX, files.get(lua_players.INDEX))
+        anchors[lua_players.INDEX] = files.get(lua_players.INDEX)
         if hosts not in (["windows"], ["web"], ["windows", "web"]):
             raise Problem("invalid_installation", "工作包未登记所含 Lua 播放器平台。")
         coverage = hosts[0] if len(hosts) == 1 else "all"
         for name in lua_players.names(coverage):
             entry = "Engine/.local/players/" + name
-            check(entry, files.get(entry))
+            anchors[entry] = files.get(entry)
+    check(anchors)
     if AUTHORING not in failures:
-        for name, digest in authoring_files(read_object(guard(home / AUTHORING))).items():
-            check(name, digest)
+        check(authoring_files(read_object(guard(home / AUTHORING))))
     component = "Engine/Studio.json"
     if component not in failures:
-        for name, digest in _studio_files(read_object(guard(home / component))).items():
-            check(name, digest)
+        check(_studio_files(read_object(guard(home / component))))
     if failures:
         raise Problem("installation_changed", f"有 {len(failures)} 个安装项目未通过校验。保留本地改动，在新目录核对同版工作包。",
                       checked=checked, failures=failures, reason="\n".join(list(failures)[:12]))

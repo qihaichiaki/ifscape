@@ -8,7 +8,7 @@ float4 SkyPS(ScreenVertex v) : SV_Target {
     float4 a = mul(frame.inverseVP, float4(xy, 1, 1));
     float4 b = mul(frame.inverseVP, float4(xy, 0, 1));
     float3 ray = normalize(b.xyz / b.w - a.xyz / a.w);
-    return float4(skyRadiance(ray, true),1);
+    return float4(cloudLayer(skyRadiance(ray, true),frame.weather.y,v.uv,1),1);
 }
 float3 filmCurve(float3 value) {
     float3 x = lerp(value, dot(value, luma), .20);

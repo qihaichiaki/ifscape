@@ -464,6 +464,52 @@ class HubTests(unittest.TestCase):
             receipt()
             self.check_error("invalid_installation", "verify")
 
+    def test_installation_review_preserves_order_and_never_hashes_private_or_linked_files(self):
+        names = [f"Engine/toolchain/check_{i}.py" for i in range(40)]
+        (self.home / "Engine/toolchain").mkdir(parents=True)
+        entries = {}
+        for name in names:
+            path = self.home / name
+            path.write_bytes(name.encode())
+            entries[name] = sha256(path)
+        self.configure([self.home / names[2]])
+        (self.home / names[1]).unlink()
+        (self.home / names[5]).write_bytes(b"changed")
+        os.link(self.home / names[7], self.home / "linked")
+        entries[names[34]] = ""
+        authoring = self.home / installation.AUTHORING
+        write_json(authoring, {"version": installation.VERSION, "files": entries})
+        component = "Engine/Studio.json"
+        anchors = {installation.AUTHORING: sha256(authoring), component: "1" * 64}
+        write_json(
+            self.home / "package.json",
+            dict(revision="1" * 40, version=installation.VERSION, emsdk=installation.SDK_VERSION, sha256=anchors),
+        )
+
+        def read(path):
+            self.assertNotIn(path, (self.home / names[2], self.home / names[7]))
+            return sha256(path)
+
+        with (
+            patch.object(installation, "core_files", return_value=tuple(anchors)),
+            patch.object(installation, "sha256", side_effect=read),
+            self.assertRaises(Problem) as caught,
+        ):
+            self.run_hub("verify")
+        self.assertEqual("installation_changed", caught.exception.code)
+        self.assertEqual(36, caught.exception.details["checked"])
+        self.assertEqual(
+            [
+                (component, "missing"),
+                (names[1], "missing"),
+                (names[2], "unavailable"),
+                (names[5], "changed"),
+                (names[7], "unavailable"),
+                (names[34], "missing_digest"),
+            ],
+            list(caught.exception.details["failures"].items()),
+        )
+
     def test_library_attaches_only_this_copys_issues(self):
         a = self.run_hub("create", "first")
         self.run_hub("create", "first2")

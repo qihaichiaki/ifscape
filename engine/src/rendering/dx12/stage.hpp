@@ -8,6 +8,7 @@
 #include "reflections.hpp"
 #include "effects.hpp"
 #include "water.hpp"
+#include "clouds.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -28,6 +29,7 @@ class Stage {
     Reflections reflections_;
     Effects effects_;
     Water water_;
+    Clouds clouds_;
     Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
     Pipeline depthOnly_, motionDepth_;
