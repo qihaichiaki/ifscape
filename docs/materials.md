@@ -70,6 +70,20 @@ local wet = c.material3D("arch", "slate", {roughness=.25, metallic=.2})
 
 运行时按值使用，修改一个实例不会改变同源对象。Lua 传 `c.material3D("arch","slate",{source="assets/paint/copper.material.json"})` 整体换材质，可在同一个表中再写局部字段。省略 `source` 保留先前设置并按字段修改。C++ 用 `c.loadMaterial3D("assets/paint/copper.material.json")` 取得可赋给 `mesh.materials["slate"]` 的独立值。频繁换装时预先加载。世界快照和载入后生成的预制件使用展开值，不依赖原材质文件，贴图仍需保留。
 
+## 固定灯光下比较材质
+
+在 Windows 上用 `asset swatch` 导出样球、倒角平板和可离线打开的 `index.html`。输出目录必须是新目录。以下命令依次拍摄内置的 12 种参考材质、项目里的全部共享材质、同一种铜的五种粗糙度。
+
+```powershell
+python ifscape.py asset swatch --out D:\review\reference
+python ifscape.py asset swatch D:\games\harbor --out D:\review\paints --size 320
+python ifscape.py asset swatch D:\games\harbor assets/paint/copper.material.json --vary roughness .12 .24 .36 .48 .7 --columns 5 --out D:\review\copper --json
+```
+
+只需项目清单、选中的材质及其 PNG 或 JPEG。工具启动独立的若境预览程序，使用固定的正交镜头、柔光箱和样品网格，不会调用项目脚本。共享材质未指定的字段沿用样品网格的默认值。用 `--angle` 旋转样品（度），用 `--renderer d3d12` 固定高品质渲染路径。最多 64 格，每格边长 64 至 2048 像素，整张图最大边长 4096，最多 900 万像素。
+
+页面支持选中两格、拖动分界线和查看差异。`palette.json` 记录实际渲染器、样品设置、贴图和出图哈希。用 `--vary` 时，JSON 还会分别给出两种形状相对**该材质第一个取值**的差异。按最终 8 位 RGB 计算各通道的平均绝对误差 `mean`、最大误差 `peak` 及任一通道相差超过 2 个色阶的像素数 `changed`。统计包含背景，过滤轻微的显示抖动只作用于 `changed`。回到游戏里可以用 [study](study.md) 检查实际光照和模型上的取值。
+
 ## 清漆、拉丝和折射率
 
 Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md)、[各向异性](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_anisotropy/README.md) 和 [折射率](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_ior/README.md)。GL 和 Web 显示基础材质。以下两种槽覆盖分别适合有透明外漆的红色车身、沿切线打磨的金属。
@@ -87,6 +101,24 @@ Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glT
 - Python 的 `BinaryScene` 接受同名字段，贴图传图片字节。使用拉丝或清漆法线时会从已拆缝的网格生成切线。场景和 Lua 里的贴图字段传工程资源路径。
 
 直接光使用各向异性 GGX，预滤环境的拉丝方向参考 [Khronos 的环境光实现](https://github.com/KhronosGroup/glTF-Sample-Renderer/blob/main/source/Renderer/shaders/ibl.glsl)。环境贴图分别计算两层，实时倒影每像素选取一条主反射方向，另一层保留环境结果。`study --pixel X Y` 的 `surface.finish` 给出贴图调制前的系数，`surface.maps` 指向实际贴图。`resources.gpu.stage.layeredDraws` 统计本帧带扩展参数的绘制段。
+
+## 薄片和实心玻璃
+
+Windows D3D12 读取 glTF 的 [镜面透射](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) 和 [体积吸收](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_volume/README.md)。例如，把下面的材质用在白色、外法线一致的封闭玻璃块上。
+
+```json
+{
+  "metallic":0, "roughness":0.08, "refraction":1, "ior":1.5,
+  "thickness":0.04, "attenuationColor":[0.25,0.5,0.81], "attenuationDistance":0.5
+}
+```
+
+- `refraction` 取 0 到 1，对应 glTF 的 `transmissionFactor`，可乘线性贴图 `refractionMap` 的 R。表面本色会染色。纯金属不透光。已有的 `transmission` 是植被与布料的背光强度。
+- 单面窗纸、薄膜用 `thickness:0`。光线透过后方向不变。封闭体用正的模型厚度和一致的三角形绕序。DXR 追踪实际入口、出口与全内反射，按世界空间距离计算吸收。Python 构建 GLB 时还可写 `thicknessMap` 供其他阅读器使用，若境的光追不会读取这张近似厚度图。
+- `attenuationColor` 是光在介质中走过 `attenuationDistance` 后剩余的线性 RGB 比例。按上例走过 0.5 米，红光剩下 25%，走过 1 米剩下 6.25%。引擎中距离 0 关闭吸收。导出 glTF 时省略该距离。磨砂用 `roughness`，方向模糊随折射率和光程变化。
+- 选 `OPAQUE` 或 `MASK`，保持网格和槽的色调 alpha 为 1。折射单独计算，保留深度、拾取、运动矢量和[表面检视](study.md)。`BLEND` 与淡出中的网格继续走透明混合。GL43 与 Web 保留基础材质。
+
+实时近似最多继续追踪 10 次命中，嵌套介质最多保留 4 层。阴影按光源与接收点之间的直线计算彩色透过率，未求解折射焦散。细薄或相交的边界、摄像机穿入介质、远离原点的微小物体可能有误差。透射中看不到混合透明物体、粒子或单独绘制的海面。入射方向模糊使用主视图的近似滤波，镜中及间接光路径按中心光线取样。
 
 ## 空间和通道
 

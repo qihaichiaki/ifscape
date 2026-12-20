@@ -16,6 +16,24 @@ def indexed(key):
     return re.fullmatch(r"#[0-9]+", key) is not None
 
 
+def candidates(nodes, names, key):
+    """Names are file-wide. A decimal address always refers to the nodes array."""
+    if not indexed(key):
+        return names.get(key, [])
+    digits = key[1:].lstrip("0") or "0"
+    if len(digits) > 16:
+        return []
+    i = int(digits)
+    return [i] if i < len(nodes) else []
+
+
+def selector(nodes, names, i):
+    name = nodes[i].get("name")
+    if name and name != "*" and not name.startswith("#") and len(names[name]) == 1:
+        return name
+    return f"#{i}"
+
+
 class Layout:
     def __init__(self, data):
         nodes = self.nodes = data.get("nodes", [])
@@ -64,18 +82,14 @@ class Layout:
             fail("Found a cycle in the glTF node hierarchy")
 
     def resolve(self, key):
-        if indexed(key):
-            digits = key[1:].lstrip("0") or "0"
-            if len(digits) > 16:
+        matches = candidates(self.nodes, self.names, key)
+        if not matches:
+            if indexed(key):
                 fail(f"glTF node index out of range {key!r}")
-            i = int(digits)
-        else:
-            matches = self.names.get(key, [])
-            if not matches:
-                fail(f"Missing glTF node {key!r}")
-            if len(matches) > 1:
-                fail(f"Ambiguous glTF node {key!r}. Use #index")
-            i = matches[0]
+            fail(f"Missing glTF node {key!r}")
+        if len(matches) > 1:
+            fail(f"Ambiguous glTF node {key!r}. Use #index")
+        i = matches[0]
         if i not in self.active:
             fail(f"Node {key!r} is outside the default glTF scene")
         return i
@@ -103,12 +117,10 @@ class Layout:
         details = []
         for i in self.order:
             node = self.nodes[i]
-            name = node.get("name", "")
-            unique = name and name != "*" and not name.startswith("#") and len(self.names[name]) == 1
             row = {
                 "index": i,
-                "name": name,
-                "selector": name if unique else f"#{i}",
+                "name": node.get("name", ""),
+                "selector": selector(self.nodes, self.names, i),
                 "parent": self.parent[i],
                 "subtreeMeshes": counts[i],
             }

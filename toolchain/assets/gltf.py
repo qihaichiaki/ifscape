@@ -244,6 +244,26 @@ class BinaryScene:
             if ior != 0 and ior < 1:
                 raise ValueError(f"{name}.ior: expected zero or a value >= 1")
             extension("KHR_materials_ior", dict(ior=ior))
+        if "refraction" in fields or "refractionMap" in fields:
+            if fields.get("unlit"):
+                raise ValueError(f"{name}.refraction: requires a lit material")
+            transmission = dict(transmissionFactor=channel("refraction", fields.get("refraction", 0)))
+            if "refractionMap" in fields:
+                transmission["transmissionTexture"] = texture(fields["refractionMap"])
+            extension("KHR_materials_transmission", transmission)
+        if any(key in fields for key in ("thickness", "attenuationColor", "attenuationDistance", "thicknessMap")):
+            if fields.get("unlit"):
+                raise ValueError(f"{name}.thickness: requires a lit material")
+            volume = dict(thicknessFactor=channel("thickness", fields.get("thickness", 0), False))
+            if "thicknessMap" in fields:
+                volume["thicknessTexture"] = texture(fields["thicknessMap"])
+            if "attenuationColor" in fields:
+                volume["attenuationColor"] = color("attenuationColor", 3)
+            if "attenuationDistance" in fields:
+                value = channel("attenuationDistance", fields["attenuationDistance"], False)
+                if value > 0:
+                    volume["attenuationDistance"] = value
+            extension("KHR_materials_volume", volume)
         coat = {}
         for key in ("clearcoat", "clearcoatRoughness"):
             if key in fields:

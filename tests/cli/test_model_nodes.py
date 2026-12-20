@@ -67,6 +67,17 @@ class ModelNodes(unittest.TestCase):
             self.entity["mesh"]["nodes"] = bad
             self.assertTrue(any(p["path"].endswith("/mesh/nodes") for p in self.check()), bad)
 
+    def test_capsules_bind_only_to_active_primary_nodes(self):
+        mesh = self.entity["mesh"]
+        capsule = {"nodeA": "#5", "nodeB": "Rack", "radius": 0.1}
+        mesh["occluders"] = [capsule]
+        self.assertFalse(self.check())
+        for key in ("#0", "#99", "Missing", "*", 4):
+            capsule["nodeA"] = key
+            self.assertIn("/occluders/0/nodeA", str(self.check()), key)
+        capsule["nodeA"] = ""
+        self.assertFalse(self.check())
+
     def test_static_collision_inheritance_proxy_and_empty_geometry(self):
         self.entity["mesh"]["nodes"] = {"*": False}
         self.assertTrue(any("no collision triangles" in p["message"] for p in self.check()))

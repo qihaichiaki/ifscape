@@ -83,14 +83,30 @@ inline void describe(Json& result, const animation::Rig& rig) {
     for (const auto& [name, clip] : rig.clips())
         clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.trackCount()}});
     auto& nodes = result["nodes"] = Json::array();
-    for (const auto& node : rig.nodes)
-        nodes.push_back(Json::array({node.parent, "", false}));
-    // A duplicate name resolves to its first node, exactly as Context::socket.
-    for (const auto& [name, index] : rig.nodeNames)
-        nodes.at(index)[1] = name;
+    // Keep glTF indices aligned with skeleton[] even if the default scene
+    // excludes a branch. Only publish selectors that Context::socket accepts.
+    for (size_t i = 0; i < rig.parents.size(); ++i)
+        nodes.push_back(Json::array({rig.parents[i], rig.parents[i] == -2 ? "" : "#" + std::to_string(i), false}));
+    for (const auto& [name, index] : rig.nodeNames) {
+        const auto others = rig.ambiguous.find(index);
+        if (others == rig.ambiguous.end() && name != "*" && !name.starts_with("#")) {
+            if (rig.parents[index] != -2)
+                nodes.at(index)[1] = name;
+            continue;
+        }
+        const auto label = [&](size_t i) {
+            if (rig.parents[i] != -2)
+                result["nodeLabels"]["#" + std::to_string(i)] = name;
+        };
+        label(index);
+        if (others != rig.ambiguous.end())
+            for (const auto i : others->second)
+                label(i);
+    }
     for (const auto& skin : rig.skins)
         for (auto index : skin.nodes)
-            nodes.at(index)[2] = true;
+            if (rig.parents.at(index) != -2)
+                nodes.at(index)[2] = true;
 }
 
 struct Socket {
@@ -98,16 +114,13 @@ struct Socket {
     Vec3 offset{};
 };
 
-inline std::vector<Socket> resolve(const Json& list, const animation::Rig& rig) {
+inline std::vector<Socket> resolve(const Json& list, const animation::Rig& rig, const std::string& model) {
     if (!list.is_array() || list.size() > 2)
         throw std::invalid_argument("expected up to two named motion sockets");
     std::vector<Socket> sockets;
     for (const auto& item : list) {
         const auto name = item.at("node").get<std::string>();
-        const auto found = rig.nodeNames.find(name);
-        if (!name.starts_with("#") && found == rig.nodeNames.end())
-            throw std::invalid_argument("missing glTF node: " + name);
-        Socket socket{name.starts_with("#") ? rig.resolve(name, "motion") : found->second, Vec3(0)};
+        Socket socket{rig.resolve(name, model), Vec3(0)};
         if (item.contains("offset")) {
             const auto& v = item.at("offset");
             if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
@@ -144,7 +157,7 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
                    {"held", held}};
     if (args.value("info", false))
         motion::describe(result, rig);
-    const auto sockets = motion::resolve(args.value("sockets", Json::array()), rig);
+    const auto sockets = motion::resolve(args.value("sockets", Json::array()), rig, mesh.model);
     const auto points = [&](const animation::Pose& pose) {
         auto row = Json::array();
         for (const auto& socket : sockets) {

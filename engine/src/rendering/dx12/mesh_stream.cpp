@@ -241,10 +241,12 @@ std::shared_ptr<Model> Images::claimModel(const std::string& file) {
         dst.coatRoughness = map(src.coatRoughness);
         dst.coatNormal = map(src.coatNormal);
         dst.brush = map(src.brush);
+        dst.refractWeight = map(src.refractWeight);
 #ifdef IFSCAPE_DEV
         model.sections[i].sources = {std::move(src.base),          std::move(src.metalRough), std::move(src.normal),
                                      std::move(src.occlusion),     std::move(src.glow),       std::move(src.coatWeight),
-                                     std::move(src.coatRoughness), std::move(src.coatNormal), std::move(src.brush)};
+                                     std::move(src.coatRoughness), std::move(src.coatNormal), std::move(src.brush),
+                                     std::move(src.refractWeight)};
 #endif
     }
     return std::move(item.model);

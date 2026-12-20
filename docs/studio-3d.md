@@ -571,6 +571,8 @@ ifscape studio capture --session ID --view scene --out cube-moved.png
 3. 工作台在独立目录调用 Blender，核对转换结果和工程，在原生播放器试载后才写入 GLB 和同目录的 `邮差.fbx.json`。原始 FBX 和纹理不会改动。可展开「模型署名」检查原作者和配方提供的信息。点击模型图可选开局动作和放置，也能在「动作与挂点」检查动画。配方和原始素材留在 `art/`，不会打进游戏。独立动作库请参照 [Blender 导入](blender.md) 用 CLI 转换并重定向到目标角色。
 4. 美术更新源文件、贴图或配方后，选择配方检查变化。已有配方保留原内容，要改映射请编辑配方再检查。重新导入会列出已保存场景和当前草稿中的对象与动作引用。核对挂点、材质和脚本后勾选确认，点「备份并更新模型」。转换或试载失败时保留旧模型，源文件中途变化会中止提交。
 
+更新前可在「影响范围」展开「已保存工程依赖」和「当前草稿依赖」核对动作、节点和挂点。比如道具刚挂在 `hand_l` 上，即使场景尚未保存，丢失该节点的模型也不会覆盖原件。遇到动作改名，可在 [FBX 配方](blender.md) 的 `fbx.rename` 中保留游戏使用的名字再重导。脚本动态选取的名字仍需自行试玩确认。
+
 多人签出时，可以在导入完成页或已有配方里点击「登记团队素材…」。预演会列出模型摘要、来源和将写入的文件。默认写入 `art/imports.json` 和对应锁文件，改用其他清单时请填写工程相对路径并重新预演。点击「确认登记」只更新本地制作记录，不会重新转换模型。把[导入清单、锁文件](blender.md)、配方、源件、贴图和 GLB 一同纳入版本管理。
 
 工作台会自动检查 `art/imports.json`，已登记模型的配方下方显示「共享导入记录」。若团队使用其他清单，展开导入记录，填写清单路径并重新检查。试载成功后，重导操作更新当前模型和对应的共享记录，其他条目保留原样。
@@ -788,7 +790,9 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 }
 ```
 
-`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 名称, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 节点选择器, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+
+节点选择器可直接填入 `sockets[].node` 或 `nodeFrames`。唯一名称沿用原名，重名、无名或使用保留写法的节点返回 `"#序号"`。重名节点的原名可从 `nodeLabels["#序号"]` 查到。在「骨架与挂点」中按原名搜索即可看到各个编号。父索引 `-1` 表示根节点，`-2` 表示默认场景之外的节点。后者保留空选择器和原始数组位置，不能作为挂点。
 
 `settings` 只覆盖所列的 `mesh` 字段，其他参数沿用现场或模型默认值。支持 `animation`、`time`、`speed`、`loop`、`blendAnimation`、`blendTime`、`blendSpeed`、`blendLoop`、`blendWeight`、`fadeSeconds`。要清除现场混合，同时将 `blendAnimation` 设为空字符串、`blendWeight` 与 `fadeSeconds` 设为 0。确认后可用 `edit` 一次提交 `/entities/hero/mesh/animation` 等字段。动作资源的处理见[动作与镜头](motion3d.md)。
 

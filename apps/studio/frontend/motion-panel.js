@@ -82,7 +82,7 @@ function bones(t){
       <code id="motionPosition" class="mono"></code>
     </div>
     ${propPanel(t)}
-    <p class="hint">${joints.length} 个关节 · 重名或未命名节点请点右侧编号</p>
+    <p class="hint">${joints.length} 个关节 · 重名或未命名节点自动使用编号</p>
     <input id="boneFilter" type="search" autocomplete="off" placeholder="搜索节点 · Alt 单击画面选点" aria-label="搜索骨骼和挂点">
     <div class="bone-list"></div>`;
 }
@@ -92,10 +92,11 @@ function tree(t){
   const term=$('#boneFilter').value.toLowerCase().trim();
   const name=t.sockets[t.active].node;
   container.innerHTML=t.tree.map(({index,level})=>{
-    const [,label,joint]=t.meta.nodes[index];
+    const [,key,joint]=t.meta.nodes[index];
+    const label=key.startsWith('#')?(t.meta.nodeLabels?.[key]||''):key;
     if(!label.toLowerCase().includes(term)&&!('#'+index).includes(term))return '';
     return `<button data-bone="${index}" title="${esc(label||'#'+index)}"
-      class="${(label===name||'#'+index===name)?'selected':''}" style="padding-left:${6+(term?0:Math.min(8,level)*11)}px">
+      class="${(key===name||'#'+index===name)?'selected':''}" style="padding-left:${6+(term?0:Math.min(8,level)*11)}px">
       <i class="${joint?'joint':''}"></i><span class="clip">${esc(label||'未命名')}</span><code>#${index}</code></button>`;
   }).join('')||'<span class="hint">无匹配节点</span>';
 }

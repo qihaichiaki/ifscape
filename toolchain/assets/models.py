@@ -167,11 +167,12 @@ def check_model(
     placements=None,
     dependencies=None,
     motion_only=False,
+    bindings=None,
 ):
     if (
         dependencies is not None
         and file.suffix.lower() == ".glb"
-        and not (collision or selections or placements or motion_only)
+        and not (collision or selections or placements or motion_only or bindings)
     ):
         return _check_embedded(file, assets, issue, dependencies)
     data, binary = _metadata(file)
@@ -187,6 +188,8 @@ def check_model(
         dependencies=dependencies,
         motion_only=motion_only,
     )
+    if bindings:
+        bindings(data)
 
 
 def _check_data(

@@ -102,8 +102,18 @@ export async function registerFbx(desk,file,imports=''){
   };
 }
 
-function diagnostics(desk,e,back){
+function diagnostics(desk,e,back,output){
   const info=e?.info||{};
+  const broken=row=>row.model===output&&['clip','node'].includes(row.kind);
+  if(info.code==='fbx_bindings'||info.code==='invalid_resources'&&info.issues?.some(broken)){
+    const text='新模型无法满足下列引用，原文件已保留。请在配方的 fbx.rename 中沿用动作名，恢复节点名，或先导入为新模型。';
+    const issues=info.issues.map(row=>broken(row)?{
+      ...row,file:(row.draft?'未保存草稿 · ':'')+row.file,
+      message:row.kind==='clip'?'未找到动作「'+row.name+'」':'节点「'+row.name+'」不存在、重名或不在默认场景中'
+    }:row);
+    desk.problem(Object.assign(Error(text),{info:{...info,message:text,issues}}),back);
+    return;
+  }
   if(labels[info.code]){
     const text=labels[info.code];
     const extra=info.detail||info.message||e.message;
@@ -156,6 +166,15 @@ function actions(info){
         value="${esc(Object.hasOwn(rename,source)?rename[source]:'')}" ${info.existing?'readonly':''}>`}</label>`).join('')}</details>`:'';
 }
 
+function required(source,label){
+  if(!source||!source.clipCount&&!source.nodeCount)return '';
+  const {clips,nodes,clipCount,nodeCount}=source;
+  const list=(title,items,count)=>count?line(title+'　'+items.join('、')+(count>items.length?'…':'')):'';
+  return `<details class="fbx-required"><summary>${label} · ${clipCount} 个动作，${nodeCount} 个节点</summary>
+    ${list('动作',clips,clipCount)}${list('节点',nodes,nodeCount)}
+    ${line('更新前会检查这些引用。请另行核对脚本运行时选取的动作和挂点。')}</details>`;
+}
+
 function impact(info){
   const {usage,clips=[]}=info;
   if(!usage)return '';
@@ -166,6 +185,8 @@ function impact(info){
     ${editing.count?`<p class="fbx-receipt" id="fbxBindings">当前${usage.draft?'草稿':'场景'} · ${editing.count} 个对象　${esc(summary)}</p>`:''}
     ${editing.clips.length?line('开局动作　'+editing.clips.join('、')):''}
     ${editing.slots.length?line('材质覆盖　'+editing.slots.join('、')):''}
+    ${required(info.bindings,'已保存工程依赖')}
+    ${required(info.draftBindings,'当前草稿依赖')}
     ${clips.length?line('原模型动作　'+clips.join('、')):''}`;
 }
 
@@ -247,7 +268,7 @@ export async function reviewFbx(desk,args,feedback=null){
     const result=reply?.result?.asset;
     if(!result){
       const next=desk.reopen();
-      diagnostics(next,issue,()=>reviewFbx(next,args));
+      diagnostics(next,issue,()=>reviewFbx(next,args),info.output);
       return;
     }
     desk.reopen(result.files[0]);

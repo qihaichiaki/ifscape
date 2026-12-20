@@ -22,9 +22,9 @@ def register(actions):
     )
     parser.add_argument("source", type=Path, help="Source rig or animation-only GLB")
     parser.add_argument("target", type=Path, help="Target character GLB")
-    parser.add_argument("--root", help="Source motion root. Defaults to shared root or pelvis")
+    parser.add_argument("--root", help="Source motion root name or #index. Defaults to shared root or pelvis")
     parser.add_argument(
-        "--map", metavar="SOURCE=TARGET", action="append", default=[], help="Explicit joint pair, repeatable"
+        "--map", metavar="SOURCE=TARGET", action="append", default=[], help="Pair by name or #index, repeatable"
     )
     parser.add_argument("--clip", action="append", help="Source clip name, repeatable. Defaults to the entire library")
     parser.add_argument("--prefix", default="", help="Prefix for added clips to avoid name conflicts")

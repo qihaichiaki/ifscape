@@ -12,7 +12,7 @@ ifscape asset motion-index assets/models/actor.glb --profile art/motion-index.js
 
 [示例配方](../templates/locomotion/art/motion-index.json) 使用工程自带的 [Quaternius CC0](../templates/locomotion/art/SOURCE.md) 原地动作。只生成新的 JSON 文件，不改游戏脚本或原始 GLB。省略 `--out` 可先看报告。每个索引对应一个独立 GLB，模型重新导出后需重新烘焙。跨骨架复用先做[重定向](retarget.md)。
 
-- `left` 和 `right` 选左右前掌或脚趾节点，`hips` 选骨盆。三者都要能唯一定位到驱动当前模型的节点。
+- `left` 和 `right` 选左右前掌或脚趾节点，`hips` 选骨盆。三者都要能唯一定位到驱动当前模型的节点。 这三项与 `feet` 可用唯一名称或 `"#序号"`，可从[节点清单](model_nodes.md)复制 `selector`。同一关节不能用名称和编号占据两个槽位。若远景骨架来自单独导出，优先用共有的唯一名称。
 - 可选 `"feet":{"left":"foot_l","right":"foot_r","lead":0.12,"maxShift":0.24}` 绑定左右脚踝，开启动画内足端校正。每条腿需要依次相连的大腿、膝、踝和前掌关节。左右脚分别要有支撑置信度至少 0.85 的采样，缺少时可加入站立片段。前掌静止高度取高置信度样本的中位数。`lead` 为预估落脚的提前量，默认 0.12 秒，范围 0 到 0.3。`maxShift` 限制水平偏移，默认 0.24 模型单位，范围 0 到 2。
 - `clips` 中 `clip` 为片段名。循环可自由越过接缝。非循环如 `{"clip":"Sprint_Exit","next":"Idle_Loop"}` 需指定库内一个循环作为后继，未来轨迹会穿过接缝继续预测。
 - 有根位移的片段先用 [asset root-motion](animation3d.md) 分离平面运动，转身时加 `--yaw`。烘焙读取分离后的轨迹，包括跨周期旋转。已有原地循环可给 `velocity: [x,z]`，表示角色局部坐标系中每秒平移的世界距离，静止写 `[0,0]`。给直行片段设置此项会替换整个平移曲线，保留启停曲线和转弯时请省略。

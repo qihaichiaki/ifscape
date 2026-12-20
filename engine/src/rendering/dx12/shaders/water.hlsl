@@ -4,8 +4,8 @@
 #include "material.hlsli"
 #include "rays.hlsli"
 #include "hit.hlsli"
-#include "radiance.hlsli"
 #include "sky.hlsli"
+#include "radiance.hlsli"
 
 struct WaterFrame {
     float4 grid;
@@ -95,13 +95,13 @@ float3 localWater(float3 world,float3 v,float3 n,float3 base,float rough,float3 
 float eyeZ(SeaPoint i);
 [earlydepthstencil]
 float2 SeaShadePS(SeaPoint i) : SV_Target {
-    float shadow=diskVisibility(i.world,frame.sunDir.xyz,frame.traceSettings.y,
-                         .02*frame.sunDir.w*frame.traceSettings.x,i.clip.xy,0);
+    float shadow=dot(luma,diskVisibility(i.world,frame.sunDir.xyz,frame.traceSettings.y,
+                         .02*frame.sunDir.w*frame.traceSettings.x,i.clip.xy,0));
     return float2(shadow,min(65504,eyeZ(i)));
 }
 // The screen-space slope of reciprocal depth is constant on a triangle.
 // Reject samples on the far side of a crest during upsampling.
-float waterSun(SeaPoint i, float z) {
+float3 waterSun(SeaPoint i, float z) {
     uint slot=uint(sea[0].grid.w);
     if (!slot) return visibility(i.world,frame.sunDir.xyz,frame.traceSettings.y);
     Texture2D<float2> tex=ResourceDescriptorHeap[slot];
@@ -164,7 +164,7 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float depthRatio=thickness/clarity;
     float shallow=exp(-depthRatio);
     float3 sun=frame.sunDir.xyz;
-    float visible=1;
+    float3 visible=1;
     if (traced && frame.sunLight.w>0 && any(frame.sunLight.rgb>0))
         visible=waterSun(i,depth);
     float3 direct=visible*frame.sunLight.rgb*cloudShadow(world);
