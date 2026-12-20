@@ -202,7 +202,8 @@ function rows(id,items){
   $(id).replaceChildren(...list);
 }
 const mapNames={source:"材质文件",albedo:"底色",metalRough:"金属 / 粗糙",normal:"法线",occlusion:"遮蔽",emission:"发光",layerWeights:"层权重",
-                clearcoat:"清漆强度",clearcoatRoughness:"清漆粗糙度",clearcoatNormal:"清漆法线",anisotropy:"拉丝方向 / 强度"};
+                clearcoat:"清漆强度",clearcoatRoughness:"清漆粗糙度",clearcoatNormal:"清漆法线",anisotropy:"拉丝方向 / 强度",
+                sheenColor:"绒面颜色",sheenRoughness:"绒面粗糙度"};
 function show(p){
   current=p;
   $("details").hidden=!p.hit;
@@ -235,6 +236,7 @@ function show(p){
     if (f.clearcoat>0) info.push(["清漆系数",fmt(f.clearcoat)],["清漆粗糙系数",fmt(f.clearcoatRoughness)],
                                  ["清漆法线缩放",fmt(f.clearcoatNormalScale)]);
     if (f.anisotropy>0) info.push(["拉丝系数",fmt(f.anisotropy)],["拉丝旋转",fmt(f.anisotropyRotation*180/Math.PI)+"°"]);
+    if (f.sheenColor?.some(x=>x>0)) info.push(["绒色系数",f.sheenColor.map(fmt).join(" · ")],["绒面粗糙系数",fmt(f.sheenRoughness)]);
   }
   for(const [k,v] of Object.entries(s.maps))info.push([mapNames[k]||k,v]);
   rows("sources",info);

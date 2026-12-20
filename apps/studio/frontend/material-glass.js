@@ -1,6 +1,6 @@
 // KHR transmission and volume. Alpha remains opaque and the renderer measures solid path length.
 import {$,num} from './ui.js';
-import {rgb} from './trial.js';
+import {linearToHex} from './trial.js';
 
 const base={color:'#ffffff',metallic:0,roughness:.04,transmission:0,refraction:1,ior:1.5,thickness:.1,attenuationDistance:0};
 export const glassLooks=[
@@ -9,11 +9,6 @@ export const glassLooks=[
   ['海蓝','#50c7d5',{...base,attenuationColor:[.1,.65,.8],attenuationDistance:1}],
   ['琥珀','#ed932e',{...base,attenuationColor:[.92,.35,.04],attenuationDistance:1,ior:1.54}]
 ];
-export const glassColor=linear=>rgb(linear.map(x=>x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055));
-export const glassLinear=hex=>[1,3,5].map(i=>{
-  const c=parseInt(hex.slice(i,i+2),16)/255;
-  return +(c<=.04045?c/12.92:((c+.055)/1.055)**2.4).toFixed(7);
-});
 
 function reason(trial,data,read){
   const {mesh}=trial.model.primary,meta=trial.model.meta();
@@ -41,7 +36,7 @@ export function glassHint(trial,data){
   if(!samples.hidden){
     const values=read('attenuationColor');
     samples.innerHTML=[.5,1,2].map(k=>{
-      const color=glassColor(values.map(x=>x**k));
+      const color=linearToHex(values.map(x=>x**k));
       return `<span><i style="background:${color}"></i>${num(k*distance)} m</span>`;
     }).join('');
   }

@@ -96,6 +96,16 @@ MaterialSource material(const cgltf_data& data, const cgltf_material* src, const
         out.coatRoughness = loadImage(data, coat.clearcoat_roughness_texture, file);
         out.coatNormal = loadImage(data, coat.clearcoat_normal_texture, file);
     }
+    if (src->has_sheen) {
+        const auto& sheen = src->sheen;
+        out.sheenColor = glm::make_vec3(sheen.sheen_color_factor);
+        out.sheenRoughness = sheen.sheen_roughness_factor;
+        expect(unit(out.sheenColor.r) && unit(out.sheenColor.g) && unit(out.sheenColor.b) && unit(out.sheenRoughness) &&
+                   !src->has_pbr_specular_glossiness && !src->unlit,
+               "invalid KHR_materials_sheen");
+        out.fiberColor = loadImage(data, sheen.sheen_color_texture, file);
+        out.fiberRoughness = loadImage(data, sheen.sheen_roughness_texture, file);
+    }
     if (src->has_anisotropy) {
         out.anisotropy = src->anisotropy.anisotropy_strength;
         out.anisotropyRotation = src->anisotropy.anisotropy_rotation;

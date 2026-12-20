@@ -11,6 +11,8 @@ MAPS = (
     "clearcoatNormal",
     "anisotropyMap",
     "refractionMap",
+    "sheenColorMap",
+    "sheenRoughnessMap",
 )
 EXTENSIONS = {
     "KHR_materials_clearcoat": (
@@ -18,6 +20,10 @@ EXTENSIONS = {
         ("clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture"),
     ),
     "KHR_materials_anisotropy": (("anisotropyStrength", "anisotropyRotation"), ("anisotropyTexture",)),
+    "KHR_materials_sheen": (
+        ("sheenColorFactor", "sheenRoughnessFactor"),
+        ("sheenColorTexture", "sheenRoughnessTexture"),
+    ),
     "KHR_materials_ior": (("ior",), ()),
     "KHR_materials_transmission": (("transmissionFactor",), ("transmissionTexture",)),
     "KHR_materials_volume": (("thicknessFactor", "attenuationDistance", "attenuationColor"), ("thicknessTexture",)),
@@ -88,7 +94,7 @@ def problems(value, *, embedded=False, library=False):
                 yield key, "expected RGBA color channels in [0,1]"
             elif key == "emission" and min(data) < 0:
                 yield key, "expected nonnegative linear radiance"
-        elif key == "attenuationColor":
+        elif key in ("attenuationColor", "sheenColor"):
             if not _rgb(data):
                 yield key, "expected three linear channels in [0,1]"
         elif key in ("thickness", "attenuationDistance"):
@@ -113,6 +119,7 @@ def problems(value, *, embedded=False, library=False):
             "clearcoatRoughness",
             "clearcoatNormalScale",
             "anisotropy",
+            "sheenRoughness",
         ):
             if data == -1 and key not in ("transmission", "sway", "mirror"):
                 continue
@@ -134,7 +141,7 @@ def _rgb(data):
 
 
 def _valid_factor(field, x):
-    if field == "attenuationColor":
+    if field in ("attenuationColor", "sheenColorFactor"):
         return _rgb(x)
     if not _number(x):
         return False
@@ -158,10 +165,10 @@ def extension_problems(item, texture_count):
         path = "/extensions/" + name
         if name not in extensions:
             continue
-        if name in ("KHR_materials_transmission", "KHR_materials_volume") and (
+        if name in ("KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_sheen") and (
             "KHR_materials_unlit" in extensions or "KHR_materials_pbrSpecularGlossiness" in extensions
         ):
-            yield path, "optical transmission requires a lit metal/roughness material"
+            yield path, f"{name} requires a lit metal/roughness material"
         group = extensions[name]
         if not isinstance(group, dict):
             yield path, "expected material parameters"

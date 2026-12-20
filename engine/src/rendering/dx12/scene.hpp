@@ -14,7 +14,7 @@ using uint = uint32_t;
 #include "shaders/scene.hlsli"
 static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 55 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
-static_assert(sizeof(FinishData) == 5 * 16);
+static_assert(sizeof(FinishData) == 7 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 static_assert(sizeof(ClusterJob) == 16);
 
@@ -28,7 +28,7 @@ struct RawBuffer {
 };
 struct Section : MeshPart {
 #ifdef IFSCAPE_DEV
-    std::array<std::string, 10> sources;
+    std::array<std::string, 12> sources;
 #endif
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
@@ -129,6 +129,8 @@ struct Scene {
     const Field& field(const std::string&);
     Json fieldStats() const;
     Image dfg_;
+    Image sheen_;
+    uint sheenTable();
     const ProbeData& panorama(const std::string&);
     void environmentMaps(const World&);
     std::map<std::string, std::shared_ptr<Model>, std::less<>> models_;

@@ -123,7 +123,7 @@ def detail(session, mesh, names, args):
         ("orm", "orm", pbr.get("metallicRoughnessTexture"), "gb", "linear"),
         ("occlusion", "orm", row.get("occlusionTexture"), "rgb" if ground else "r", "linear"),
         ("emissionMap", "emissionMap", row.get("emissiveTexture"), "rgb", "srgb"),
-        *((k, k, view, channel, "linear") for k, (view, channel) in refs.items()),
+        *((k, k, view, channel, "srgb" if k == "sheenColorMap" else "linear") for k, (view, channel) in refs.items()),
     ):
         model = texture(source, texture_info) if texture_info is not None else None
         current, via = model, "model" if model else "constant"
@@ -154,7 +154,7 @@ def detail(session, mesh, names, args):
         if field == "anisotropyRotation":
             if field in settings:
                 value, via = value + settings[field], via_slot(field)
-        elif field == "attenuationColor":
+        elif field in ("attenuationColor", "sheenColor"):
             if field in settings:
                 value, via = settings[field], via_slot(field)
         elif settings.get(field, -1) >= 0:

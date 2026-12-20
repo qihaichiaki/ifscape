@@ -5,6 +5,7 @@ struct Finish {
     float weight, rough, dielectric;
     float3 tangent;
     float brush, transmission;
+    float4 sheen;
 };
 Finish finishAt(uint key, float2 uv, float2 dx, float2 dy, float3 smoothN, float4 tangent,
                 float3 n, bool front) {
@@ -15,6 +16,15 @@ Finish finishAt(uint key, float2 uv, float2 dx, float2 dy, float3 smoothN, float
     if (!key) return f;
     FinishData m = finishes[key - 1];
     f.dielectric = m.coat.w;
+    [branch]
+    if (any(m.sheen.rgb>0)) {
+        f.sheen = m.sheen;
+        if (m.sheenMaps.x)
+            f.sheen.rgb *= linearColor(filteredMap(m.sheenMaps.x,uv,dx,dy).rgb);
+        if (m.sheenMaps.y)
+            f.sheen.w *= filteredMap(m.sheenMaps.y,uv,dx,dy).a;
+        f.sheen.w = clamp(f.sheen.w,.075,1);
+    }
 #ifndef IFSCAPE_SOLID
     f.transmission = m.refraction;
     if (m.refractionMap)
@@ -87,6 +97,8 @@ float3 layeredLight(Finish f, float top, float3 n, float3 v, float3 l,
     if (f.brush > 0) base = brushedLight(f,n,v,l,diffuse,f0,rough);
     else base = lighting(n,v,l,diffuse,f0,rough);
     [branch]
+    if (any(f.sheen.rgb>0)) base = sheenDirect(f.sheen,n,v,l,base);
+    [branch]
     if (top > 0) {
         float3 shell = lighting(f.coatN,v,l,0,1,f.rough);
         base = lerp(base,shell,top);
@@ -116,12 +128,12 @@ float3 layeredEnvironment(Finish f, float top, float3 p, float3 n, float3 face, 
                          float3 diffuse, float3 f0, float rough, out float3 specular, out float3 gain,
                          out float tracedRough) {
     float3 dir = reflect(-v,brushedNormal(f,n,v,rough));
-    float3 base = environmentLight(p,n,face,v,dir,diffuse,f0,rough,specular,gain);
+    float3 base = environmentLight(p,n,face,v,dir,diffuse,f0,rough,specular,gain,f.sheen);
     tracedRough = rough;
     [branch]
     if (top > 0) {
         float3 coatSpec,coatGain;
-        float3 shell = environmentLight(p,f.coatN,face,v,reflect(-v,f.coatN),0,1,f.rough,coatSpec,coatGain);
+        float3 shell = environmentLight(p,f.coatN,face,v,reflect(-v,f.coatN),0,1,f.rough,coatSpec,coatGain,0);
         base = lerp(base,shell,top);
         if (topRay(f,top,f0,rough)) {
             specular = coatSpec*top;

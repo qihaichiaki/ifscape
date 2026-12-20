@@ -93,7 +93,7 @@ const {samples,columns,rows,size:n}=data, total=samples.length;
 const main=$("result"),ctx=main.getContext("2d",{willReadFrequently:true});
 main.width=main.height=n;
 const pictures={};
-const tags={roughness:"粗糙度",metallic:"金属度",color:"表面色",clearcoat:"清漆",clearcoatRoughness:"清漆粗糙",clearcoatNormalScale:"清漆法线比例",anisotropy:"拉丝强度",anisotropyRotation:"拉丝方向",ior:"折射率",albedo:"底色贴图",orm:"ORM 贴图",occlusion:"遮蔽",normal:"法线",normalScale:"法线比例",emission:"发光",emissionMap:"发光贴图",anisotropyMap:"拉丝贴图",clearcoatMap:"清漆贴图",clearcoatNormal:"清漆法线",clearcoatRoughnessMap:"清漆粗糙贴图",uvScale:"UV 缩放",uvOffset:"UV 偏移",scroll:"滚动",sway:"风摆",pin:"固定根部",mirror:"实时反射",transmission:"透光"};
+const tags={roughness:"粗糙度",metallic:"金属度",color:"表面色",sheenColor:"绒面颜色",sheenRoughness:"绒面粗糙度",sheenColorMap:"绒色贴图",sheenRoughnessMap:"绒面粗糙贴图",clearcoat:"清漆",clearcoatRoughness:"清漆粗糙",clearcoatNormalScale:"清漆法线比例",anisotropy:"拉丝强度",anisotropyRotation:"拉丝方向",ior:"折射率",albedo:"底色贴图",orm:"ORM 贴图",occlusion:"遮蔽",normal:"法线",normalScale:"法线比例",emission:"发光",emissionMap:"发光贴图",anisotropyMap:"拉丝贴图",clearcoatMap:"清漆贴图",clearcoatNormal:"清漆法线",clearcoatRoughnessMap:"清漆粗糙贴图",uvScale:"UV 缩放",uvOffset:"UV 偏移",scroll:"滚动",sway:"风摆",pin:"固定根部",mirror:"实时反射",transmission:"透光"};
 const label=(id,v)=>$(id).textContent=v;
 const val=(k,v)=>v===undefined?"—":k==="anisotropyRotation"?(v*180/Math.PI).toFixed(1)+"°":Array.isArray(v)?v.join(" · "):String(v);
 const pad=i=>String(i+1).padStart(2,"0");

@@ -66,6 +66,8 @@ struct FinishData {
     float4 absorption; // linear color after the distance in w, zero w disables
     float refraction, thickness;
     uint refractionMap, reserved;
+    float4 sheen; // linear color and perceptual roughness
+    uint4 sheenMaps; // sRGB color, roughness in alpha
 };
 struct DrawData {
     float4x4 object;

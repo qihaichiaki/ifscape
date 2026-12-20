@@ -1,10 +1,10 @@
 // Author named surface overrides without mutating a GLB, a prefab or the live player.
 import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
-import {Trial,showTrial,same,rgb,tint} from './trial.js';
+import {Trial,showTrial,same,rgb,tint,linearToHex,hexToLinear} from './trial.js';
 import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
 import {MaterialLibrary,prepareLibrary} from './material-library.js';
 import {MaterialComparison} from './material-compare.js';
-import {glassLooks,glassColor,glassLinear,glassHint} from './material-glass.js';
+import {glassLooks,glassHint} from './material-glass.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
@@ -16,7 +16,8 @@ const looks=[
   ['萤石',{color:'#64cbc2',roughness:.18,metallic:.12,emission:[.15,1.8,1.5]}]
 ];
 const inherited=['roughness','metallic','normalScale','occlusion','clearcoat','clearcoatRoughness',
-  'clearcoatNormalScale','anisotropy','ior','refraction','thickness','attenuationDistance'];
+  'clearcoatNormalScale','anisotropy','ior','refraction','thickness','attenuationDistance','sheenRoughness'];
+const linearColors=['sheenColor','attenuationColor'];
 const degrees=radians=>num(radians*180/Math.PI);
 const alpha=color=>typeof color==='string'?
   parseInt(color.replace(/^#/,'').slice(6)||'ff',16)/255:color[3];
@@ -38,6 +39,10 @@ function scalar(key,label,max=1,step=.01,min=0){
 }
 function color(key,label){
   return row(key,label,`<input type="color" data-mat="${key}" aria-label="${label}"><code></code>`);
+}
+function linearColor(key,label){
+  return color(key,label).replace('<span>'+label+'</span>',
+    `<button class="mat-inherit" data-inherit-color="${key}" title="恢复共享材质或模型颜色">${label}</button>`);
 }
 function vector(key,label,axes='UV',bounds=''){
   return row(key,label,'<div class="material-vector">'+[...axes].map((a,i)=>`<label class="component">
@@ -119,7 +124,7 @@ class Materials extends Trial{
       if(restore)m.resetField(this.field(restore));
       if(look)m.set({...looks[Number(look)][1],refraction:0});
       if(glass)m.set(glassLooks[Number(glass)][2]);
-      if(button.hasAttribute('data-inherit-color'))m.inherit('attenuationColor');
+      if(button.dataset.inheritColor)m.inherit(button.dataset.inheritColor);
       if(key)m.set({[key]:-1});
       this.refresh();
     };
@@ -179,11 +184,14 @@ class Materials extends Trial{
     }else if(tab==='layers'){
       const meta=this.model.meta(),mesh=this.model.primary.mesh;
       const reason=mesh.unlit||meta?.unlit?'此表面不参与光照，无法显示高光。':
-        !this.mirror.viaRays?'当前播放器仅显示基础材质。请用 D3D12 预览涂层与拉丝。':'';
+        !this.mirror.viaRays?'当前播放器仅显示基础材质。请用 D3D12 预览涂层、绒面与拉丝。':'';
       html=(reason?`<p class="hint error">${reason}</p>`:'')+
         '<h3>清漆</h3>'+weight('clearcoat','强度')+weight('clearcoatRoughness','外层粗糙')+
         weight('clearcoatNormalScale','外层法线')+
         '<p class="hint">清漆覆盖底层纹理。外层法线强度只影响独立清漆法线贴图。</p>'+
+        '<h3>绒面</h3>'+linearColor('sheenColor','绒面颜色')+
+        vector('fiber','线性绒色','RGB','min="0" max="1"')+weight('sheenRoughness','绒面粗糙')+
+        '<p class="hint">黑色关闭绒面。低粗糙度使掠射高光集中在边缘，较高值适合哑光织物。</p>'+
         '<h3>拉丝</h3>'+weight('anisotropy','各向异性')+scalar('anisotropyRotation','旋转 °',180,1,-180)+
         '<p class="hint" id="satinHint"></p><h3>非金属反射</h3>'+weight('ior','折射率')+
         '<p class="hint">折射率也影响非金属反射。玻璃的透过率在「折射」中调整。点击参数名可恢复自动取值。</p>'+
@@ -195,8 +203,7 @@ class Materials extends Trial{
         weight('refraction','透过率')+weight('ior','折射率')+weight('roughness','粗糙度')+weight('metallic','金属度')+
         weight('thickness','模型厚度',2,.001)+
         '<h3>介质吸收</h3>'+weight('attenuationDistance','距离 m',5)+
-        color('attenuationColor','透射色').replace('<span>透射色</span>',
-          '<button class="mat-inherit" data-inherit-color title="恢复共享材质或模型颜色">透射色</button>')+
+        linearColor('attenuationColor','透射色')+
         vector('remaining','线性值','RGB','min="0" max="1"')+
         '<p class="hint" id="glassDistance"></p><div id="glassSamples"></div>'+
         '<div id="mapDesk"></div>';
@@ -267,6 +274,7 @@ class Materials extends Trial{
     hint.textContent=alerts.join(' ');hint.hidden=!alerts.length;
   }
   field(key){
+    if(key==='fiber')return 'sheenColor';
     return key==='alpha'?'color':key==='remaining'?'attenuationColor':['hue','power'].includes(key)?'emission':key;
   }
   auto(key){
@@ -305,10 +313,11 @@ class Materials extends Trial{
       const key=group.dataset.key,field=this.field(key),changed=!same(data[field],original[field]);
       group.classList.toggle('touched',changed);
       $('[data-restore]',group).disabled=!changed;
-      const auto=field==='attenuationColor'?data[field]==null:inherited.includes(key)&&data[key]===-1;
-      const value=auto?this.auto(field):field==='attenuationColor'?data[field]:key==='anisotropyRotation'?degrees(data[key]):data[key];
+      const linear=linearColors.includes(field);
+      const auto=linear?data[field]==null:inherited.includes(key)&&data[key]===-1;
+      const value=auto?this.auto(field):linear?data[field]:key==='anisotropyRotation'?degrees(data[key]):data[key];
       const inheritColor=$('[data-inherit-color]',group);
-      if(inheritColor)inheritColor.classList.toggle('auto',!('attenuationColor' in m.raw()));
+      if(inheritColor)inheritColor.classList.toggle('auto',!(field in m.raw()));
       const label=$('[data-default]',group);
       if(label){
         label.classList.toggle('auto',auto);
@@ -316,7 +325,7 @@ class Materials extends Trial{
       }
       for(const el of $$('[data-mat],[data-slider]',group)){
         if(el.type==='color'){
-          const color=key==='attenuationColor'?glassColor(value):rgb(value);
+          const color=linear?linearToHex(value):rgb(value);
           if(el!==active)el.value=color;
           $('code',group).textContent=color;
         }else if(el.type==='checkbox')el.checked=value;
@@ -339,7 +348,7 @@ class Materials extends Trial{
     let value=el.valueAsNumber;
     if(el.type==='checkbox')value=el.checked;
     else if(key==='color')value=tint(current.color,el.value);
-    else if(key==='attenuationColor')value=glassLinear(el.value);
+    else if(linearColors.includes(key))value=hexToLinear(el.value);
     else if(key==='hue')value=radiance(el.value,Math.max(...current.emission)||1);
     else if(!Number.isFinite(value)||!el.checkValidity()){this.schedule();return;}
     else if(key==='anisotropyRotation')value=value*Math.PI/180;

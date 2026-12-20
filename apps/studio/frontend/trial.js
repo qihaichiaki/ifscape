@@ -7,6 +7,11 @@ import {MirrorPlane} from './mirror.js';
 export const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const rgb=color=>typeof color==='string'?'#'+color.replace(/^#/,'').slice(0,6).toLowerCase():
   '#'+color.slice(0,3).map(x=>Math.round(clamp(x,0,1)*255).toString(16).padStart(2,'0')).join('');
+export const linearToHex=linear=>rgb(linear.map(x=>x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055));
+export const hexToLinear=hex=>[1,3,5].map(i=>{
+  const c=parseInt(hex.slice(i,i+2),16)/255;
+  return +(c<=.04045?c/12.92:((c+.055)/1.055)**2.4).toFixed(7);
+});
 export function tint(original,color){
   if(rgb(original)===color.toLowerCase())return original;
   if(typeof original==='string')return color+original.replace(/^#/,'').slice(6);

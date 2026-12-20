@@ -75,6 +75,7 @@ def fixture(game, bone):
     texture = image(np.stack([tone, tone, tone], axis=2))
     coat = image(np.stack([np.where(band, 70, 245), v * 0, v * 0], axis=2))
     brush = image(np.stack([255 - 5 * v, 127 + 30 * np.sin(theta), np.where(band | gilt, 255, 158)], axis=2))
+    fibers = image(np.stack([tone, tone, tone, np.where(gilt, 0, 201)], axis=2))
     material = dict(
         texture=texture,
         metallic=0.36,
@@ -85,6 +86,10 @@ def fixture(game, bone):
         anisotropy=0.1,
         anisotropyMap=brush,
         anisotropyRotation=math.pi / 8,
+        sheenColor=[0.09, 0.12, 0.27],
+        sheenRoughness=0.51,
+        sheenColorMap=fibers,
+        sheenRoughnessMap=fibers,
         ior=1.53,
     )
     model = BinaryScene(mesh, materials={"glaze": material}, rig=rig)
@@ -162,11 +167,22 @@ def exercise(page, run, game, reports, build):
     page.click('[data-light-tab="layers"]')
     page.wait_for_selector('[data-open-map="clearcoatMap"] img')
     page.wait_for_selector('[data-open-map="anisotropyMap"] img')
+    page.wait_for_selector('[data-open-map="sheenColorMap"] img')
 
     def field(key):
         return page.locator(f'[data-mat="{key}"]')
 
     require(field("ior").input_value() == "1.53", "lost glTF IOR")
+    require(
+        field("fiber").last.input_value() == "0.27" and field("sheenRoughness").input_value() == "0.51",
+        "lost glTF sheen",
+    )
+    field("sheenColor").fill("#ffffff")
+    require(float(field("fiber").first.input_value()) == 1, "picker did not write linear RGB")
+    page.click('[data-inherit-color="sheenColor"]')
+    require(field("fiber").first.input_value() == "0.09", "cannot restore sheen")
+    field("fiber").first.fill("0.73")
+    field("sheenRoughness").fill("0.63")
     require("22.5°" in page.inner_text("#satinHint"), "missing model angle")
     field("ior").fill("0.2")
     page.wait_for_selector(".lighting-notice.error")
@@ -190,6 +206,16 @@ def exercise(page, run, game, reports, build):
     page.wait_for_selector("#modal", state="hidden")
     record = run.op("materials", {"id": "main", "slot": "glaze"})["detail"]
     require(record["factors"]["clearcoat"]["value"] == 1, record)
+    require(
+        record["factors"]["sheenColor"]["value"] == [0.73, 0.12, 0.27]
+        and record["factors"]["sheenRoughness"]["value"] == 0.63,
+        record,
+    )
+    a, b = record["maps"]["sheenColorMap"], record["maps"]["sheenRoughnessMap"]
+    require(
+        a["current"] == b["current"] and a["space"] == "srgb" and b["space"] == "linear" and b["channels"] == "a",
+        record,
+    )
     require(abs(record["factors"]["anisotropyRotation"]["value"] + 3 * math.pi / 8) < 1e-6, record)
     require(abs(record["settings"]["anisotropyRotation"] + math.pi / 2) < 1e-6, record)
     require(record["maps"]["anisotropyMap"]["current"]["file"] == MODEL, record)
