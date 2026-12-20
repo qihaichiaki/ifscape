@@ -11,6 +11,7 @@
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
+#include <ifscape/reaction3d.hpp>
 #include <ifscape/soundbank.hpp>
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
