@@ -97,13 +97,14 @@ void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const Mo
         const auto foot = rig.findNode(leg.ankle, model), point = rig.findNode(leg.point, model);
         // A simplified animated LOD may omit toe joints. The primary rig's
         // bindings were validated when the index was loaded.
-        if (!foot || !point || rig.nodes[*point].parent != int(*foot))
+        if (!foot || !point || !tree.ancestor(*foot, *point) ||
+            (leg.hip.empty() && rig.nodes[*point].parent != int(*foot)))
             continue;
         const auto ankle = *foot;
-        const auto knee = rig.nodes[ankle].parent;
-        if (knee < 0 || rig.nodes[knee].parent < 0)
+        const auto limb = findLimb(rig, tree, model, ankle, leg.hip, leg.knee);
+        if (!limb)
             continue;
-        const auto hip = rig.nodes[knee].parent;
+        const auto [hip, knee] = *limb;
         const auto p = [&](size_t i) { return Vec3(pose.matrices[i][3]); };
         const auto ball = p(*point), joint = p(ankle), origin = p(hip);
         const auto upper = glm::distance(origin, p(knee)), lower = glm::distance(p(knee), joint);
@@ -128,7 +129,7 @@ void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const Mo
         control.target = target;
         control.weight = plan.weight;
         control.softness = .008f;
-        reach(pose, tree, control, size_t(hip), size_t(knee), ankle);
+        reach(pose, tree, control, hip, knee, ankle);
     }
 }
 } // namespace

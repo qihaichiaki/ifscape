@@ -1,6 +1,7 @@
 #include <ifscape/motion_warp3d.hpp>
 #include <ifscape/animation3d.hpp>
 #include "rig.hpp"
+#include "limb.hpp"
 #include "root_motion.hpp"
 #include <algorithm>
 #include <iterator>
@@ -113,7 +114,7 @@ void MotionWarp3D::Plan::plant(const animation::Rig& rig, const std::string& mod
     if (!settings.is_object())
         throw std::invalid_argument(clip + ": expected a motionWarp3D support object");
     for (const auto& [key, value] : settings.items())
-        if (key != "ankle" && key != "ball" && key != "until" && key != "maxDrop")
+        if (key != "hip" && key != "knee" && key != "ankle" && key != "ball" && key != "until" && key != "maxDrop")
             throw std::invalid_argument(clip + ": unknown motionWarp3D support field " + key);
     const auto begin = progress.front().phase, contact = progress.back().phase;
     const double until = settings.contains("until") ? number(settings.at("until"), "support.until") : contact;
@@ -122,10 +123,12 @@ void MotionWarp3D::Plan::plant(const animation::Rig& rig, const std::string& mod
         throw std::invalid_argument(clip + ": support requires start < until <= 1 and maxDrop >= 0");
     const auto name = label(settings, "ankle");
     const auto ankle = rig.resolve(name, model);
-    const auto knee = rig.nodes[ankle].parent;
-    if (knee < 0 || rig.nodes[knee].parent < 0)
-        throw std::invalid_argument(name + ": motionWarp3D support needs a knee and hip ancestor");
-    const auto hip = rig.nodes[knee].parent;
+    const auto leg =
+        animation::findLimb(rig, rig.hierarchy, model, ankle, settings.contains("hip") ? label(settings, "hip") : "",
+                            settings.contains("knee") ? label(settings, "knee") : "");
+    if (!leg)
+        throw std::invalid_argument(name + ": motionWarp3D support needs hip -> knee -> ankle on one limb");
+    const auto [hip, knee] = *leg;
     const auto offset = localOffset(settings, "ball");
     const double duration = rig.clips().at(clip).duration;
     const int steps = int(std::clamp(std::ceil((until - begin) * duration * 60), 1., 120.));

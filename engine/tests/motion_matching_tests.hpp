@@ -496,6 +496,16 @@ void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
         node = key(node.get<std::string>());
     for (const auto* side : {"left", "right"})
         index["feet"][side] = key(index["feet"][side].get<std::string>());
+    index["feet"]["left"] = {{"hip", key("thigh_l")}, {"knee", "calf_l"}, {"ankle", key("foot_l")}};
+    bad = index;
+    bad["feet"]["left"]["knee"] = "calf_r";
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "a matching leg cannot use the opposite knee");
+    bad = index;
+    bad["feet"]["left"]["knee"] = "thigh_l";
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "an index alias cannot double as another pivot");
+    bad = index;
+    bad["feet"]["left"].erase("hip");
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "matching needs both explicit pivots");
     matchTransferTests(c, index);
     const MotionMatching3D matcher(c, a.model, index);
     MotionQuery3D query;

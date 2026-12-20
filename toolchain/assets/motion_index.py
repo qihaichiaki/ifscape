@@ -171,13 +171,21 @@ def profile(data):
     if "feet" in data:
         feet = data["feet"]
         fields(feet, "/feet", {"left", "right", "maxShift", "lead", "settle"})
+        claimed = set(names)
         for side in ("left", "right"):
-            require(
-                valid_name(feet.get(side)) and feet[side] not in names,
-                "/feet/" + side,
-                "Choose the ankle directly above the corresponding contact point.",
-            )
-        require(feet["left"] != feet["right"], "/feet/right", "Choose distinct ankles.")
+            path = "/feet/" + side
+            leg = feet.get(side)
+            if isinstance(leg, dict):
+                fields(leg, path, {"hip", "knee", "ankle"})
+                for field in ("hip", "knee", "ankle"):
+                    value = leg.get(field)
+                    require(
+                        valid_name(value) and value not in claimed, path + "/" + field, "Choose a distinct leg joint."
+                    )
+                    claimed.add(value)
+            else:
+                require(valid_name(leg) and leg not in claimed, path, "Choose an ankle or a hip, knee, ankle mapping.")
+                claimed.add(leg)
         bound = {"maxShift": 0.24, "lead": 0.12, **feet}
         require(number(bound["maxShift"], 0, 2), "/feet/maxShift", "Expected 0..2 model units.")
         require(number(bound["lead"], 0, 0.3), "/feet/lead", "Expected 0..0.3 seconds.")
