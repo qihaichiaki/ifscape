@@ -125,6 +125,7 @@ add_library(ifscape_render STATIC
   src/rendering/placements.cpp
   src/rendering/frame_data.cpp
   src/rendering/irradiance.cpp
+  src/rendering/field_grid.cpp
   src/rendering/model.cpp
   src/rendering/morph.cpp
   src/rendering/morph_source.cpp

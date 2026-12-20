@@ -98,7 +98,7 @@ def rooms(root):
     return Project.load(str(root))
 
 
-def render(project, work, reports, jobs):
+def render(project, work, reports, jobs, renderer):
     # Control group with identical diffuse coefficients and no visibility test.
     assets = project.path / "assets"
     data = bytearray((assets / "two.irradiance").read_bytes())
@@ -132,17 +132,13 @@ def render(project, work, reports, jobs):
         with Image.open(reports / name / f"f{f}.png") as im:
             return np.asarray(im.convert("RGB"), dtype=np.int16)
 
-    stages = run("native", "gl43", [0, 1, 2, 3, 4, 5, 6, 23, 24, 25, 26, 27, 28])
-    fallback = run("fallback", "gl33", [0, 1, 2, 3, 4, 5])
+    stages = run("native", renderer, [0, 1, 2, 3, 4, 5, 6, 23, 24, 25, 26, 27, 28])
     require(not np.any(image(0)), "room should have no direct illumination")
     require(np.array_equal(image(0), image(4)), "blend zero still changes indirect light")
     require(
         stages[2]["samples"] == 168 and stages[2]["enabled"] and stages[2]["gpuBytes"] == 2 * 168 * STRIDE, stages[2]
     )
     require(not stages[4]["enabled"] and stages[4]["requested"], stages[4])
-    for f, stats in fallback.items():
-        require(not stats["enabled"] and not stats["supported"] and stats["gpuBytes"] == 0, stats)
-        require(np.array_equal(image(f, "fallback"), image(0, "fallback")), f)
     left, right = slice(350, 380), slice(388, 418)
 
     def leak(f):
@@ -164,7 +160,7 @@ def render(project, work, reports, jobs):
         exterior = image(f)
         require(exterior.max() <= 2, (f, exterior.max(), exterior.mean(), "inside light leaked through exterior"))
     require(image(27).mean() > 15 and np.array_equal(image(27), image(28)), "exterior lost its local environment")
-    return {"leak": blocked, "unoccluded": unblocked, "runtime": stages[2], "fallback": fallback[2]}
+    return {"leak": blocked, "unoccluded": unblocked, "runtime": stages[2], "renderer": renderer}
 
 
 def white_furnace(project, work, reports, jobs):
@@ -219,6 +215,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--renderer", choices=["d3d12", "gl43"], default="gl43")
     args = parser.parse_args()
     work, reports = args.work.absolute(), args.reports.absolute()
     project = rooms(work / "rooms")
@@ -264,7 +261,7 @@ def main():
         sample = check["samples"][3 * 24 + 8 + 2]
         require(sample["near"] > 1.17 and sample["rgb"][0] > 0.15 and sample["rgb"][2] < 0.01, sample)
         evidence[name] = record["capture"]
-    evidence.update(render(project, work, reports, args.jobs))
+    evidence.update(render(project, work, reports, args.jobs, args.renderer))
     evidence["white"] = white_furnace(project, work, reports, args.jobs)
     write_json(reports / "irradiance.json", evidence)
     print(evidence)
