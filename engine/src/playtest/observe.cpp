@@ -167,7 +167,7 @@ void addVisuals(World& world, const Json& rows, const World::DocumentLoader& rea
         }
         for (const auto& [key, value] : row.items()) {
             if (key != "id" && key != "parent" && key != "position" && key != "rotation" && key != "scale" &&
-                key != "mesh" && key != "light" && key != "probe" && key != "parentNode")
+                key != "mesh" && key != "light" && key != "probe" && key != "parentNode" && key != "decal")
                 throw std::invalid_argument("unsupported observer addition field: " + key);
         }
     }
@@ -181,6 +181,9 @@ void addVisuals(World& world, const Json& rows, const World::DocumentLoader& rea
                 checkFile(mesh.lodModel, true);
             checkFile(mesh.texture);
         }
+        if (source.decal)
+            for (const auto* file : source.decal->textures())
+                checkFile(*file);
         auto& entity = world.create(source.id);
         const auto instance = entity.instance;
         entity = source;
