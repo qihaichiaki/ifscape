@@ -18,7 +18,16 @@ from toolchain.build.identity import CMAKE_FILES
 from toolchain.build.package import inventory, is_link, sha256
 from toolchain.workspace.installation import STUDIO_SOURCE_LAUNCHER, packaged_studio_launcher
 from toolchain.workspace.locations import protect_generated
-from toolchain.projects.project import BUNDLED_EXAMPLES, ROOT, VERSION, Problem, read_object, scratch_dir, write_json
+from toolchain.projects.project import (
+    BUNDLED_EXAMPLES,
+    ROOT,
+    TEMPLATE_STEMS,
+    VERSION,
+    Problem,
+    read_object,
+    scratch_dir,
+    write_json,
+)
 from scripts.evidence import check_text_locations, packages, personal, report_files, require
 
 PREFIX = "Ifscape-v" + VERSION
@@ -101,9 +110,7 @@ def check_source(info):
             STUDIO_SOURCE_LAUNCHER,
             "scripts/Play-Web.cmd",
             "scripts/devkit.py",
-            "templates/2d/game.json",
-            "templates/3d/game.json",
-            "templates/platformer/game.json",
+            *(f"templates/{name}/game.json" for name in TEMPLATE_STEMS),
             *(f"examples/{sample}/game.json" for sample in BUNDLED_EXAMPLES),
             "tests/fixtures/motion/game.json",
             "tests/e2e/release_batch.py",

@@ -25,6 +25,8 @@
 
 ## 选择起点
 
+在工作包根目录运行 `.\Ifscape.Cli.exe hub templates --json`，可以直接查看每种起点的维度、语言、入口、场景、回放和指南。`compilerFree` 列出当前工作包无需另装编译器的平台。这条命令只读随包内容，无需遍历个人工程库。
+
 | 想做什么 | 新建时选择 | 命令行模板名 |
 | --- | --- | --- |
 | 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |
@@ -49,6 +51,8 @@
 ```powershell
 $cli = ".\Ifscape.Cli.exe"
 & $cli hub verify --json
+$catalog = & $cli hub templates --json | ConvertFrom-Json
+$catalog.templates | Select-Object template, language, dimension, compilerFree
 & $cli hub doctor --require windows --json
 $created = & $cli hub create "我的飞鱼" --template minnow --json | ConvertFrom-Json
 if (-not $created.ok) { throw $created.error.message }
@@ -61,7 +65,9 @@ $game = $created.path
 & $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
-`hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
+随附 Lua 播放器的工作包中，`new` 和 `hub create` 默认创建 3D Lua 基础场景。纯源码版的默认模板分别是 `2d` 和 `basic2d`。自动化时建议显式传入 `--template`。
+
+`hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio-windows`、`studio-web`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
 
 需要 Web 版本且当前工作包提供对应工具时，可继续。
 

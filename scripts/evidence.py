@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from toolchain.build.package import inventory, sha256
-from toolchain.projects.project import BUNDLED_EXAMPLES, VERSION, read_object
+from toolchain.projects.project import BUNDLED_EXAMPLES, TEMPLATES, VERSION, read_object
 from toolchain.sessions.runner import png_size
 
 
@@ -442,9 +442,8 @@ def packages(root, files, revision, source, source_sha, component):
         and installed["launch"]["exitCode"] == installed["initialProjects"] == 0
         and installed["checked"] > 0
         and installed["samples"] == sorted(BUNDLED_EXAMPLES)
-        and len(installed["templates"]) == 7 + len(BUNDLED_EXAMPLES)
-        and set(installed["templates"])
-        == {"2d", "3d", "basic2d", "basic3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES}
+        and len(installed["templates"]) == len(TEMPLATES)
+        and set(installed["templates"]) == set(TEMPLATES)
         and installed["archives"] == {prefix + "-Source.zip": source_sha, prefix + "-Studio.zip": studio_sha},
         "Installed workbench mismatch",
     )

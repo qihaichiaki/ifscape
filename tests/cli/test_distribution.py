@@ -95,9 +95,7 @@ class DistributionTests(unittest.TestCase):
                 "scripts/Studio.cmd",
                 "scripts/Play-Web.cmd",
                 "scripts/devkit.py",
-                "templates/2d/game.json",
-                "templates/3d/game.json",
-                "templates/platformer/game.json",
+                *(f"templates/{name}/game.json" for name in export.TEMPLATE_STEMS),
                 "examples/minnow/game.json",
                 "examples/skyway/game.json",
                 "tests/fixtures/motion/game.json",
@@ -108,6 +106,7 @@ class DistributionTests(unittest.TestCase):
         export.check_source({"files": files})
         for name in (
             "AGENTS.md",
+            "templates/basic3d/game.json",
             "licenses/README.md",
             "CMakeLists.txt",
             "engine/CMakeLists.txt",

@@ -61,7 +61,7 @@ def parser():
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=hub.TEMPLATES, default="2d")
+    new.add_argument("--template", choices=hub.TEMPLATES, help="defaults to basic3d in Lua kits, 2d in source builds")
     ids = new.add_mutually_exclusive_group()
     ids.add_argument("--id", help="choose a specific internal game id")
     ids.add_argument("--auto-id", action="store_true", help="allocate a short independent save id, even for a valid folder id")

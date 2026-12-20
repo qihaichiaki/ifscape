@@ -193,13 +193,13 @@
           <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
          </DockPanel>
          <DockPanel>
-          <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Margin="7,0,0,0"
+          <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Width="96" Margin="7,0,0,0"
                   Padding="10,0" FontSize="13" ToolTip="为所选工程生成新的 Windows 或 Web 游戏包"/>
           <Button x:Name="Enter" Content="Windows 工作台   →" Style="{StaticResource Primary}" Height="39"
                   ToolTip="浏览器显示 Studio 编辑器，游戏使用独立 Windows 窗口"/>
          </DockPanel>
          <DockPanel Margin="0,7,0,0">
-          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Margin="7,0,0,0"
+          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Width="96" Margin="7,0,0,0"
                   Padding="10,0" Height="34" FontSize="13" ToolTip="使用浏览器里的 Web 播放器打开 Studio"/>
           <Button x:Name="NativePlay" Height="34" FontSize="13" Content="Windows 原生试玩"
                   ToolTip="直接运行共创版，F8 可留下反馈。存档仅保留到退出，不需要浏览器。"/>

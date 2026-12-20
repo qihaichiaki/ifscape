@@ -158,6 +158,8 @@ try {
         Invoke-HubButton Save
         Wait-HubStudio
         if ($env:IFSCAPE_TEST_WEB -eq '1') {
+            [Console]::WriteLine('WEB_NEXT')
+            if ([Console]::ReadLine() -ne 'continue') { throw 'Studio verification interrupted' }
             $launched = $clock.ElapsedMilliseconds
             Invoke-HubButton WebStudio
             Wait-HubStudio
