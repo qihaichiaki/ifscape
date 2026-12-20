@@ -6,17 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import webbrowser
 
 from toolchain.workspace.locations import location, protect_generated
-from toolchain.build.package import package
 from toolchain.projects.project import ROOT, VERSION, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
 from toolchain.inspection.replay import compose, lookup, needs_render
 from toolchain.inspection import navigation
-from toolchain.sessions.runner import capture_paths, check_outputs, execute
-from toolchain.projects.validate import validate
-from toolchain.sessions.web import serve
-from toolchain.sessions.web_preview import PageLease, preview
 from toolchain.workspace.workspace import policy
 
 
@@ -39,6 +33,11 @@ def _interactive(args, project: Project, binary: Path, emit):
 
 
 def _serve(args, binary, emit, *, protected=(), **details):
+    import webbrowser
+
+    from toolchain.sessions.web import serve
+    from toolchain.sessions.web_preview import PageLease, preview
+
     persistent = getattr(args, "persistent", False)
     if persistent and args.serve_seconds is not None:
         raise Problem("usage", "Use --persistent or --serve-seconds, not both.")
@@ -98,6 +97,8 @@ def _summary(report, path: Path):
 
 
 def _plan(args, project, programs):
+    from toolchain.sessions.runner import capture_paths, check_outputs
+
     root = location("reports") / "local" / project.workspace / (args.platform + ("-dev" if args.dev else ""))
     report = Path(args.report).expanduser().resolve() if args.report else root / f"{args.command}.json"
     if report.suffix.lower() != ".json":
@@ -133,6 +134,8 @@ def _plan(args, project, programs):
 
 
 def _automate(args, project, binary, plan):
+    from toolchain.sessions.runner import execute
+
     report, screenshot, actions, nav_file = plan
     is_suite = args.command == "test"
     cases = []
@@ -203,6 +206,8 @@ def dispatch(args, emit):
         raise Problem("usage", "Specify the project once, either as an argument or with --project.")
     project = Project.load(args.project or args.directory)
     if args.command == "validate":
+        from toolchain.projects.validate import validate
+
         return {"project": project.id, "path": str(project.path), **validate(project)}
     interactive = args.command == "run" and not (args.script or args.frames is not None or args.headless
                                                  or args.scene or args.seed is not None or args.settings)
@@ -258,6 +263,8 @@ def dispatch(args, emit):
         return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
                 "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
+        from toolchain.build.package import package
+
         build_ms = round((time.perf_counter() - build_start) * 1000, 2)
         default = location("build") / "test-hosts" if args.test_host else location("dist") / f"v{VERSION}"
         dest = Path(args.dest).expanduser() if args.dest else default
