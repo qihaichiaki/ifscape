@@ -6,6 +6,16 @@ SamplerState tiled : register(s2);
 static const float Pi = 3.14159265;
 static const float3 luma = float3(.2126, .7152, .0722);
 #include "ibl.hlsli"
+float cloudShadow(float3 world) {
+    if (frame.weather.w == 0) return 1;
+    float2 at = world.xz - frame.sunDir.xz * (world.y / max(.065,frame.sunDir.y));
+    float2 p = (at - frame.cloudMap.xy) / frame.cloudMap.z;
+    Texture2D<float> shadows = ResourceDescriptorHeap[frame.weather.w];
+    float opacity = shadows.SampleLevel(linearClamp, p*.5+.5, 0);
+    float local = 1-smoothstep(.83,1,max(abs(p.x),abs(p.y)));
+    float lower = 1-smoothstep(540,1290,world.y/frame.clouds.y);
+    return 1 - .53 * opacity * local * lower;
+}
 float3 linearColor(float3 c) {
     return select(c <= 0.04045, c / 12.92, pow((c + .055) / 1.055, 2.4));
 }

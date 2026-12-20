@@ -6,7 +6,7 @@ float3 reflectedLight(HitSurface hit, float3 v) {
     float3 f0 = lerp(.04,hit.base,hit.metal);
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
-    float3 direct = frame.sunLight.rgb * lighting(n,v,sun,diffuse,f0,hit.rough);
+    float3 direct = frame.sunLight.rgb * lighting(n,v,sun,diffuse,f0,hit.rough) * cloudShadow(hit.p);
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
         direct *= visibility(origin,sun,frame.traceSettings.y);
     uint3 cells = reflectedCells(hit.p);

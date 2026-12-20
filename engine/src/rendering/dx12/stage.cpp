@@ -35,7 +35,7 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
 }
 Stage::Stage(Device& d, Assets& a, Images& images)
     : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), ambient_(d), reflections_(d), effects_(d, images),
-      scene(d, a, images) {
+      clouds_(d), scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
@@ -80,6 +80,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     grid_.plan(scene.state);
+    clouds_.plan(scene.state, c, viewport);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -96,6 +97,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         d_.mark("rayScene");
     }
     const auto hdr = b.rtv.cpu(0);
+    const int weather = clouds_.render(frame, viewport);
     const auto z = depth();
     d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
     cmd->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
@@ -174,7 +176,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + water + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
+    return passes_ + 1 + weather + water + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
            int(reflections_.active() && tracing_);
 }
 Json Stage::stats() const {
@@ -185,6 +187,7 @@ Json Stage::stats() const {
     result["post"] = post_.stats();
     result["effects"] = effects_.stats();
     result["ocean"] = water_.stats();
+    result["clouds"] = clouds_.stats();
     result["horizonOcclusion"] = ambient_.stats();
     result["reflections"] = reflections_.stats();
     result["hdr"] = true;

@@ -31,6 +31,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/reflections.cpp"
   "${dx_dir}/effects.cpp"
   "${dx_dir}/water.cpp"
+  "${dx_dir}/clouds.cpp"
   "${dx_dir}/post.cpp"
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
@@ -60,6 +61,9 @@ ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.h
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(cells CellsCS cs)
+ifscape_dxil(clouds CloudPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
+ifscape_dxil(clouds ShadowCloudPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
 ifscape_dxil(effects BillboardVS vs ${scene_headers})
 ifscape_dxil(effects RibbonVS vs ${scene_headers})
 ifscape_dxil(effects EffectsPS ps ${scene_headers})

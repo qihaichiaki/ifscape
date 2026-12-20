@@ -1,26 +1,12 @@
 #include "clouds.hpp"
+#include "cloud_seeds.hpp"
 #include "lighting.hpp"
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace ifscape::render {
 namespace {
-struct Lattice {
-    static constexpr int cells=16;
-    std::array<Vec4,cells*cells*cells> offsets;
-    Lattice() {
-        uint32_t seed=0x50e17c83;
-        const auto random=[&] {
-            seed^=seed<<13; seed^=seed>>17; seed^=seed<<5;
-            return float(seed>>8)*(1.f/16777216.f);
-        };
-        for (auto& v:offsets) for (int i=0;i<4;++i) v[i]=random();
-    }
-    const Vec4& at(int x,int y,int z,int size) const {
-        const int mask=size-1;
-        return offsets[((z&mask)*cells+(y&mask))*cells+(x&mask)];
-    }
+struct Lattice : CloudSeeds {
     float smooth(Vec3 point,int period) const {
         Vec3 p=point*float(period);
         glm::ivec3 base(p);
