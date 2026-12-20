@@ -106,6 +106,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         item.indexView = section.indexView;
         item.detail = {mesh.nearFade, weight, terrainWeight, section.material.groundHeightBlend};
         item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
+        item.trace = uint4(0, 0, NoOffset, NoOffset);
         const Box shift = section.morph ? shape(item, *section.morph, pose) : Box{};
         const auto* skin = skinned ? &pose.palettes[section.skin] : nullptr;
         item.flags.z = skin ? palette(*skin) : NoOffset;
@@ -174,6 +175,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
+    state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
     environmentMaps(c.world);
     for (const auto& [id, e] : c.world.entities()) {
         if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)

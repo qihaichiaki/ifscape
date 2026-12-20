@@ -24,6 +24,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/scene.cpp"
   "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
+  "${dx_dir}/rays.cpp"
   "${dx_dir}/stage.cpp"
 )
 target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
@@ -45,11 +46,14 @@ ifscape_dxil(reduce ReduceCS cs)
 set(scene_headers "${dx_dir}/shaders/scene.hlsli" "${dx_dir}/shaders/objects.hlsli")
 ifscape_dxil(culling PrepareCS cs ${scene_headers})
 ifscape_dxil(culling PlaceCS cs ${scene_headers})
+ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
+ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(world MeshVS vs ${mesh_headers})
 ifscape_dxil(world MeshPS ps ${mesh_headers})
+ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/world.hlsl" "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
 ifscape_dxil(screen SkyPS ps ${screen_headers})
 ifscape_dxil(screen ResolvePS ps ${screen_headers})

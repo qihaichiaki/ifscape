@@ -9,7 +9,7 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 26 * 16 && sizeof(SceneData) == 31 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 32 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
@@ -52,6 +52,7 @@ struct Scene {
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     uint opaque{}, slots{};
+    uint64_t residency{};
 
   private:
     Device& d_;

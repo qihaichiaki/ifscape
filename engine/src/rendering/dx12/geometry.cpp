@@ -134,6 +134,7 @@ void Scene::trim(const Assets::Names& keep) {
         if (!row.first.starts_with("assets/") || keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->bytes();
+        ++residency;
         d_.retire(row.second);
         return true;
     });
@@ -141,6 +142,7 @@ void Scene::trim(const Assets::Names& keep) {
         if (keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->buffer.capacity;
+        ++residency;
         d_.retire(row.second);
         return true;
     });
