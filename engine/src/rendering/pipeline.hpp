@@ -1,4 +1,5 @@
 #pragma once
+#include "grading.hpp"
 #include "gl.hpp"
 #include "frame_timer.hpp"
 #include <array>
@@ -52,7 +53,7 @@ public:
     explicit Lens(Assets& assets);
     void prepare(int w,int h,bool hdr);
     Vec2 begin(Program& grade,const Camera3D& camera) const;
-    int resolve(const Target& output,Vec4 grading);
+    int resolve(const Target& output, Vec4 grading, Grading& color, const Environment& env);
     size_t bytes() const;
     void release() { buffers_.reset(); }
 private:
@@ -66,6 +67,7 @@ private:
 class Pipeline {
 public:
   Pipeline(Assets& assets, FrameTimer& timer);
+  Grading color;
   // Opaque scene, separate destination for depth-aware water, planar reflection.
   Target scene;
   Multisample coverage;

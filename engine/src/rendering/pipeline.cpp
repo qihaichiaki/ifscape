@@ -151,7 +151,7 @@ size_t Multisample::bytes() const {
 }
 
 Pipeline::Pipeline(Assets& assets, FrameTimer& timer)
-    : assets_(assets), timer_(timer), down_(assets, "sky.vert", "downsample.frag"),
+    : color(assets), assets_(assets), timer_(timer), down_(assets, "sky.vert", "downsample.frag"),
       up_(assets, "sky.vert", "upsample.frag"), grade_(assets, "sky.vert", "grade.frag"),
       present_(assets, "sky.vert", "present.frag") {
 #ifdef __EMSCRIPTEN__
@@ -280,6 +280,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
     const Vec4 grading(exposure,env.bloom,env.vignette,env.saturation);
     grade_.set("grading",grading);
+    color.apply(grade_, env);
     grade_.set("occlusion", Vec2(horizon_ ? 0.f : env.ambientOcclusion, env.occlusionRadius));
     grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     applyMist(grade_,c.world);
@@ -306,7 +307,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
         focus(params);
         glBindVertexArray(screen_.id());
         glDepthMask(GL_FALSE);
-        calls+=lens_->resolve(graded_,grading);
+        calls += lens_->resolve(graded_, grading, color, env);
         timer_.mark("depthOfField");
     }
 

@@ -213,6 +213,12 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("shadowCascades",v.shadowCascades); a("shadowSoftness",v.shadowSoftness);
         a("shadowCache", v.shadowCache);
         a("exposure",v.exposure); a("bloom",v.bloom);
+        a("filmic", v.filmic);
+        a("warmth", v.warmth);
+        a("tint", v.tint);
+        a("contrast", v.contrast);
+        a("look", v.look);
+        a("lookStrength", v.lookStrength);
         a("bloomThreshold",v.bloomThreshold); a("vignette",v.vignette); a("saturation",v.saturation);
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("samples",v.samples);
@@ -582,6 +588,12 @@ void validateComponent(const Environment& environment) {
             finiteVector(env.mirrorNormal) && glm::length(env.mirrorNormal)>1.e-6f,
             "invalid mirror plane or render scale");
     require(env.ibl.empty() || probePath(env.ibl),"expected a baked assets/*.ibl environment");
+    require(env.look.empty() || (assetPath(env.look) && env.look.ends_with(".look")),
+            "expected a baked assets/*.look color volume");
+    require(env.warmth >= -1 && env.warmth <= 1 && env.tint >= -1 && env.tint <= 1,
+            "warmth and tint must be in [-1,1]");
+    require(env.contrast >= .25f && env.contrast <= 2, "contrast must be in [0.25,2]");
+    require(env.lookStrength >= 0 && env.lookStrength <= 1, "lookStrength must be in [0,1]");
     require(env.iblIntensity>=0 && std::isfinite(env.iblIntensity) && std::isfinite(env.iblRotation) &&
             env.iblBackground>=0 && env.iblBackground<=1,"invalid probe intensity, rotation or background");
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");

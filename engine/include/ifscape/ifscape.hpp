@@ -256,6 +256,10 @@ struct Environment {
     float shadowSoftness = 0; // 0: fixed PCF, 0..1: blocker-dependent penumbra
     // Exposure in stops. Bloom threshold is measured in exposed linear light.
     float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
+    bool filmic = false;
+    float warmth = 0, tint = 0, contrast = 1;
+    std::string look; // compiled .look volume, scene-linear or display sRGB
+    float lookStrength = 1;
     float ambientOcclusion = .55f, occlusionRadius = .65f;
     bool horizonOcclusion = false; // native depth and normal prepass, for indirect light only
     bool fxaa = true;

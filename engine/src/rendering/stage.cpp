@@ -47,6 +47,8 @@ Model& Stage::asset(const std::string& file) {
 }
 void Stage::preload(const std::string& file) {
     if (assetExtension(file)==".ibl") probes_.preload(file);
+    else if (assetExtension(file) == ".look")
+        pipeline_.color.load(file);
     else asset(file);
 }
 void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced) {
@@ -54,6 +56,7 @@ void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced
     queue_.clear();
     poses_.clear();
     probes_.trim(keep);
+    pipeline_.color.trim(keep);
     lights_.clearFrame();
     std::erase_if(models_, [&](const auto& row) {
         const bool retired = !row.first.starts_with("@") && !keep.contains(row.first);
@@ -73,6 +76,8 @@ void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced
 void Stage::prepare(const World& world) {
     temporal_.reset();
     probes_.prepare(world);
+    if (!world.environment.look.empty())
+        pipeline_.color.load(world.environment.look);
     if (world.ocean && !sea_) sea_.emplace(assets_);
     if (usesSkyNoise(world.environment) && !clouds_) clouds_.emplace(assets_);
     for (const auto& [id,e]:world.entities())
@@ -651,6 +656,7 @@ Json Stage::stats() const {
                    {"drawnTrianglesWithShadows", triangles_},
                    {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
+    result["color"] = pipeline_.color.stats();
     result["shadowCache"] = history_.describe();
     result["horizonOcclusion"] = {{"enabled", horizonActive_},
                                   {"surfaceDraws", surfaceCalls_},
