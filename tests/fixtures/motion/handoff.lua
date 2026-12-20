@@ -38,6 +38,15 @@ local function grip(c,r)
 end
 
 local function start(c)
+    -- Probe both future poses without advancing the actors or losing the prop.
+    local before=c.worldPoint("cargo",{0,0,0})
+    local offer={actor=a.grip.actor,node=a.grip.node,offset=a.grip.offset,motion=a.motion,event="pass",
+        constraints={{type="rotate",node="hand_r",target={-6,-34,34}}}}
+    local take={actor=b.grip.actor,node=b.grip.node,offset=b.grip.offset,motion=b.motion,event="pass",
+        layers={{animation="Counter_Give",root="index_01_l",time=2.3}},
+        constraints={{type="rotate",node="hand_l",target={-35,-6,51}}}}
+    c.state.approach=c.contactApproach3D(offer,take,{yaw=0})
+    assert(distance(before,c.worldPoint("cargo",{0,0,0}))<1e-6)
     s=h.begin(c,a,b,"pass")
     legs={}
     for _,id in ipairs({"seller","buyer"}) do

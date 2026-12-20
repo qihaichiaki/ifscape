@@ -651,7 +651,7 @@ AREAS = {
     "engine/web/bundle.js": "web_bundle",
     "engine/src/playtest/motion.hpp": "motion",
     "engine/src/animation/": "motion",
-    "engine/src/animation/animation3d.cpp": "animation3d",
+    "engine/src/animation/animation3d.cpp": "animation3d contact_pair3d",
     "engine/src/animation/motion_warp3d.cpp": "core animation3d",
     "engine/include/ifscape/motion_warp3d.hpp": "core animation3d",
     "engine/tests/motion_warp_tests.hpp": "core animation3d",
@@ -677,6 +677,7 @@ AREAS = {
     "engine/tests/contact_fit_tests.hpp": "core contact_pair3d",
     "docs/contact_fit3d.md": "core contact_pair3d",
     "tests/fixtures/motion/handoff.lua": "contact_pair3d",
+    "tests/fixtures/motion/approach.lua": "contact_pair3d",
     "engine/tests/foot_lock_tests.hpp": "core replay.locomotion",
     "docs/footing3d.md": "core replay.locomotion motion_matching stairs3d",
     "engine/src/animation/document.cpp": "core animation3d animation_residency model_nodes",
@@ -735,7 +736,7 @@ AREAS = {
     "engine/tests/inertial_tests.hpp": "core animation3d",
     "docs/animation_graph3d.md": "core animation3d",
     "engine/src/animation/root_motion": "core animation3d cli.root_motion",
-    "engine/include/ifscape/animation3d.hpp": "animation3d",
+    "engine/include/ifscape/animation3d.hpp": "animation3d contact_pair3d",
     "engine/shaders/world.vert": "animation3d instances skinning temporal",
     "engine/tests/animation3d.hpp": "animation3d",
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
@@ -768,7 +769,7 @@ AREAS = {
     "toolchain/assets/preflight": "cli.dcc cli.fbx cli.fbx_batch cli.retarget",
     "tests/fixtures/dcc/": "cli.dcc cli.fbx",
     "docs/blender.md": "cli.dcc cli.fbx cli.fbx_batch cli.guide",
-    "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
+    "docs/animation3d.md": "animation3d contact_pair3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
         "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget "
         "cli.retarget_plan cli.ragdoll cli.lod skinning contact_pair3d"
