@@ -87,7 +87,13 @@ python ifscape.py studio project ../MyGame --op terrain.view --args @stroke.json
 
 每笔必须有正值 `radius`（米）、`points`，可选 `strength`（0～1，默认 1）和 `hardness`（实心半径占比，默认 0.4）。`raise` / `lower` 按 `amount` 米增减并限制在原高度范围内。`flatten` 收向指定世界海拔 `height`，省略时取落笔点的高度。`smooth` 对高度做邻域平均。`paint` 需要填写 `layer` 名称，`erase` 擦去手绘覆盖率。同一草稿最多 512 笔、8192 个路径点，每笔外接区域最多 1024² 格点。视口按镜头补入远处的地表，未加载分区里的道具仍不可见。超过 64 个临时模型时会合并相邻块，`grouped` 是合并后绘制的块数，`stride` 是视口内每轴的格点采样步长。放大可以恢复原始精度。简化预览使用配方材质，不含单个地块的局部材质覆盖。另存始终使用原分辨率。
 
-连接工作台时，可用 `studio op` 传 `terrain.sculpt`、`keep:true` 留一份草稿。后续传 `draft` 与完整 `strokes`，相同前缀直接复用，删去末笔即可撤销。`terrain.view` 传 `draft`、`ticket` 复用实时试载，结束时用 `terrain.view` 传 `draft` 与 `release:true` 释放。试算不改变游戏、存档和源场景。角色、树木和手动放置的物件不会自动跟随起伏。
+连接工作台时，可用 `studio op` 传 `terrain.sculpt`、`keep:true` 留一份草稿。后续传 `draft` 与完整 `strokes`，相同前缀直接复用，删去末笔即可撤销。`terrain.view` 传 `draft`、`ticket` 复用实时试载，结束时用 `terrain.view` 传 `draft` 与 `release:true` 释放。试算不改变游戏、存档和源场景。
+
+### 保留物件与地面的高度差
+
+默认固定物件。`terrain.sculpt` 返回 `contacts`，按“原本近地优先、位移幅度降序”列出脚下地面变化至少 1 毫米的主场景静态根。`delta` 是应移动的高度（米）。`gap` 取原点或模型包围盒底部离原地表更近的带符号距离，绝对值不超过 0.15 米标记 `near`。仅在原点 XZ 采样，宽建筑仍应检查边角。传 `"contacts":{"query":"pine","start":0,"limit":64}` 可筛选、翻页，`terrain.strokes` 也接受这个对象。
+
+在相同 `strokes` 上加 `"follow":["tower","pine"]`，重新试算。可指定最多 128 个地形内、可见、无关节的静态根物件或带子级的根。物件仅按原点下方的近景三角面高差沿世界 Y 位移，保留水平位置、旋转、缩放、子级、已有偏移和嵌入深度。子级可在画面里点选并定位根。动态刚体、实例组和其他分区内物件不参与。保留的草稿沿用最近一次的选择，传 `"follow":[]` 可清空。独立的 `terrain.view`、`terrain.derive` 需传相同列表，另存笔迹也会记录它。
 
 ### 与正在绘制的人协作
 

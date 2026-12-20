@@ -172,6 +172,65 @@ class TerrainSculpt(TestCase):
         self.assertNotIn("terrainOffer", self.op("strokes"))
         self.assertEqual(self.op("strokes")["plan"]["strokes"], [HILL, SNOW])
 
+    def test_selected_props_keep_their_original_clearance_without_moving_the_bridge(self):
+        self.load()
+        name = "scenes/ridge/main.json"
+        path = self.root / name
+        scene = read_object(path)
+        terrain_y = terrain.plan(self.project, RECIPE, self.value).sample(0.21, -0.16)["position"][1]
+        pivot = [0.21, terrain_y + 0.52, -0.16]
+        scene["prefabs"] = {"Post": dict(mesh=dict(model="@cube"), position=pivot)}
+        scene["entities"] += [
+            dict(id="gate", prefab="Post"),
+            dict(id="flag", parent="gate", position=[0, 2, 0], mesh=dict(model="@cube")),
+            dict(id="bridge", position=[0, 4, 0], mesh=dict(model="@cube")),
+            dict(id="player", mesh=dict(model="@cube"), body3d=dict(type="dynamic")),
+        ]
+        write_json(path, scene)
+        self.s = Session(self.project)
+        args = dict(scene=name, out="scenes/delta", strokes=[HILL])
+        first = self.op(**args, keep=True)
+        draft = first["draft"]
+        props = first["contacts"]
+        self.assertEqual((props["follow"], props["near"], props["total"]), ([], 1, 2))
+        row = props["items"][0]
+        self.assertEqual(row["id"], "gate")
+        self.assertAlmostEqual(row["gap"], 0.02, places=6)
+        self.assertEqual(self.s.terrain_draft.grid.contacts.item("flag"), row)
+        for invalid in (["player"], ["flag"], ["gate", "gate"], ["terrain_0_0"], ["marker", 1], ["unknown"]):
+            with self.assertRaises(Problem):
+                self.op(**args, draft=draft, follow=invalid)
+        self.assertEqual(self.s.terrain_draft.ticket, first["ticket"])
+        follow = ["gate"]
+        check = self.op(**args, draft=draft, follow=follow, contacts=dict(query="BRI", limit=1))
+        self.assertEqual(check["contacts"]["items"][0]["id"], "bridge")
+        self.assertNotEqual(check["ticket"], first["ticket"])
+        with self.assertRaises(Problem):
+            self.op("derive", **args, follow=[], draft=draft, ticket=check["ticket"])
+        saved = self.op("derive", **args, follow=follow, draft=draft, ticket=check["ticket"])["terrain"]
+        self.assertEqual(read_object(path), scene)
+        self.assertEqual(read_object(self.root / saved["strokes"])["follow"], follow)
+        after = read_object(self.root / saved["entry"])
+        self.assertEqual(after["entities"][-3:], scene["entities"][-3:])
+        self.assertEqual(after["prefabs"], scene["prefabs"])
+        ground = terrain.plan(self.project, saved["recipe"], read_object(self.root / saved["recipe"])).sample(
+            0.21, -0.16
+        )["position"][1]
+        self.assertAlmostEqual(after["entities"][-4]["position"][1], ground + 0.52, places=6)
+
+    def test_batched_contact_heights_match_authoritative_surface_samples(self):
+        self.load()
+        self.op(strokes=[HILL], keep=True)
+        from apps.studio.terrain_window import heights
+        import numpy as np
+
+        grid = self.s.terrain_draft.grid.surface
+        rng = np.random.default_rng(81)
+        x = np.r_[rng.uniform(-64, 64, 333), -64, 0, 64]
+        z = np.r_[rng.uniform(-32, 32, 333), 32, 0, -32]
+        expected = [grid.sample(float(a), float(b))["position"][1] for a, b in zip(x, z)]
+        np.testing.assert_allclose(heights(grid, x, z), expected, rtol=0, atol=1e-6)
+
     def test_author_override_persists_when_visually_identical(self):
         self.load()
         args = dict(strokes=[dict(tool="paint", layer="河床", points=[[0, 0]], radius=0.2)], out="scenes/fixed")

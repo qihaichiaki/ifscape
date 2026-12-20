@@ -17,6 +17,7 @@ export function layout(){
       <button id="sculptTop" title="从上方查看整块地形">${icon('grid')}俯视</button>
       <button id="sculptFog" title="保留场景雾效">场景雾</button>
       <button id="sculptShare" title="复制、粘贴或检查协作笔迹">笔迹…</button>
+      <button id="sculptGround" title="查看地表升降影响，手动选择哪些物件跟随" hidden>贴地</button>
       <button id="sculptBefore" class="push" title="在相同镜头查看本轮编辑前的地形">对照原图</button>
       <button id="sculptUndo" title="撤销一笔 · Ctrl+Z">${icon('undo')}撤销</button>
       <button id="sculptRedo" title="重做一笔 · Ctrl+Y">${icon('redo')}重做</button>
@@ -27,7 +28,7 @@ export function layout(){
         <b id="sculptBadge">载入地形…</b>
       </div>
       <div id="sculptInspect" class="mono"></div>
-      <small>左键绘制　·　右键旋转　·　中键平移　·　滚轮缩放　·　[ ] 调半径</small>
+      <small id="sculptHint">左键绘制　·　右键旋转　·　中键平移　·　滚轮缩放　·　[ ] 调半径</small>
     </div>
     <div class="sculpt-side scroll">
       <div id="sculptSource" hidden>
@@ -36,6 +37,7 @@ export function layout(){
         <button id="sculptLoad">核对并载入</button>
       </div>
       <div id="sculptBrush"></div>
+      <div id="sculptContacts" hidden></div>
       <div id="sculptExchange" hidden>
         <b id="sculptSummary"></b>
         <div id="sculptChanges" class="scroll"></div>

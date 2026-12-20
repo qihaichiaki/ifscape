@@ -159,6 +159,9 @@ class Grid:
                 label,
             )
         self.indexed = index is not None
+        from .terrain_contacts import Contacts
+
+        self.contacts = Contacts(self)
 
     def check_media(self, name):
         expected = self.media.get(name)
@@ -214,7 +217,10 @@ class Grid:
     def outputs(self, out, assets, folder, strokes):
         sources, index = self.recipe_files(folder)
         yield from sources.items()
-        yield folder + "/strokes.json", compiler._json(dict(scene=self.entry, recipe=self.recipe, strokes=strokes))
+        replay = dict(scene=self.entry, recipe=self.recipe, strokes=strokes)
+        if self.contacts.chosen:
+            replay["follow"] = self.contacts.chosen
+        yield folder + "/strokes.json", compiler._json(replay)
         media = index["media"]
 
         def emit(name, raw=None):
@@ -226,6 +232,7 @@ class Grid:
         for name in ("base.png", "normal.png", "surface.png"):
             yield emit(name)
         main = deepcopy(self.source)
+        self.contacts.apply(main)
         if self.partitioned:
             look = {row["id"]: row for row in main["partition"]["cells"]}
         else:

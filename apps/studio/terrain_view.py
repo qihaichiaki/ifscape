@@ -193,6 +193,10 @@ class Viewport:
         lens = Camera(camera, width, height)
         missing, blocks = self.window.select(lens, self.loaded)
         active = grid.editor.dirty
+        if not original:
+            moves = list(grid.contacts.positions())
+            if moves:
+                query["previews"] = moves
         staged = len(self.files)
         try:
             if blocks:
@@ -232,6 +236,10 @@ class Viewport:
             pick = frame["pick"]
             entity = self.ids.get(pick["id"], pick["id"])
             result["id"] = entity
+            if not original and entity not in grid.ids:
+                contact = grid.contacts.item(entity)
+                if contact:
+                    result["contact"] = contact
             world = (pick.get("surface") or {}).get("world")
             if world and entity in grid.ids:
                 source = grid.surface
