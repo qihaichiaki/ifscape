@@ -89,7 +89,7 @@ def _check_destination(target, previous):
             raise Problem("bad_model", "The destination is not a binary glTF model.", file=str(target))
 
 
-def _publish(staged, target, previous, recheck):
+def _publish(staged, target, previous, recheck=None):
     _check_destination(target, previous)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Stage next to the destination for a single-volume atomic rename, even
@@ -106,7 +106,8 @@ def _publish(staged, target, previous, recheck):
             pending.unlink(missing_ok=True)
             raise
     try:
-        recheck(pending)
+        if recheck is not None:
+            recheck(pending)
         _check_destination(target, previous)
         if previous is not None:
             os.replace(pending, target)
