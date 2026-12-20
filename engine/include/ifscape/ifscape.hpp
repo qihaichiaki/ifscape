@@ -157,6 +157,8 @@ struct Cloth3D {
     // Each group fits one convex collider to the corresponding skinned
     // regions of the parent. The first joint supplies the moving basis.
     std::vector<std::vector<std::string>> hulls;
+    uint16_t worldMask = 0; // opt in to one-way collisions with solid body3d categories
+    float strainLimit = 0;  // optional post-contact stretch ratio above rest (0 disables)
     void validate() const;
 };
 // Named glTF subtrees. The closest rule wins, "*" changes the default

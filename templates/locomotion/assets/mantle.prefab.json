@@ -8,10 +8,11 @@
       "density": 0.285, "drag": 0.38, "bend": 125, "damping": 1.7,
       "windScale": 0.15, "wind": [0, 0, 0.22],
       "substeps": 12, "iterations": 4, "thickness": 0.014, "friction": 0.14,
+      "worldMask": 1, "strainLimit": 0.075,
       "hulls": [
         ["spine_03", "spine_02"],
         ["lowerarm_l", "hand_l"], ["lowerarm_r", "hand_r"],
-        ["calf_l"], ["calf_r"]
+        ["calf_l"], ["calf_r"], ["Head"]
       ],
       "capsules": [
         {"nodeA": "spine_03", "nodeB": "spine_01", "a": [0, 0.04, 0], "b": [0, 0, 0], "radius": 0.148},

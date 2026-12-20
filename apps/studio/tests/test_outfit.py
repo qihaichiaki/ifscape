@@ -36,6 +36,7 @@ class Outfit(TestCase):
         ]
         self.recipe = self.op(self.left, "outfit", id="actor", add=self.items)["recipe"]
         self.manual = dict(
+            Head="helmet",
             spine_03="coat",
             spine_02="coat",
             spine_01="pelvis",
@@ -77,7 +78,7 @@ class Outfit(TestCase):
         self.assertEqual((self.dest / "assets/mantle.prefab.json").read_bytes(), before)
         saved = read_object(self.dest / self.right.doc.scene)
         row = next(r for r in saved["entities"] if r["id"] == "courier_mantle")
-        hulls = [["coat"], ["mittL"], ["mittR"], ["shinL"], ["shinR"]]
+        hulls = [["coat"], ["mittL"], ["mittR"], ["shinL"], ["shinR"], ["helmet"]]
         self.assertEqual(row["mesh"], {"cloth": {"capsules": capsules, "hulls": hulls}})
 
     def test_bind_axes_preserve_model_space_offsets(self):

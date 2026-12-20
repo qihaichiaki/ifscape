@@ -7,7 +7,7 @@ import {CapsuleEdit,rigFor} from './cloth-edit.js';
 const length=v=>num(v*1000)+' mm';
 const name=(c,i)=>c.nodeA?c.nodeA+(c.nodeB&&c.nodeA!==c.nodeB?' → '+c.nodeB:''):'局部胶囊 '+(i+1);
 const cell=(label,value)=>`<div class="cloth-value"><span>${label}</span><strong>${esc(value)}</strong></div>`;
-const hitLabel=hit=>hit.hull!=null?'蒙皮凸体 '+(hit.hull+1):hit.capsule<0?'地面':'胶囊 '+(hit.capsule+1);
+const hitLabel=hit=>hit.body!=null?esc(hit.body):hit.hull!=null?'蒙皮凸体 '+(hit.hull+1):hit.capsule<0?'地面':'胶囊 '+(hit.capsule+1);
 
 export const showCloth=(app,id)=>showTrial(app,ClothTrial,id);
 
@@ -119,6 +119,7 @@ class ClothTrial extends Trial{
       <p class="hint">对比静止边长，表示几何拉伸。亮线标出该边。</p>
       <h3>穿透最深处</h3>${gap('pinOverlap')}${gap('overlap')}
       ${cell('接触投影次数',s.contacts)}
+      ${s.worldContacts!=null?cell('场景接触投影',s.worldContacts):''}
       ${this.data.hulls?.length?`<h3>蒙皮凸体 · 含布料厚度</h3>
         ${s.hullSamples.map((count,i)=>`<button class="cloth-hit" data-hull="${i}">
         <span class="clip">${i+1} · ${esc(this.data.settings.hulls[i].join(' + '))}</span> <b>${count} 点</b></button>`).join('')}`:''}

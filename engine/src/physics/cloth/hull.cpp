@@ -117,6 +117,31 @@ void HullStep::prepare(const Hull& u, const Hull& v, float from, float to, Vec3 
     }
 }
 
+float HullStep::clearance(Vec3 at, Vec3 direction, float limit) const {
+    const auto p = (at - pivot1) * after;
+    const auto v = direction * after;
+    float entry = 0, exit = limit;
+    for (size_t i = 0; i < Hull::axes; ++i) {
+        const auto d = glm::dot(p, directions[i]), s = glm::dot(v, directions[i]);
+        const float a = end[i].x - d, b = end[i].y - d;
+        if (std::abs(s) < 1.e-8f) {
+            if (a >= 0 || b <= 0)
+                return limit;
+            continue;
+        }
+        if (s > 0) {
+            entry = std::max(entry, a / s);
+            exit = std::min(exit, b / s);
+        } else {
+            entry = std::max(entry, b / s);
+            exit = std::min(exit, a / s);
+        }
+        if (entry >= exit)
+            return limit;
+    }
+    return exit <= 1.e-6f ? limit : entry;
+}
+
 bool HullStep::project(Vec3 previous, Vec3 at, bool sweep, Contact& hit) const {
     const auto a = (previous - pivot0) * before, b = (at - pivot1) * after;
     // Clip the segment in the co-rotating frame against the two moving

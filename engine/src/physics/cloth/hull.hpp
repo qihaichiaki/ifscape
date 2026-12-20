@@ -30,5 +30,6 @@ struct HullStep {
     std::array<Vec2, Hull::axes> start, end;
     void prepare(const Hull& u, const Hull& v, float from, float to, Vec3 delta, float thickness);
     bool project(Vec3 previous, Vec3 at, bool sweep, Contact& hit) const;
+    float clearance(Vec3 at, Vec3 direction, float limit) const;
 };
 } // namespace ifscape::cloth

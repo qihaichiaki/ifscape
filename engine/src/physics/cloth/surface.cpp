@@ -1,5 +1,6 @@
 #include "surface.hpp"
 #include "hull_source.hpp"
+#include "physics/particle_contacts.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
@@ -138,7 +139,10 @@ void Instance::step(const Context& c, Assets& assets, const Entity& e, float dt)
     };
     for (const auto& cap : input->capsules)
         target.obstacles.push_back({endpoint(cap.a, cap.nodeA), endpoint(cap.b, cap.nodeB), cap.radius});
-    solver.move(*input, std::move(target), c.world.environment.wind, float(c.worldTime), dt);
+    std::optional<ParticleContacts> world;
+    if (input->worldMask)
+        world.emplace(c.collision3D(), input->worldMask, e.id, e.parent);
+    solver.move(*input, std::move(target), c.world.environment.wind, float(c.worldTime), dt, world ? &*world : nullptr);
     if (!input->proxy.empty())
         proxy.deform(solver);
     for (auto& part : parts)

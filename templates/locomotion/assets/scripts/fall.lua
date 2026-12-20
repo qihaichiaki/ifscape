@@ -24,7 +24,17 @@ local function hit(c, s, dt)
     if s.actor.grounded and s.actor.carried then
         for i=1,3 do velocity[i] = v[i]+s.actor.carried[i]/dt end
     end
-    local ids = c.ragdoll3D("actor",rig.config.ragdoll,{velocity=velocity})
+    -- A thicker back leaves room for the clasp and folds against the floor.
+    -- The padding belongs to this rig. Keep other actors' profiles intact.
+    local profile, padding = rig.config.ragdoll, rig.config.mantlePadding
+    if s.mantle and padding then
+        profile = c.readJson(profile)
+        profile.mask = padding.mask
+        for _,bone in ipairs(profile.bones) do
+            for key,value in pairs(padding.bones[bone.node] or {}) do bone[key] = value end
+        end
+    end
+    local ids = c.ragdoll3D("actor",profile,{velocity=velocity})
     local yaw = math.rad(s.yaw)
     c.impulse3D(ids[rig.config.impact],{-55*math.sin(yaw),4,-55*math.cos(yaw)})
     s.fall = {base=visual.position,age=0,quiet=0}
