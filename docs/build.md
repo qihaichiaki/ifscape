@@ -21,6 +21,29 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - `build --json` 返回本次的 `work`。先看 `stageMs`、`resources.copied`、`removed`、`dataPacked`，再看 `engine` 与 `targets` 的编译、链接次数。只换一张图通常无需重新链接播放器。
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
 
+## 交付方式和耗时
+
+默认同时生成展开的游戏目录、ZIP 和同名 `.manifest.json` 清单。只需交付压缩包时，加 `--zip-only`。引擎从已核对的构建文件直接写入 ZIP，同时核对各文件的 SHA-256，最后重读压缩包检查 CRC。校验失败时不会替换上一次有效的交付。两种方式的 ZIP 和清单内容一致。
+
+```powershell
+python ifscape.py package $p -p windows --dest ..\ship --zip-only --json
+python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
+```
+
+`package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
+
+在 JSON 结果中，`archive` 和 `manifest` 给出交付文件路径。只生成 ZIP 时 `zipOnly` 为真，`directory` 为 `null`。耗时只记在本次返回的 `work` 中，不写入交付清单。
+
+| 字段 | 判断依据 |
+| --- | --- |
+| `buildMs`、`packageMs` | 分别为构建或复核已有构建所用时间、从检查输入到写出交付所用时间，单位毫秒 |
+| `inputsMs`、`prepareMs` | 工程与构建身份核对、已有交付检查和输入文件定位 |
+| `copyMs`、`inventoryMs` | 生成展开副本、整理许可说明和核对文件清单。只生成 ZIP 时 `copyMs` 为零 |
+| `zipMs`、`crcMs`、`installMs` | 写入 ZIP、重读核对 CRC、计算归档摘要并放入最终位置 |
+| `sourceBytes`、`storedFiles`、`storedBytes` | 全部展开文件字节数、跳过二次压缩的媒体文件数及其字节数 |
+
+体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
+
 ## Web
 
 部署包中的文件需要在同一目录下，通过 HTTP 本地预览，线上使用 HTTPS。为 `.wasm` 提供 `application/wasm` 类型。允许对 `game.data` 做传输压缩，确保服务器发送正确的 `Content-Encoding`。用 `serve --help` 查看本机预览选项。

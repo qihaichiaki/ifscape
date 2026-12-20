@@ -607,8 +607,10 @@ class HubTests(unittest.TestCase):
         player = binary / "game.exe"
         player.write_bytes(b"first")
 
-        def package(source, platform, folder, output, *, dev):
-            return publish(source.id, platform, folder, output, "same-name", profile="dev" if dev else "release")
+        def package(source, platform, folder, output, *, dev, zip_only):
+            return publish(
+                source.id, platform, folder, output, "same-name", profile="dev" if dev else "release", zip_only=zip_only
+            )
 
         with patch.object(game_export, "build", side_effect=Problem("build_failed", "compile", log="missing")):
             with self.assertRaises(Problem) as caught:
@@ -633,3 +635,11 @@ class HubTests(unittest.TestCase):
             self.assertEqual(third["profile"], "dev")
             self.assertTrue(build.call_args.kwargs["dev"])
             self.assertFalse(build.call_args.kwargs["release"])
+            preview = self.run_hub(*args, "--zip-only", "--preview")
+            self.assertTrue(preview["zipOnly"])
+            zipped = self.run_hub(*args, "--zip-only", "--expect", preview["expected"])
+            self.assertIsNone(zipped["directory"])
+            self.assertEqual(zipped["sha256"], second["sha256"])
+            self.assertGreaterEqual(zipped["work"]["buildMs"], 0)
+            self.assertEqual(zipped["work"]["copyMs"], 0)
+            self.assertEqual(len(list(Path(zipped["output"]).iterdir())), 2)

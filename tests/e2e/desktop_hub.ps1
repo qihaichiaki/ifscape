@@ -129,6 +129,8 @@ try {
         Export-HubView 'compact'
         $first = $null
         foreach ($attempt in 1, 2) {
+            (Get-HubControl ArchiveOnly).IsChecked = $attempt -eq 2
+            if ((Get-HubControl ExportResult).IsVisible) { throw 'A changed option kept the previous result' }
             Invoke-HubButton StartExport
             Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 900
             if (!(Get-HubControl ExportResult).IsVisible) {
@@ -138,6 +140,12 @@ try {
             Invoke-HubButton CopyOutput
             $path = (Get-HubControl ArchivePath).Text
             if ($script:copied -ne $path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Wrong ZIP path' }
+            $loose = [IO.Path]::Combine([IO.Path]::GetDirectoryName($path), [IO.Path]::GetFileNameWithoutExtension($path))
+            if ((Test-Path -LiteralPath $loose -PathType Container) -ne ($attempt -eq 1)) { throw 'Wrong export mode' }
+            $timing = (Get-HubControl ExportTiming).Text
+            if ($timing -notmatch '\d' -or $timing.Contains([char]0x2014)) {
+                throw 'Missing package timings'
+            }
             if ($first -eq $path) { throw 'Reused earlier ZIP' }
             if ($attempt -eq 1) {
                 $first = $path

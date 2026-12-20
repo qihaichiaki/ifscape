@@ -241,15 +241,61 @@ class DistributionTests(unittest.TestCase):
 
         original = self.release()
 
-        def changed(tree, archive, files):
+        def changed(tree, archive, files, direct):
             target = tree / "game.wasm"
             target.write_bytes(b"!" * target.stat().st_size)
-            return _archive(tree, archive, files)
+            return _archive(tree, archive, files, direct)
 
         with patch("toolchain.build.package._archive", changed), self.assertRaises(Problem) as caught:
             self.release()
         self.assertEqual(caught.exception.code, "stale_build")
         self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
+
+    def test_only_zip_skips_expansion_but_keeps_identical_content_and_protects_existing_files(self):
+        full = self.release()
+        target = self.temp / "单独导出"
+        with patch("toolchain.build.package._copy_payload", side_effect=AssertionError("unwanted copy")):
+            zipped = package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(len(list(target.iterdir())), 2)
+        self.assertTrue(zipped["zipOnly"])
+        self.assertIsNone(zipped["directory"])
+        self.assertEqual(full["sha256"], zipped["sha256"])
+        self.assertEqual(Path(full["manifest"]).read_bytes(), Path(zipped["manifest"]).read_bytes())
+        manifest = read_object(Path(zipped["manifest"]))
+        self.assertNotIn("work", manifest)
+        self.assertEqual(zipped["work"]["copyMs"], 0)
+        self.assertEqual(zipped["work"]["sourceBytes"], sum(v["bytes"] for v in manifest["files"].values()))
+        for stage in ("inputsMs", "inventoryMs", "zipMs", "crcMs", "installMs"):
+            self.assertGreaterEqual(zipped["work"]["packageMs"], zipped["work"][stage])
+        same = package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(same["sha256"], zipped["sha256"])
+        with self.assertRaises(Problem) as caught:
+            package(self.project, "web", self.binary, self.output, zip_only=True)
+        self.assertEqual(caught.exception.code, "changed_package")
+        self.assertTrue(Path(full["directory"]).is_dir())
+        self.assertEqual(full["sha256"], sha256(Path(full["archive"])))
+        Path(zipped["archive"]).write_bytes(b"private")
+        with self.assertRaises(Problem):
+            package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(Path(zipped["archive"]).read_bytes(), b"private")
+
+    def test_only_zip_checks_source_again_while_streaming_and_retains_previous_outputs(self):
+        from toolchain.build.package import _archive
+
+        prior = package(self.project, "web", self.binary, self.output, zip_only=True)
+        manifest = Path(prior["manifest"]).read_bytes()
+
+        def changed(tree, archive, files, direct):
+            target = direct["game.data"][0]
+            self.assertEqual(target, self.binary / "game.data")
+            target.write_bytes(b"!" * target.stat().st_size)
+            return _archive(tree, archive, files, direct)
+
+        with patch("toolchain.build.package._archive", changed), self.assertRaises(Problem) as caught:
+            package(self.project, "web", self.binary, self.output, zip_only=True)
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(prior["sha256"], sha256(Path(prior["archive"])))
+        self.assertEqual(manifest, Path(prior["manifest"]).read_bytes())
 
     def test_repack_protects_local_changes(self):
         first = self.release()
