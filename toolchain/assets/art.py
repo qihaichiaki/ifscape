@@ -27,6 +27,7 @@ def register(command):
         instances,
         motion_index,
         partition,
+        terrain,
         prefab,
         preflight,
         retarget,
@@ -41,6 +42,7 @@ def register(command):
     instances.register(actions)
     motion_index.register(actions)
     partition.register(actions)
+    terrain.register(actions)
     prefab.register(actions)
     preflight.register(actions)
     retarget.register(actions)
@@ -229,6 +231,10 @@ def dispatch(args):
         from . import partition
 
         return partition.dispatch(args)
+    if args.action == "terrain":
+        from . import terrain
+
+        return terrain.dispatch(args)
     if args.action == "prefab":
         from . import prefab
 
