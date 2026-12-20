@@ -11,6 +11,7 @@ from pathlib import Path
 from toolchain.projects.project import Problem, read_object
 from toolchain.workspace.workspace import guard
 
+from .blender_job import notices
 from .models import _metadata
 from .materials import EXTENSIONS, extension_problems
 from .preflight_data import Streams, objects, ref, require
@@ -115,18 +116,6 @@ def requirements(file: Path, spec: dict) -> dict:
               path + "/duration", "Duration is a non-negative number in seconds")
         valid(type(rule.get("loop", False)) is bool, path + "/loop", "Expected a boolean")
     return spec
-
-
-def notices(*values):
-    """Keep whole, original notices. A second bake must not append the same block twice."""
-    text = ""
-    for block in values:
-        if block is None:
-            continue
-        require(isinstance(block, str) and "\0" not in block, "/asset/copyright", "Expected glTF copyright text")
-        if block and f"\n{block}\n" not in f"\n{text}\n":
-            text = text + "\n" + block if text else block
-    return text
 
 
 class Audit:

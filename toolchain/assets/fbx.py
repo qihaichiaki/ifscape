@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 
 from toolchain.build.content import sha256
@@ -26,18 +27,37 @@ def regular(path, rules):
 
 
 def tools(binary):
-    # Source checkouts and installed kits may have different line endings.
-    files = (
-        "blender.py",
-        "blender_export.py",
-        "fbx.py",
-        "fbx_binary.py",
-        "preflight.py",
-        "preflight_data.py",
-        "models.py",
-    )
-    code = {name: Path(__file__).with_name(name).read_text(encoding="utf-8") for name in files}
-    return {"importer": fingerprint(code), "blender": sha256(binary) if binary else None}
+    # A fresh GLB is necessary only when the converter or the FBX-to-glTF
+    # checks that depend on a live Blender report change. Portable file
+    # checks can run directly on a previously verified GLB.
+    def signature(*files):
+        return fingerprint({name: Path(__file__).with_name(name).read_text(encoding="utf-8") for name in files})
+
+    return {
+        "importer": signature("blender_job.py", "blender_export.py", "fbx.py", "fbx_binary.py"),
+        "validation": signature("preflight.py", "preflight_data.py", "models.py", "materials.py"),
+        "blender": sha256(binary) if binary else None,
+    }
+
+
+def previous_tool(inputs, old):
+    """A rules-only check preserves the converter identity from an exact GLB match."""
+    tool = old.get("blender")
+    if inputs["blender"] is None and isinstance(tool, str) and re.fullmatch("[a-f0-9]{64}", tool):
+        inputs["blender"] = tool
+
+
+def differences(old, current):
+    changes = [key for key, new in current.items() if old.get(key) != new]
+    # The complete recipe stays in the frozen input signature and is still
+    # checked on publish. The smaller settings key decides how to refresh it.
+    settings = "conversion" in changes
+    if settings:
+        changes.remove("conversion")
+        if "recipe" not in changes:
+            changes.append("recipe")
+    check_only = bool(changes and current["blender"]) and not settings and set(changes) <= {"recipe", "validation"}
+    return changes, check_only
 
 
 def dependencies(recipe, spec, source, binary, *, draft=None, toolset=None, rules=None, checksum=sha256):
@@ -64,6 +84,10 @@ def dependencies(recipe, spec, source, binary, *, draft=None, toolset=None, rule
     identity = {
         "source": checksum(regular(source, rules)),
         "recipe": draft or checksum(regular(recipe, rules)),
+        # Output ownership is checked separately. Fail closed for new options.
+        "conversion": fingerprint(
+            {k: v for k, v in spec.items() if k not in ("output", "budget", "sockets", "clips", "materials")}
+        ),
         "textures": {name: checksum(file) for name, file in images.items()},
         **(toolset or tools(binary)),
     }
@@ -156,6 +180,8 @@ def verify(file, report, meta, info, animations):
     problems = []
 
     def issue(path, message, *, warning=False, **details):
+        if warning:
+            details["stage"] = "fbx"
         (report["warnings"] if warning else problems).append(dict(path=path, message=message, **details))
 
     if names != data["roots"]:

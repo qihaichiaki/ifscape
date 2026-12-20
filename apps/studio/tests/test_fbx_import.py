@@ -281,6 +281,34 @@ class StudioFbx(TestCase):
         self.assertEqual(self.old, sha256(self.game / self.output))
         self.accept.assert_called_once()
 
+    def test_receipt_only_review_uses_no_tool_and_keeps_draft_and_player(self):
+        self.start().run()
+        self.s.blender = None
+        self.op("edit", path="/entities/lamp/position", value=[0, 1, 0])
+        before = self.s.doc.content
+        original = sha256(self.game / self.output)
+
+        def preview(*args, **kwargs):
+            return {**self.status(*args, **kwargs), "checkOnly": True}
+
+        def verify(args, *, draft, staged):
+            self.assertTrue(args.check_only)
+            self.assertIsNone(args.blender)
+            report = dict(checkOnly=True, sha256=original, status="updated")
+            staged(None, self.game / self.output, report, lambda: report)
+            return report
+
+        self.preview.side_effect = preview
+        self.runner.side_effect = verify
+        review = self.op(file=self.recipe)
+        self.assertNotIn("executable", review)
+        result = self.op("resources.fbx.import", ticket=review["ticket"]).run()["result"]["asset"]
+        self.assertTrue(result["checkOnly"])
+        self.assertIsNone(result["backup"])
+        self.assertEqual(before, self.s.doc.content)
+        self.assertEqual(original, sha256(self.game / self.output))
+        self.accept.assert_called_once()
+
     def test_only_host_configuration_selects_an_executable(self):
         if os.name != "nt":
             self.skipTest("Windows-only discovery")

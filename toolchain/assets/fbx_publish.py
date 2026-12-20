@@ -28,7 +28,7 @@ def _groups(items):
 
 def convert(plan, folder):
     count = 0
-    for group in _groups(plan.dirty):
+    for group in _groups(it for it in plan.dirty if not it.check_only):
         count += 1
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             work = Path(tmp)
@@ -122,4 +122,5 @@ def commit(plan, folder):
         _rollback(done)
         raise
     for item in plan.dirty:
-        blender._save_receipt(item.path, item.target, item.inputs, item.report)
+        if not item.check_only:
+            blender._save_receipt(item.path, item.target, item.inputs, item.report)

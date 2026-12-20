@@ -24,7 +24,7 @@ class Conversion:
     def __init__(self, session, args):
         review = session.fbx_review
         require(
-            session.target == "windows" and session.blender and session.client,
+            session.target == "windows" and (session.blender or review and review.check_only) and session.client,
             "请在本机 Windows 工作台中导入。",
             "local_only",
         )
@@ -67,7 +67,8 @@ class Conversion:
             args = SimpleNamespace(
                 project=self.project.path,
                 recipe=review.recipe,
-                blender=s.blender,
+                blender=review.binary,
+                check_only=review.check_only,
                 expected=review.expected,
                 status=False,
                 reimport=True,
@@ -175,6 +176,7 @@ class Import(asset_desk.Proposal):
             "recipe": self.conversion.review.recipe.relative_to(session.project.path).as_posix(),
             **({"imports": report["imports"]} if "imports" in report else {}),
             "status": report["status"],
+            **({"checkOnly": True} if report.get("checkOnly") else {}),
             "copyright": report.get("copyright", ""),
             "backup": backup,
             "warnings": report.get("warnings", [])[:16],

@@ -105,6 +105,7 @@ class Member:
             "status": item.state,
             "sha256": item.before,
             "changes": item.changes,
+            **({"checkOnly": True} if item.check_only else {}),
             **({"changedTextures": item.textures} if item.textures else {}),
         }
 
@@ -124,5 +125,6 @@ class Member:
         if sha256(self.plan.rules.guard(file)) != report["sha256"] or file.stat().st_nlink != 1:
             raise Problem("changed", "The staged FBX result changed. Preview again.")
         self.item.report, self.item.staged = report, file
+        self.item.check_only = False
         self.plan.dirty = [self.item]  # Includes an explicitly authorized --replace.
         commit(self.plan, file.parent)
