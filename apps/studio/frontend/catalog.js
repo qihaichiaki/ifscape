@@ -5,6 +5,7 @@ import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js
 import {visual,visualGroup,groupBounds,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
 import {showMotion} from './motion.js';
+import {AssetGrid,batch,paintSheet,details,terms} from './thumbnails.js';
 
 const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图',collider:'独立碰撞体'};
 const studioLight={
@@ -67,7 +68,7 @@ async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,pano
     environment:{...environment,direction,fogStart:distance+fit*2,fogEnd:distance+fit*5}};
   if(panorama)request.environment.iblBackground=1;
   else request.additions=additions;
-  await player.draw(request,canvas,[(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h]);
+  await player.draw(request,canvas,[(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h],{preview:true});
   return request;
 }
 
@@ -80,6 +81,17 @@ export class Catalog{
     this.cards=new Map();
     this.cache=new Map();
     this.visible=new Set();
+    this.rows=new AssetGrid(this);
+    this.meta=document.createElement('span');
+    this.meta.className='asset-meta clip';
+    $('.crumb',root).after(this.meta);
+    const describe=e=>{
+      const key=e.target.closest('[data-source]')?.dataset.source;
+      this.meta.textContent=key&&this.media?this.cache.get(key)?.dataset.info||details(this.media.get(key)):'';
+    };
+    this.grid.addEventListener('pointerover',describe);
+    this.grid.addEventListener('focusin',describe);
+    for(const type of ['pointerleave','focusout'])this.grid.addEventListener(type,()=>this.meta.textContent='');
     this.watch=new IntersectionObserver(entries=>{
       for(const e of entries){
         if(e.isIntersecting&&e.target.isConnected)this.visible.add(e.target);else this.visible.delete(e.target);
@@ -91,12 +103,16 @@ export class Catalog{
   load(state){
     this.cards=new Map(state.catalog.map(item=>[item.source,item]));
     this.files=new Map(state.assets.map(item=>[item.path,item]));
+    this.sheets=state.host?.features?.includes('catalog.thumbnails');
+    this.media=new Map(state.catalog.map(item=>[item.source,this.files.get(item.visual?.mesh?.model)]));
+    this.terms=new Map([...state.assets,...state.catalog].map(item=>[item.source||item.path,terms(item,this.media.get(item.source))]));
     this.prefabFiles=new Set(state.catalog.map(item=>item.file).filter(Boolean));
     this.loading=new Map();
     this.cache.clear();
+    this.autoCount=0;
     this.bytes=0;
     this.search.value='';
-    this.search.placeholder=this.cards.size?'筛选资源或布景':'筛选资源';
+    this.search.placeholder=this.cards.size?'名称、材质或动作':'筛选资源';
     $('#paletteLink',this.root).hidden=!this.cards.size;
   }
   async prepare(item){
@@ -165,11 +181,17 @@ export class Catalog{
   card(item){
     const {source,label,kind}=item,ic=kind==='light'?'sun':kind==='probe'?'probe':kind==='prefab'?'prefab':'cube';
     const path=esc(source),tip=kind==='model'||kind==='probe'?source:labels[kind]+' · '+(item.file||label);
+    const file=this.media.get(source),info=details(file,kind==='model');
     return `<button class="asset placeable" data-source="${path}" data-action="asset:${path}"
-      title="${esc(tip)} · 拖到场景放置，单击查看">
+      title="${esc(tip)}${info?' · '+esc(info):''} · 拖到场景放置，单击查看">
       <span class="thumb ${kind}">${icon(ic,28)}</span>
       ${kind==='prefab'||kind==='probe'?'<i class="badge">'+icon(kind,12)+'</i>':''}
+      ${file?.clips?.length?'<i class="motion-badge">'+icon('timeline',12)+file.clips.length+'</i>':''}
       <span class="clip">${esc(label)}</span></button>`;
+  }
+  show(items,render){
+    this.meta.textContent='';
+    this.rows.show(items,render);
   }
   mount(){
     this.watch.disconnect();
@@ -180,9 +202,18 @@ export class Catalog{
       else this.watch.observe(button);
     }
   }
+  remember(key,canvas){
+    this.cache.set(key,canvas);
+    while(this.cache.size>128)this.cache.delete(this.cache.keys().next().value);
+  }
   use(button,key){
     const image=this.cache.get(key);
-    if(image)$('.thumb',button).replaceChildren(image);
+    if(image&&button.isConnected){
+      this.cache.delete(key);this.cache.set(key,image);
+      $('.thumb',button).replaceChildren(image);
+      if(image.dataset.info)button.title+=' · '+image.dataset.info;
+      if(image.dataset.detail!==undefined)button.title+=' · '+image.title;
+    }
     this.watch.unobserve(button);this.visible.delete(button);
   }
   kick(){
@@ -191,17 +222,28 @@ export class Catalog{
       this.pending=null;
       const {app}=this,{player}=app,scene=player.observer;
       if(!this.visible.size||app.closed)return;
+      if(this.sheets&&player.api&&player.last&&!player.playing&&!document.hidden&&!app.review.active&&
+         !scene.drag&&!scene.flying&&!scene.placing&&!scene.placement.active&&!this.drag){
+        const buttons=batch(this);
+        if(buttons.length){
+          this.painting=true;
+          try{await paintSheet(this,buttons);}
+          finally{this.painting=false;this.kick();}
+          return;
+        }
+        if(!this.visible.size)return;
+      }
       if(!player.api||!player.last||player.playing||player.stopped||document.hidden||scene.drag||scene.flying||scene.placing||
-         scene.placement.active||app.review.active||$('#modal').open){
+         scene.placement.active||app.review.active||this.drag||$('#modal').open){
         this.pending=setTimeout(()=>{this.pending=null;this.kick();},300);
         return;
       }
       const button=this.visible.values().next().value;
       const key=button.dataset.source,item=this.cards.get(key);
-      if(item?.pending&&this.cache.size<80&&this.files.get(item.file)?.bytes<=4*1024**2){
+      if(item?.pending&&this.autoCount<80&&this.files.get(item.file)?.bytes<=4*1024**2){
         this.painting=true;
         try{await this.prepare(item);}
-        catch(error){if(this.cards.get(key)===item){this.cache.set(key,null);button.title+=' · '+errorLabel(error);}}
+        catch(error){if(this.cards.get(key)===item){this.remember(key,null);button.title+=' · '+errorLabel(error);}}
         finally{this.painting=false;}
         if(this.cards.get(key)!==item||!button.isConnected){this.kick();return;}
       }
@@ -209,15 +251,16 @@ export class Catalog{
       const bytes=[...paths].reduce((sum,name)=>sum+(this.files.get(name)?.bytes||0),0);
       // Avoid opening an unbounded model library in the game's media cache.
       // Large entries remain available by explicit click.
-      if(item&&!item.pending&&!this.cache.has(key)&&this.cache.size<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
+      if(item&&!item.pending&&!this.cache.has(key)&&this.autoCount<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
         const canvas=document.createElement('canvas');
         canvas.width=192;canvas.height=122;
         this.bytes+=bytes;
+        this.autoCount++;
         this.painting=true;
         try{
           await render(player,canvas,item);
-          if(this.cards.get(key)===item)this.cache.set(key,canvas);
-        }catch(error){if(this.cards.get(key)===item){this.cache.set(key,null);button.title+=' · '+errorLabel(error);}}
+          if(this.cards.get(key)===item)this.remember(key,canvas);
+        }catch(error){if(this.cards.get(key)===item){this.remember(key,null);button.title+=' · '+errorLabel(error);}}
         finally{this.painting=false;}
       }
       this.use(button,key);
@@ -283,15 +326,17 @@ export class Catalog{
     const kind=labels[entry.kind],file=this.files.get(entry.source);
     const probe=file?.probe;
     const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe||entry.members?
-      groupBounds(scene,visualGroup(entry,{id:'item',...visual(entry)})).size.map(num).join(' × '):'按原点放置';
+      groupBounds(scene,visualGroup(entry,{id:'item',...visual(entry)})).size.map(num).join(' × ')+' m':'按原点放置';
     const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.file||entry.source;
     const parts=entry.memberCount?` · 含 ${entry.memberCount} 个子节点${entry.memberCount>=64?'，预览只显示前 64 个节点':''}`:'';
     const register=entry.kind==='prefab'&&!Object.hasOwn(s.document.files[s.editorScene].prefabs||{},entry.label);
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
     app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
       <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
-      ${probe?'<button id="panorama" aria-pressed="false">全景</button>':''}</div>
+      ${probe?'<button id="panorama" aria-pressed="false">全景</button>':
+        entry.visual.mesh||entry.members?'<button id="opposite" title="从另一侧查看，保持摆放朝向">看另一侧</button>':''}</div>
       <div class="catalog-info"><code>${esc(identity)}</code><small>${esc(size)}</small></div>
+      ${file?.geometry?'<p class="hint">'+esc(details(file,false))+'</p>':''}
       <div class="catalog-params"><label>对象 ID<input id="placeName" placeholder="自动分配" maxlength="128" autocomplete="off"></label>
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
       <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
@@ -345,6 +390,8 @@ export class Catalog{
       e.currentTarget.textContent=panorama?'参考球':'全景';
       reset();
     };
+    const opposite=$('#opposite');
+    if(opposite)opposite.onclick=()=>{yaw=(yaw+180)%360;paint();};
     paint();
     canvas.onpointerdown=e=>{
       if(e.button!==0)return;

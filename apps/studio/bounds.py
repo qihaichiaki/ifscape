@@ -9,6 +9,7 @@ import json
 from math import hypot, isqrt
 
 from toolchain.assets.materials import problems
+from toolchain.assets.models import local_model_path
 from toolchain.projects.validate import vector
 from .transforms import UNITS, matrix, mul
 
@@ -78,7 +79,7 @@ def model_box(doc):
     return [lo, hi] if vector(lo, 3) and vector(hi, 3) else None
 
 
-def model_info(file):
+def model_info(file, *, root=None):
     result = {"box": None, "materials": []}
     try:
         limit = 8 * 1024**2
@@ -97,6 +98,27 @@ def model_info(file):
         # names are needed here for search and safe source edits.
         result["clips"] = list(dict.fromkeys(a.get("name", str(i)) for i, a in enumerate(doc.get("animations", []))))
         primitives = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
+        if root is not None:
+            references = []
+            for key in ("buffers", "images"):
+                for item in doc.get(key, []):
+                    uri = item.get("uri")
+                    if uri and not uri.startswith("data:"):
+                        path = local_model_path(file, root / "assets", uri)
+                        references.append(path.relative_to(root).as_posix())
+            if references:
+                result["dependencies"] = list(dict.fromkeys(references))
+        accessors = doc.get("accessors", [])
+        triangles = 0
+        for part in primitives:
+            index = part["indices"] if "indices" in part else part["attributes"]["POSITION"]
+            count = accessors[index]["count"]
+            mode = part.get("mode", 4)
+            triangles += count // 3 if mode == 4 else max(0, count - 2) if mode in (5, 6) else 0
+        result["geometry"] = {
+            "triangles": triangles,
+            "joints": len({index for skin in doc.get("skins", []) for index in skin.get("joints", [])}),
+        }
         indexes = {p.get("material") for p in primitives}
         uv = {p.get("material") for p in primitives if "TEXCOORD_0" in p.get("attributes", {})}
         for i, item in enumerate(doc.get("materials", [])):

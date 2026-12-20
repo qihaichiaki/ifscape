@@ -50,6 +50,7 @@ def files(project, versions, *, previous=None):
         for name, item, info in rules.project_files(project.path / folder)
         if name in mounted or folder == "src"
     ]
+    headers = {}
     for name, item, size in sorted(paths):
         suffix = item.suffix.lower()
         if suffix in MEDIA or suffix == ".instances":
@@ -60,6 +61,14 @@ def files(project, versions, *, previous=None):
         if name in models and models[name]["bytes"] == size:
             yield models[name]
             continue
+        # Reuse only a header already read in this pass. Relative texture
+        # references depend on its directory and terrain LOD on the suffix.
+        key = None
+        if suffix in (".glb", ".gltf") and name in mounted:
+            key = (mounted[name], item.parent, suffix, item.stem.endswith("_far"), size)
+            if key in headers:
+                yield {**headers[key], "path": name}
+                continue
         # These formats need a content read after sorting. Recheck
         # their location before opening an external model or lighting file.
         if suffix in (".glb", ".gltf", *lighting.FORMATS):
@@ -67,14 +76,17 @@ def files(project, versions, *, previous=None):
                 rules.guard_project(item)
             except (OSError, Problem):
                 continue
-        yield {
+        row = {
             "path": name,
             "type": suffix[1:],
             "bytes": size,
             **({"mediaTag": media_tag(mounted[name])} if suffix in MEDIA else {}),
-            **(model_info(item) if suffix in (".glb", ".gltf") else {}),
+            **(model_info(item, root=project.path) if suffix in (".glb", ".gltf") else {}),
             **(lighting.info(item, project.path) if suffix in lighting.FORMATS else {}),
         }
+        if key:
+            headers[key] = row
+        yield row
 
 
 def program(binary, files):
