@@ -4,8 +4,8 @@ function invalid(message,code='invalid_sequence'){
   const error=Error(message);error.info={code};throw error;
 }
 
-export async function sample(endpoint,sequence,render=false,sequenceClock=false){
-  const result=await endpoint.control({op:'observe',onlySequence:!render,sequence,sequenceClock});
+export async function sample(endpoint,sequence,render=false,sequenceClock=false,extras={}){
+  const result=await endpoint.control({op:'observe',onlySequence:!render,sequence,sequenceClock,...extras});
   if(!result.ok||!result.sequence)invalid(result.errors?.join(' ')||'序列采样失败。');
   return result;
 }
@@ -33,16 +33,29 @@ export function checkSample(player,result){
     invalid('现场时刻已变化。','wrong_tick');
 }
 
-export async function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',...args}){
+export function viewExtras(scene,{previewCells,clearFog},useView=true){
+  const preview={...scene.app.state.view};
+  for(const [key,value,feature] of [['previewCells',previewCells,'cells'],['clearFog',clearFog,'clearFog']]){
+    if(value===undefined)continue;
+    if(!useView||typeof value!=='boolean')invalid('分区和去雾需布尔值，仅用于场景图像。','invalid_view');
+    if(value&&!scene.previewOption(feature))invalid('当前宿主不支持 '+key+'。','unsupported_host');
+    preview[key]=value;
+  }
+  return useView?scene.previewExtras(preview):{};
+}
+
+export async function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',previewCells,clearFog,...args}){
   const p=app.player;
   checkFrame(app,{scene,generation,ticks});
   if(typeof image!=='boolean'||typeof sequenceClock!=='boolean'||sequenceClock&&!image)
     invalid('image 和 sequenceClock 需要布尔值。同步材质时钟需同时提供 image:true。');
   if('initial' in args)invalid('请使用 basis 选择继承来源。');
-  const r=await sample(p.api,{...initial(app,basis),...args},image,sequenceClock);
+  const extras=viewExtras(p.observer,{previewCells,clearFog},image);
+  if(image&&app.state.view.mode!=='game')extras.hidden=p.observer.hidden();
+  const r=await sample(p.api,{...initial(app,basis),...args},image,sequenceClock,extras);
   checkSample(p,r);
   return {scene:p.last.scene,basis,ticks:p.ticks,generation:p.last.generation,frame:r.frame,...r.sequence,
-    ...(image?{png:r.image||p.canvas.toDataURL('image/png')}:{})};
+    ...(r.cells?{cells:r.cells}:{}),...(image?{png:r.image||p.canvas.toDataURL('image/png')}:{})};
 }
 
 export const tracks={camera3d:'镜头',environment:'光照',ocean:'海面'};

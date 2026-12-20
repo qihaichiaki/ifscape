@@ -74,6 +74,27 @@ def check_lighting_view(page, run, prior):
     press(page, "dismiss")
     page.wait_for_selector("#modal", state="hidden")
     require(inspect(run)["view"] == dict(prior, clearFog=True), "Lighting changed the outside viewport")
+    sequence = dict(keys=[dict(at=0, camera3d=prior["camera"])], image=True)
+    picture = run.op("sequence.sample", sequence)["result"]
+    require(list(picture["cells"]["extra"]) == ["远"], "Sequence did not sample the camera partition")
+    require(np.array_equal(pixels(picture["png"]), pixels(clear["png"])), "Wrong observer composition")
+    only = run.op("sequence.sample", dict(sequence, previewCells=False, clearFog=False))["result"]
+    require(np.array_equal(pixels(only["png"]), pixels(local["png"])), "Player-only preview ignored")
+    press(page, "sequence")
+    page.wait_for_selector("#seqTracks")
+    require(np.array_equal(ready(), pixels(clear["png"])), "Remote sequence opened without its cell")
+    page.click("#lightCells")
+    page.click("#lightFog")
+    require(np.array_equal(ready(), pixels(local["png"])), "Sequence toggles ignored")
+    page.click("#lightCells")
+    ready()
+    page.click("#seqAim")
+    page.mouse.click(*point(page, 640, 360, "#lightFrame"))
+    page.wait_for_function("()=>document.querySelector('.lighting-notice').textContent.includes('远/arch/lamp')")
+    press(page, "dismiss")
+    page.locator("#seqDiscard").click()
+    page.wait_for_selector("#modal", state="hidden")
+    require(inspect(run)["view"] == dict(prior, clearFog=True), "Sequence changed the outside viewport")
     command(page, run, "view", dict(clearFog=False))
 
 

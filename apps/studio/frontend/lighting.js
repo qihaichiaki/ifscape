@@ -140,16 +140,7 @@ export class Lighting extends Trial{
       this.caustics=new Caustics(this,this.causticPin);
     }else this.environmentTab='panorama';
     if(this.writeCamera||this.newLamp){
-      this.preview={previewCells:this.s.view.previewCells,clearFog:this.s.view.clearFog};
-      const bar=$('.trial-motion',this.desk);
-      bar.insertAdjacentHTML('beforeend',`<button id="lightCells" hidden></button>
-        <button id="lightFog" title="只切换本次试调的距离雾与高度雾，保留草稿和外部视口的设置。" hidden></button>`);
-      for(const [id,key] of [['#lightCells','previewCells'],['#lightFog','clearFog']])
-        $(id,bar).onclick=()=>{
-          this.preview[key]=!this.preview[key];
-          this.baseCamera=this.lastReference=null;
-          this.schedule();
-        };
+      this.mountPreview($('.trial-motion',this.desk));
       const split=$('#lightSplit');
       split.insertAdjacentHTML('afterend',`<button id="lightPair" title="下载左右两幅原尺寸画面，不含辅助线"
         aria-label="下载对比 PNG">${icon('image',14)} PNG</button>`);
@@ -220,16 +211,29 @@ export class Lighting extends Trial{
     }
   }
   setCamera(view,source='custom',active=null){
-    if(source!=='custom')this.useScene=source==='editor';
+    if((this.writeCamera||this.newLamp)&&source!=='custom')this.useScene=source==='editor';
     if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0};
     super.setCamera(this.optics.project(view,source),source,active);
     this.optics.refresh(active);
     this.rig?.cameraChanged();
   }
+  mountPreview(bar,invalidate){
+    this.preview={previewCells:this.s.view.previewCells,clearFog:this.s.view.clearFog};
+    bar.insertAdjacentHTML('beforeend',`<button id="lightCells" hidden></button>
+      <button id="lightFog" title="只切换本次试调的距离雾与高度雾，保留草稿和外部视口的设置。" hidden></button>`);
+    for(const [id,key] of [['#lightCells','previewCells'],['#lightFog','clearFog']])
+      $(id,bar).onclick=()=>{
+        this.preview[key]=!this.preview[key];
+        this.baseCamera=this.lastReference=null;
+        invalidate?.();
+        this.schedule();
+      };
+  }
+  previewOptions(){
+    return this.useScene&&this.preview?this.player.observer.previewExtras(this.preview):{};
+  }
   baseRequest(){
-    const request=super.baseRequest();
-    if(this.useScene&&this.preview)Object.assign(request,this.player.observer.previewExtras(this.preview));
-    return request;
+    return {...super.baseRequest(),...this.previewOptions()};
   }
   previewBadges(report){
     if(!this.preview)return;

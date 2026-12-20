@@ -32,7 +32,7 @@ export class SequenceTime{
         <span id="seqEnd" class="mono"></span>
         <label title="循环播放"><input type="checkbox" id="seqLoop">循环</label>
         <label title="风、海浪、云层和流动纹理使用序列的秒数，游戏逻辑仍停在原帧"><input type="checkbox" id="seqClock">同步风浪</label>
-        <span class="push"></span>
+        <span id="seqPreview"></span><span class="push"></span>
         <button id="seqStamp" title="把当前轨道的取样写为关键帧"></button>
         <button id="seqAppend" title="将当前镜头复制到序列末尾的一秒后">＋1 s</button>
         ${button('seqUndo','undo','撤销序列修改 · Ctrl + Z')+button('seqRedo','redo','重做序列修改 · Ctrl + Y')}
