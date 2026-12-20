@@ -33,6 +33,7 @@
   "ocean": {"height": -2.1, "deep": "#0d557d", "shallow": "#12cbbd", "foam": "#dcfffe", "speed": 0.78, "waveHeight": 0.18, "waveScale": 1.55, "reflection": 0.38},
   "prefabs": {
     "actor": {"source": "assets/actor.prefab.json"},
+    "mantle": {"source": "assets/mantle.prefab.json"},
     "deck": {"mesh": {"model": "@cube", "color": "#859aa2", "roughness": 0.74, "materials": {"*": {"albedo": "assets/materials/panel.png", "normal": "assets/materials/panel_normal.png", "uvScale": [18, 10], "roughness": 0.61}}}},
     "concrete": {"mesh": {"model": "@cube", "color": "#aac0c1", "roughness": 0.65}},
     "plaster": {"mesh": {"model": "@cube", "color": "#efe9d9", "roughness": 0.65}},

@@ -20,6 +20,14 @@ local function update(c, dt)
     local pad = c.gamepad()
     if a.help.pressed then s.help = not s.help end
     if a.stats.pressed then s.stats = not s.stats end
+    if s.bindings.mantle and a.mantle.pressed then
+        if s.mantle then
+            c.destroy("mantle")
+        else
+            c.create("mantle", c.config.mantle, {parent="actor", parentNode=s.bindings.mantle})
+        end
+        s.mantle = not s.mantle
+    end
     overlay.input(c, s, pad)
     camera.input(c, s, a, pad, dt)
     drive.input(c, s, a, pad)

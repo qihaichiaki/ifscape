@@ -7,6 +7,7 @@ function drive.start(c, s)
     local clips = rig.clips
     -- The draw VM sees the snapshot, not this module's cached tables.
     s.bindings = {sprint=#clips>3, jab=rig.config.jab~=nil, fall=rig.config.ragdoll~=nil, left=rig.left}
+    if c.config.mantle and c.config.controls.mantle then s.bindings.mantle = actor.properties.mantleSocket end
     s.walkSpeed, s.jogSpeed = clips[2].speed, clips[3].speed
     s.actor = {feet=actor.position}
     s.yaw, s.speed = actor.rotation[2], 0
