@@ -1,6 +1,7 @@
 """Terrain creation is a separate, all-new release of an authoring recipe."""
 
 from base64 import b64decode
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -180,3 +181,29 @@ class Terrain(TestCase):
         self.assertEqual(self.op("resources.scan")["total"], result["files"] + 1)
         self.assertFalse(result["newRecipe"])
         self.assertTrue((self.root / result["entry"]).is_file())
+
+    def test_collision_when_installing_last_scene_rolls_back_only_our_files(self):
+        args = self.inputs(HEIGHT)
+        trial = self.op("terrain.plan", **args)
+        folder = self.root / args["out"]
+        assets = self.root / "assets/terrain" / folder.name
+        entry = folder / "main.json"
+        mkdir = Path.mkdir
+        original = (self.root / HEIGHT).read_bytes()
+        unrelated = b'{"entities":[]}'
+
+        def collide(path, *a, **kw):
+            mkdir(path, *a, **kw)
+            if path == folder and not entry.exists():
+                self.assertTrue(any(assets.glob("*.glb")))
+                entry.write_bytes(unrelated)
+
+        with patch.object(Path, "mkdir", collide), self.assertRaises(Problem) as error:
+            self.op("terrain.create", **args, ticket=trial["ticket"])
+        self.assertEqual(error.exception.code, "write_failed")
+        self.assertEqual(entry.read_bytes(), unrelated)
+        self.assertFalse((self.root / args["recipe"]).exists())
+        self.assertFalse(any(p.is_file() for p in assets.rglob("*")))
+        self.assertEqual((self.root / HEIGHT).read_bytes(), original)
+        self.assertEqual(self.s.doc.scene, MAIN)
+        self.assertEqual(self.s.revision, 0)

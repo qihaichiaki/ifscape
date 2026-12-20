@@ -5,10 +5,10 @@ const PAGE=96;
 const choices=rows=>rows.map(({id})=>`<option value="${esc(id)}">${esc(id)}</option>`).join('');
 
 export function surfaces(scene,doc,ids){
-  const selected=new Set(ids),items=[],sizes=new Map();
+  const selected=new Set(ids),items=[],sizes=new Map(),files=scene.app.panels.catalog.files;
   const area=(model,id,e)=>{
     if(!sizes.has(model)){
-      const box=scene.box({mesh:{model}});
+      const box=files.get(model)?.box||scene.box({mesh:{model}});
       sizes.set(model,box?box[1].map((v,i)=>v-box[0][i]):null);
     }
     const extent=sizes.get(model);
@@ -35,7 +35,9 @@ export function surfaces(scene,doc,ids){
     while(root&&!selected.has(root))root=doc[root]?.parent;
     if(root||e.body3d?.type&&e.body3d.type!=='static')continue;
     const file=visible?model:e.body3d.model||model;
-    items.push({id,visible,proxy,model:file,score:area(file,id,e)});
+    const ground=visible&&!Object.keys(e.mesh?.nodes||{}).length&&files.get(file)?.ground;
+    const folder=ground?file.slice(0,file.lastIndexOf('/')):null;
+    items.push({id,visible,proxy,ground,folder,model:file,score:area(file,id,e)});
   }
   return items.sort((a,b)=>b.score-a.score);
 }
@@ -54,7 +56,15 @@ export function form(items,size,ids){
       <input id="brushSearch" type="search" autocomplete="off" placeholder="对象 ID 或模型名 · 回车选择首项"></label>`:''}
     <div class="brush-row"><label>目标表面<select id="brushTarget">
       ${choices(items.slice(0,PAGE))}</select></label>
-      <label>投影依据<select id="brushSurface"><option value="model">模型</option><option value="collider">网格碰撞体</option></select></label></div>
+      <label>投影依据<select id="brushSurface"><option value="model">模型</option><option value="collider">网格碰撞体</option>
+        <option value="terrain">地形</option></select></label></div>
+    <div id="brushTerrain" hidden><div class="brush-row">
+      <label>地块范围<select id="brushTiles"></select></label><label>密度图层<select id="brushLayer"></select></label></div>
+      <div id="brushMask" hidden><div class="brush-row">
+        ${field('最低权重','MinWeight',.5,'min="0" max="1"')}
+        <label class="brush-toggle"><input type="checkbox" id="brushInvert">反选图层</label></div>
+        <p class="hint">权重越高，散布越密。反选后按 1 减去该层权重计算。</p></div>
+    </div>
     <div class="array-vec">
       ${field('半径 m','Radius',Math.max(1,num(spacing*2.5)),'min="0.000001"')}
       ${field('间距 m','Spacing',spacing,'min="0"')}
@@ -78,11 +88,17 @@ export function form(items,size,ids){
 
 export function controls(items,changed,spec){
   const element=id=>$('#brush'+id),target=element('Target'),source=element('Surface');
+  const tiles=element('Tiles'),layer=element('Layer'),minimum=element('MinWeight');
   const search=element('Search'),matches=element('Matches');
   const read=id=>element(id).valueAsNumber;
   const toggle=id=>element(id).checked;
   const pair=id=>[read(id+'Min'),read(id+'Max')];
-  let first;
+  let first,group;
+  function terrain(){
+    const active=source.value==='terrain';
+    element('Terrain').hidden=!active;
+    element('Mask').hidden=minimum.disabled=!active||!layer.value;
+  }
   function filter(current){
     // Typing only changes the offered choices, never the authored target.
     const query=search.value.trim().toLowerCase(),shown=[];
@@ -108,13 +124,34 @@ export function controls(items,changed,spec){
     if(search&&target.value!==id)filter(item);
     source.options[0].disabled=!item.visible;
     source.options[1].disabled=!item.proxy;
-    source.value=item.visible?'model':'collider';
-    source.disabled=!item.visible||!item.proxy;
+    source.options[2].hidden=source.options[2].disabled=!item.ground;
+    source.value=item.ground?'terrain':item.visible?'model':'collider';
+    source.disabled=!item.ground&&(!item.visible||!item.proxy);
+    if(item.ground){
+      const last=layer.value,prior=tiles.value;
+      group=items.filter(row=>row.folder===item.folder).map(row=>row.id);
+      tiles.innerHTML=`<option value="all">同目录 · ${group.length} 块</option><option value="one">仅当前地块</option>`;
+      if(spec?.targets?.includes(id)&&spec.targets.length>1)
+        tiles.add(new Option('沿用配方 · '+spec.targets.length+' 块','saved'));
+      if(prior==='one')tiles.value=prior;
+      layer.innerHTML='<option value="">全部</option>';
+      for(const name of item.ground.layers)layer.add(new Option(name,name));
+      if(item.ground.layers.includes(last))layer.value=last;
+      layer.disabled=!item.ground.layers.length;
+    }
+    terrain();
     return true;
   }
   if(spec){
     if(!select(spec.target))throw Error('找不到原配方使用的表面。');
     source.value=spec.surface??'model';
+    if(source.value==='terrain'){
+      if(spec.targets)tiles.value=spec.targets.length===1?'one':'saved';
+      layer.value=spec.layer||'';
+      minimum.value=spec.minWeight??0;
+      element('Invert').checked=!!spec.invertLayer;
+    }
+    terrain();
     const values={
       Radius:spec.radius,Spacing:spec.spacing??1,Count:spec.count??32,Seed:spec.seed??1,
       SlopeMin:spec.minSlope??0,SlopeMax:spec.maxSlope??90,HeightMin:spec.minHeight??'',HeightMax:spec.maxHeight??'',
@@ -138,13 +175,14 @@ export function controls(items,changed,spec){
   }
   $('.brush-form').oninput=e=>{
     if(e.target===target)select(target.value);
-    changed(e.target===source||e.target===target);
+    if(e.target===source||e.target===layer)terrain();
+    changed(e.target===source||e.target===target||e.target===tiles);
   };
   $('#brushShuffle').onclick=()=>{
     element('Seed').value=crypto.getRandomValues(new Uint32Array(1))[0];changed();
   };
   return {
-    select,radius:()=>read('Radius'),
+    select,radius:()=>read('Radius'),group:()=>group,
     copy(ids,strokes){
       if($$('.brush-form input:invalid').length)throw Error('请检查标红的数值。');
       const recipe={target:target.value,surface:source.value,strokes,radius:read('Radius'),spacing:read('Spacing'),
@@ -153,6 +191,11 @@ export function controls(items,changed,spec){
         lift:read('Lift'),align:toggle('Align')};
       if(element('HeightMin').value)recipe.minHeight=read('HeightMin');
       if(element('HeightMax').value)recipe.maxHeight=read('HeightMax');
+      if(source.value==='terrain'){
+        if(tiles.value==='one')recipe.targets=[target.value];
+        if(tiles.value==='saved')recipe.targets=spec.targets;
+        if(layer.value)Object.assign(recipe,{layer:layer.value,minWeight:minimum.valueAsNumber,invertLayer:toggle('Invert')});
+      }
       if(spec?.avoid)recipe.avoid=spec.avoid;
       return {ids,scatter:recipe};
     }
