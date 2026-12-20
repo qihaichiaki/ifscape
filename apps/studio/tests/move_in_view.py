@@ -52,7 +52,18 @@ def fixture(root):
 
 
 def exercise(page, run, reports):
-    command(page, run, "scene.open", {"scene": SCENE})
+    # A quick confirmation must wait for the picker to validate the selected
+    # file, even if another row still has an outstanding request.
+    page.click("#sceneChooser")
+    page.evaluate(
+        """name => {
+           Array.from(document.querySelectorAll('.scene-item')).find(row=>row.dataset.path===name).click();
+           document.querySelector('#switchScene').click();
+        }""",
+        SCENE,
+    )
+    page.wait_for_selector('[data-node="courier"]')
+    require(inspect(run)["editorScene"] == SCENE, "Scene picker lost the confirmed file")
     command(page, run, "view", {"mode": "scene", "grid": False})
     page.locator("#scene").focus()
     page.keyboard.press("t")
@@ -100,6 +111,7 @@ def exercise(page, run, reports):
     # after a single press-drag-release in a perspective camera.
     begin(9)
     page.wait_for_function("()=>document.querySelector('#statusInfo').textContent.includes('ΔZ')")
+    page.wait_for_selector('#scenePixels[aria-busy="false"]')
     shot(page, reports / "level.png")
     page.mouse.up()
     page.wait_for_selector('[data-node="courier"].selected')
@@ -159,3 +171,84 @@ def exercise(page, run, reports):
     top = plan(**{"from": center, "to": [730, 450]})["result"]
     require(math.dist(top["delta"], [0.5, 0, 0.5]) < 1e-6, top)
     require(not inspect(run)["dirty"], "Camera-only inspection changed draft")
+    check_overhead(page, run, reports, start, x, y, z, match)
+
+
+def check_overhead(page, run, reports, start, x, y, z, match):
+    # At a fixed world Y a vertical orthographic frustum must cover
+    # exactly the rendered design rectangle.
+    plan = run.op("overhead", {"y": y, "ids": ["courier", "point"]})["result"]
+    points = plan["observer"]["polygon"]
+    require(len(points) == 4, points)
+    half = 2 * 1280 / 720
+    require(math.dist(points[0], [x - half, z - 2]) < 1e-6, points)
+    require(math.dist(points[2], [x + half, z + 2]) < 1e-6, points)
+    require(plan["observer"] != plan["game"], "Observer accidentally mirrors player")
+    command(page, run, "select", {"ids": ["courier"]})
+    command(page, run, "view", {"camera": {}})
+    base = inspect(run)
+    data = {"ids": ["postbox", "point", "courier"], "offset": [0.72, 1.59], "axis": "z", "snap": True}
+    planned = run.op("overhead", data)["result"]
+    require(planned["delta"] == [0, 0, 1.5], planned)
+    require([row["inLayer"] for row in planned["objects"]] == [True, False, True], planned)
+    require(abs(planned["y"] - 0.9) < 1e-4, "Missing bottom surface reference")
+    require(planned["observer"]["eye"] == planned["game"]["eye"], "Observer not reset")
+    require(run.state()["revision"] == base["revision"], "Plan should not change the scene")
+    error = run.op("overhead", {"offset": [1, 0], "axis": "y"}, code=1)["error"]
+    require(error["code"] == "invalid_move", error)
+    page.click("#topToggle")
+    page.wait_for_selector('#topCanvas[aria-busy="false"]')
+    page.click("#topFit")
+    box = page.locator("#topCanvas").bounding_box()
+    px, py = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def drag():
+        page.mouse.move(px, py)
+        page.mouse.down()
+        page.mouse.move(px + 11, py + 25, steps=5)
+
+    drag()
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    require(inspect(run)["content"] == start["content"], "Escape committed a map drag")
+    previous = run.state()["revision"]
+    page.keyboard.down("Control")
+    page.keyboard.down("Shift")
+    drag()
+    page.wait_for_function("()=>document.querySelector('#statusInfo').textContent.includes('ΔZ')")
+    page.wait_for_selector('#scenePixels[aria-busy="false"]')
+    shot(page, reports / "top-drag.png")
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    page.keyboard.up("Control")
+    wait_revision(page, {"revision": previous + 1})
+    moved = inspect(run)
+    match(moved, "courier", planned["delta"])
+    match(moved, "postbox", [0, 0, 0])
+    command(page, run, "undo")
+    require(inspect(run)["content"] == start["content"], "Undo did not restore the shot")
+    before = page.locator("#topCanvas").evaluate("canvas=>canvas.toDataURL()")
+    page.fill("#topY", "3.8")
+    page.keyboard.press("Enter")
+    page.click("#topFloor")
+    page.wait_for_function("v=>document.querySelector('#topCanvas').toDataURL()!==v", arg=before)
+    page.click("#topAuto")
+    require(abs(float(page.input_value("#topY")) - 0.9) < 1e-4, "Could not return to current level")
+    projection = planned["objects"][-1]["polygon"]
+    camera = start["editorCamera"]
+    scale = min(box["width"], box["height"]) / (math.dist(camera["eye"], camera["target"]) * 1.24)
+    center = [(min(values) + max(values)) / 2 for values in zip(*projection)]
+    x, _, z = planned["objects"][0]["origin"]
+    pos = (px + (x - center[0]) * scale, py + (z - center[1]) * scale)
+    page.mouse.move(*pos)
+    page.wait_for_function("()=>document.querySelector('#topInfo').textContent.includes('postbox')")
+    page.mouse.click(*pos)
+    page.wait_for_selector('[data-node="postbox"].selected')
+    require(run.state()["selection"] == "postbox", "Plan view and hierarchy selected different props")
+    page.click("#topFlip")
+    page.set_viewport_size({"width": 1060, "height": 670})
+    check_layout(page, "compact plan")
+    shot(page, reports / "top-compact.png")
+    page.click("#topToggle")
+    page.wait_for_selector("#topMap", state="hidden")
+    require(not inspect(run)["dirty"], "Map controls changed authored content")

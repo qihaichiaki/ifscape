@@ -62,7 +62,7 @@ READS = {
 }
 # Samples require a connected, revision-matched frame but do not advance
 # the revision or need another copy of the entire scene in their reply.
-SAMPLES = ("motion", "focus", "moveInView", "sequence.sample", "input.sample", "input.extract")
+SAMPLES = ("motion", "focus", "moveInView", "overhead", "sequence.sample", "input.sample", "input.extract")
 TRANSPORT = (
     "play",
     "pause",
@@ -331,6 +331,7 @@ class Session:
             "axes": True,
             "colliders": False,
             "frustum": False,
+            "topMap": False,
             "hidden": [],
             "hiddenLayers": [],
             "lightIcons": False,
@@ -597,6 +598,12 @@ class Session:
                                 "usage": "暂停后按设计像素拾取并试算等高拖动。view 可为 scene 或 game。"
                                 "默认只移命中对象，可传 ids 约束命中并整体移动。"
                                 "核对 result.hit、delta，再用返回的 revision 提交 edit {changes:result.changes}。",
+                            },
+                            "overhead": {
+                                "op": "overhead",
+                                "args": {"ids": ["courier"], "y": 0.9, "offset": [1, 0]},
+                                "usage": "暂停后查看物体 XZ 投影和镜头在世界高度 y 的截面。"
+                                "可选 offset [X,Z] 试算等高偏移，axis 限制 x 或 z，snap 按 0.25 米吸附。",
                             },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
                             "lighting": lighting.describe(),
@@ -945,7 +952,10 @@ class Session:
             and (not view["solo"] or self.dimension == "3d")
             and isinstance(view["hiddenLayers"], list)
             and all(type(i) is int for i in view["hiddenLayers"])
-            and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum", "lightIcons")),
+            and (not view["topMap"] or self.dimension == "3d")
+            and all(
+                type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum", "lightIcons", "topMap")
+            ),
             "视图参数无效。",
         )
         if view["camera"]:

@@ -174,7 +174,10 @@ export class NativePlayer extends Player {
   }
   sceneFrame(query){
     // A slow readback must not queue a full render for every pointer event.
-    this.latestView=query;
+    // Keep the projected guides on the frame actually shown, even when
+    // the cursor advances several gestures before the readback returns.
+    this.latestView={query,guides:this.observer.guides.snapshot()};
+    if(!this.drawing)this.scene.setAttribute('aria-busy','true');
     if(!this.drawing)this.drawing=(async()=>{
       while(this.latestView&&!this.stopped){
         // Picks and playback can be queued ahead of this draw. Take the
@@ -185,16 +188,18 @@ export class NativePlayer extends Player {
         const {content,stamp}=this.app.state;
         if(!next||content!==this.content||this.stopped||this.failure)continue;
         let result;
-        try{result=await this.call('observe',{query:next,...this.frameOptions()});}
+        try{result=await this.call('observe',{query:next.query,...this.frameOptions()});}
         catch(error){
           if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
           throw error;
         }
         if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
         await paint(this.scene,result.image);
-        this.observer.guides.draw();this.observer.labels();
+        this.observer.guides.draw(next.guides);this.observer.labels();
       }
-    })().catch(e=>{if(!this.app.closed&&!this.stopped)this.app.error(e);}).finally(()=>{this.drawing=null;});
+    })().catch(e=>{if(!this.app.closed&&!this.stopped)this.app.error(e);}).finally(()=>{
+      this.drawing=null;this.scene.setAttribute('aria-busy','false');
+    });
     return this.drawing;
   }
   async jump(clip,tick){

@@ -1,4 +1,41 @@
 /* Controls shared by the workspace and detached panels. */
+#sceneLabels{position:absolute;top:10px;left:12px;z-index:2;display:flex;gap:6px;pointer-events:none}
+#sceneLabels .viewlabel{position:static}
+#topToggle{pointer-events:auto;height:23px;font-size:11px;padding:0 7px;background:#151c24d9;color:#d9e5ed}
+#topToggle.on{background:#194340e8;color:var(--mint)}
+#topMap{position:absolute;left:12px;bottom:12px;z-index:3;width:min(284px,calc(100% - 24px));max-height:calc(100% - 48px);
+  display:flex;flex-direction:column;overflow:hidden;background:#111921f7;border:1px solid #526571;border-radius:6px;
+  box-shadow:0 4px 15px #0006;font-size:11px;color:#b4c5d1}
+#topMap.right{left:auto;right:12px}
+#topMap .top-bar,#topMap footer,#topMap label{display:flex;align-items:center;gap:3px}
+#topMap .top-bar,#topMap footer{padding:4px 6px;background:#222d37}
+#topMap label{margin-right:auto}
+#topMap input{width:62px;font:11px var(--mono);padding:0 4px;height:22px}
+#topMap button{height:22px;padding:0 5px;min-width:20px;white-space:nowrap}
+#topMap button.on{background:#26504e;color:var(--mint)}
+#topMap canvas{width:100%;height:clamp(126px,22vh,225px);min-height:0;display:block;outline:none;cursor:grab}
+#topMap canvas:focus{outline:1px solid #72daca66;outline-offset:-1px}
+#topMap footer{gap:9px;height:25px}
+#topKey{color:#ffd28b}
+#topObserver{color:#86c9ff}
+#topKey:before,#topObserver:before{content:'●';margin-right:3px}
+#scene:is(.flying,.placing,.annotating) :is(#topMap,#topToggle){display:none}
+@container(max-width:720px){
+  #topMap{width:min(218px,calc(100% - 12px));bottom:6px;left:6px}
+  #topMap.right{right:6px}
+  #topMap canvas{height:118px}
+  #topMap .top-bar,#topMap footer{gap:2px;padding:2px 4px}
+  #topMap footer{height:20px;gap:6px}
+  #topMap input{width:46px}
+  #topMap button{font-size:10px;padding:0 3px}
+  #topMap footer span{font-size:10px}
+}
+@container(max-width:340px){
+  #topMap{width:min(182px,calc(100% - 12px))}
+  #topFlip{display:none}
+  #topMap canvas{height:98px}
+  #sceneLabels:has(#topToggle:not([hidden])) #sceneLabel{display:none}
+}
 #scene.placing{cursor:crosshair}
 #soloHint{position:absolute;left:12px;top:39px;z-index:3;background:#183e40f0;color:#acffed;border-color:#467e77}
 #soloHint:hover{background:#285755}

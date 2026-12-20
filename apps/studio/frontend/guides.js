@@ -254,13 +254,13 @@ export class Guides {
     this.volume(tr,entity);
     this.dot(this.lens.project(tr.origin),4,entity.probe?'#75c7ff':'#ffda86');
   }
-  lights(entities,hidden,active){
+  lights(entities,hidden,active,preview){
     const gold='#ffda86',u=this.u;
     const s=this.scene.app.state;
     const list=s.view.lightIcons?Object.values(entities):s.selectedIds.map(id=>entities[id]);
     for(const e of list){
       if(!(e?.light||e?.probe)||!e.visible||hidden.has(e.id))continue;
-      const tr=pose(entities,e.id,this.scene.preview),p=this.lens.project(tr.origin);
+      const tr=pose(entities,e.id,preview),p=this.lens.project(tr.origin);
       if(active===e.id)this.volume(tr,e);
       if(!p)continue;
       this.lamps.push({id:e.id,p});
@@ -290,37 +290,43 @@ export class Guides {
       this.text(add(o,step),'XYZ'[i],colors[i]);
     }
   }
-  draw(){
+  snapshot(){
+    const scene=this.scene;
+    const drag=scene.drag?.kind==='moveXZ'?scene.drag:scene.overhead?.drag?.box;
+    // Each pointer move replaces preview and delta, but mutates the grip.
+    return {camera:scene.camera(),preview:scene.preview||null,drag:drag&&{...drag}};
+  }
+  draw(frame){
     const {canvas,ctx:c,scene}=this,{width:w,height:h}=canvas;
     c.clearRect(0,0,w,h);
     this.handles=[];this.lamps=[];this.bodyCenters=[];this.pivot=null;
     const s=scene.app.state,player=scene.player;
     if(!s||!player.last||!canvas.clientWidth||s.view.mode==='game')return;
-    this.viewpoint(scene.camera(),w/canvas.clientWidth);
-    const drag=scene.drag?.kind==='moveXZ'?scene.drag:null;
+    const {camera,preview,drag}=frame||this.snapshot();
+    this.viewpoint(camera,w/canvas.clientWidth);
     const v=s.view,entities=player.last.entities,id=drag?.id??s.selection,e=entities[id];
     const ids=drag?.ids||s.selectedIds;
     const hidden=new Set(scene.hidden());
     c.lineCap='round';c.lineJoin='round';
     if(v.grid)this.grid();
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
-    if(v.colliders)this.colliders(entities,hidden,s.selectedIds);
+    if(v.colliders)this.colliders(entities,hidden,s.selectedIds,preview);
     else if(!this.lens.flat){
       const volumes=s.selectedIds.filter(k=>entities[k]?.body3d&&!entities[k].mesh);
-      if(volumes.length)this.colliders(Object.fromEntries(volumes.map(k=>[k,entities[k]])),hidden,volumes);
+      if(volumes.length)this.colliders(Object.fromEntries(volumes.map(k=>[k,entities[k]])),hidden,volumes,preview);
     }
     if(v.axes&&canvas.clientWidth>290)this.axes();
     if(player.last.scene!==s.scene)return;
     if(scene.placement.active){scene.placement.guide(this);return;}
-    if(!this.lens.flat&&v.colliders&&!scene.preview)selectedJoints(this,s,player.last,hidden);
-    if(!this.lens.flat)this.lights(entities,hidden,id);
+    if(!this.lens.flat&&v.colliders&&!preview)selectedJoints(this,s,player.last,hidden);
+    if(!this.lens.flat)this.lights(entities,hidden,id,preview);
     const many=ids.length>1;
-    const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,ids,scene.preview):null;
+    const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,ids,preview):null;
     if(group){
       for(const key of ids){
         const obj=entities[key];
         if(!obj||hidden.has(key))continue;
-        const b=scene.box(obj),poseNow=pose(entities,key,scene.preview);
+        const b=scene.box(obj),poseNow=pose(entities,key,preview);
         const ink=key===id?'#ffdb86':select;
         if(b)this.box(boxCorners(b).map(q=>world(poseNow,q)),ink+'d4',1.2);
         this.dot(this.lens.project(poseNow.origin),3.5,ink);
@@ -337,10 +343,10 @@ export class Guides {
       return;
     }
     if(!e||hidden.has(id))return;
-    const tr=pose(entities,id,scene.preview),box=scene.box(e);
+    const tr=pose(entities,id,preview),box=scene.box(e);
     if(!group&&e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
     else if(!group&&box&&(!e.probe||e.mesh))this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
-    if(s.tool==='moveXZ'){
+    if(s.tool==='moveXZ'||drag){
       if(drag?.delta)this.dragPath(drag);
       return;
     }
@@ -412,7 +418,7 @@ export class Guides {
     }
   }
   hit(p){
-    if(!this.pivot)return null;
+    if(!this.pivot||this.scene.app.state.tool==='moveXZ')return null;
     if(this.scene.app.state.tool!=='rotate'&&dist(p,this.pivot.pivot)<=9*this.u)return {index:-1};
     let min=8*this.u,found=null;
     for(const handle of this.handles){
