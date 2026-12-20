@@ -1,10 +1,10 @@
 #pragma once
 #include "gl.hpp"
+#include "frame_data.hpp"
 #include "cluster.hpp"
 #include <array>
 
 namespace ifscape::render {
-Vec3 radiance(Vec3 srgb);
 void applyMist(Program& shader,const World& world,Vec4 clip={0,0,0,1});
 
 class DepthLayers {

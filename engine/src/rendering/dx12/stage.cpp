@@ -1,0 +1,100 @@
+#include "stage.hpp"
+#include "pipeline.hpp"
+#include "MeshVS.dxil.hpp"
+#include "MeshPS.dxil.hpp"
+#include "ScreenVS.dxil.hpp"
+#include "SkyPS.dxil.hpp"
+#include "ResolvePS.dxil.hpp"
+
+namespace ifscape::render::dx12 {
+Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), z(d) {
+    color = d.texture(hdrFormat, w, h, shaderRead, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = depthFormat;
+    clear.DepthStencil = {0, 0};
+    depth = d.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                      D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 1, &clear);
+    rtv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+    dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+    d.gpu->CreateRenderTargetView(color.Get(), nullptr, rtv.cpu(0));
+    d.gpu->CreateShaderResourceView(color.Get(), nullptr, hdr.cpu());
+    D3D12_DEPTH_STENCIL_VIEW_DESC out{};
+    out.Format = depthFormat;
+    out.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    d.gpu->CreateDepthStencilView(depth.Get(), &out, dsv.cpu(0));
+    D3D12_SHADER_RESOURCE_VIEW_DESC in{};
+    in.Format = DXGI_FORMAT_R32_FLOAT;
+    in.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    in.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    in.Texture2D.MipLevels = 1;
+    d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
+}
+Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), scene(d, a, images) {
+    const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
+    solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
+    transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
+    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Sky}.build(d);
+    resolve_ = Pass{screen, shader(dxil_ResolvePS), ldrFormat}.build(d);
+}
+int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
+    (void)continuous;
+    if (!buffers_ || buffers_->width != w || buffers_->height != h) {
+        auto next = std::make_shared<Targets>(d_, w, h);
+        d_.retire(std::move(buffers_));
+        buffers_ = std::move(next);
+    }
+    auto& b = *buffers_;
+    const auto cmd = d_.cmd.Get();
+    scene.gather(c, viewport);
+    const auto frame = d_.constant(scene.state);
+    const auto draws = d_.put(scene.draws);
+    const auto bones = d_.put(scene.bones);
+    const auto morphs = d_.put(scene.shapes);
+    const auto lights = d_.put(scene.lights);
+    d_.mark("gather");
+    indirect_.build(scene, frame, draws);
+    d_.mark("visibility");
+    const auto hdr = b.rtv.cpu(0);
+    const auto z = depth();
+    d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    cmd->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+    cmd->OMSetRenderTargets(1, &hdr, false, &z);
+    cmd->SetGraphicsRootConstantBufferView(0, frame);
+    cmd->SetGraphicsRootShaderResourceView(2, draws);
+    cmd->SetGraphicsRootShaderResourceView(3, bones);
+    cmd->SetGraphicsRootShaderResourceView(4, morphs);
+    cmd->SetGraphicsRootShaderResourceView(5, indirect_.visible());
+    cmd->SetGraphicsRootShaderResourceView(6, lights);
+    passes_ = 0;
+    if (scene.opaque) {
+        cmd->SetPipelineState(solid_.Get());
+        indirect_.execute(0, scene.opaque);
+        ++passes_;
+    }
+    d_.mark("opaque");
+    cmd->SetPipelineState(sky_.Get());
+    cmd->DrawInstanced(3, 1, 0, 0);
+    d_.mark("sky");
+    if (scene.opaque < scene.draws.size()) {
+        cmd->SetPipelineState(transparent_.Get());
+        indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
+        ++passes_;
+    }
+    d_.mark("transparent");
+    cmd->OMSetRenderTargets(1, &target, false, nullptr);
+    d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
+    cmd->SetGraphicsRoot32BitConstant(1, b.hdr.id(), 0);
+    cmd->SetPipelineState(resolve_.Get());
+    cmd->DrawInstanced(3, 1, 0, 0);
+    d_.mark("grading");
+    return passes_ + 2;
+}
+Json Stage::stats() const {
+    auto result = scene.stats();
+    indirect_.stats(result);
+    result["indirectPasses"] = passes_;
+    if (buffers_)
+        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12;
+    return result;
+}
+} // namespace ifscape::render::dx12

@@ -304,6 +304,7 @@ class SequenceEditor extends Lighting{
       clock.disabled=seq.begin<0||seq.at<0;
       const request={op:'observe',hidden:this.hidden,sequenceClock:clock.checked&&!clock.disabled,
         sequence:{...this.base,keys:seq.keys,at:seq.at}};
+      if(this.screen.active)request.lightingStats=true;
       const plot=this.tab==='camera'&&seq.current!==this.plotted&&!this.playClock;
       if(plot){
         const n=seq.end===seq.begin?1:41;

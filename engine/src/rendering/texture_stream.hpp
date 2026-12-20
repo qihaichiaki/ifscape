@@ -6,12 +6,6 @@
 namespace ifscape::render {
 namespace bc7 {
 inline constexpr GLenum format = 0x8e8c;
-inline constexpr size_t header = 148;
-struct Level {
-    int width, height;
-    size_t offset, size;
-};
-std::vector<Level> layout(const Bytes& data);
 } // namespace bc7
 
 // Game-thread-only staging. No GL object is visible to draw calls until

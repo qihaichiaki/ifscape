@@ -1,7 +1,7 @@
 #include "gl.hpp"
 #include "texture_stream.hpp"
 #include <stb_image.h>
-#include <stb_image_write.h>
+#include "frame_data.hpp"
 #include <algorithm>
 #include <stdexcept>
 #ifdef IFSCAPE_DEV
@@ -22,11 +22,6 @@ void upload(Texture& texture,int w,int h,const uint8_t* rgba,bool repeat,bool mi
         texture.bytes+=texture.bytes/3;
     }
     checkGL("texture upload");
-}
-void pngWrite(void* user,void* pixels,int length) {
-    auto& result=*static_cast<Bytes*>(user);
-    auto* p=static_cast<uint8_t*>(pixels);
-    result.insert(result.end(),p,p+length);
 }
 } // namespace
 
@@ -229,11 +224,6 @@ std::function<Bytes()> readFrame(int width, int height) {
     const size_t row = size_t(width) * 4;
     Bytes raw(row * height);
     readFramePixels(raw.data(), width, height);
-    return [raw=std::move(raw),width,height,row] {
-        Bytes png;
-        if (!stbi_write_png_to_func(pngWrite,&png,width,height,4,raw.data(),int(row)))
-            throw std::runtime_error("PNG encoding failed");
-        return png;
-    };
+    return encodeFrame(std::move(raw), width, height);
 }
 } // namespace ifscape::render

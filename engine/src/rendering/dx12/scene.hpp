@@ -1,0 +1,80 @@
+#pragma once
+#include "images.hpp"
+#include "rendering/pose_pool.hpp"
+#include "rendering/placements.hpp"
+
+namespace ifscape::render::dx12 {
+using float4x4 = Mat4;
+using float4 = Vec4;
+using uint4 = glm::uvec4;
+using uint = uint32_t;
+#include "shaders/scene.hlsli"
+static_assert(sizeof(DrawData) == 26 * 16 && sizeof(SceneData) == 30 * 16);
+static_assert(sizeof(MeshVertex) == 96);
+static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 64);
+
+struct RawBuffer {
+    explicit RawBuffer(Device&, size_t size);
+    Resource data;
+    View view;
+    size_t capacity{}, used{};
+    unsigned append(Device&, const void*, size_t);
+    void finish(Device&);
+};
+struct Section : MeshPart {
+    SurfaceMaps<Image> material;
+    uint4 geometry, indexView;
+    uint vertexCount{};
+};
+struct Model : animation::Rig {
+    std::vector<Section> sections;
+    std::vector<RawBuffer> pages;
+    Model(Device&, Assets&, Images&, const std::string&);
+    size_t bytes() const;
+};
+struct Instances {
+    explicit Instances(Device&, std::span<const Mat4>);
+    RawBuffer buffer;
+    uint count;
+};
+struct Scene {
+    Scene(Device&, Assets&, Images&);
+    void preload(const std::string&);
+    void prepare(const World&);
+    void trim(const Assets::Names&);
+    void gather(const Context&, Viewport);
+    Json stats() const;
+    SceneData state{};
+    std::vector<DrawData> draws;
+    std::vector<Mat4> bones;
+    std::vector<float> shapes;
+    std::vector<SceneLight> lights;
+    std::vector<PlacementJob> jobs;
+    uint opaque{}, slots{};
+
+  private:
+    Device& d_;
+    Assets& assets_;
+    Images& images_;
+    std::map<std::string, std::shared_ptr<Model>, std::less<>> models_;
+    std::map<std::string, std::shared_ptr<Instances>, std::less<>> placements_;
+    std::map<const std::vector<Mat4>*, uint> palettes_;
+    PosePool poses_;
+    std::vector<uint8_t> mask_;
+    std::vector<float> morph_;
+    struct Alpha {
+        DrawData data;
+        float distance;
+    };
+    std::vector<Alpha> alpha_;
+    const Model& model(const std::string&);
+    const Instances& instances(const std::string&);
+    void add(const Mesh&, const Mat4&, bool distant, float weight, float terrainWeight = 0);
+    void environment(const Context&, Viewport);
+    void material(DrawData&, const Mesh&, const SurfaceMaps<Image>&);
+    uint palette(const std::vector<Mat4>&);
+    Box shape(DrawData&, const MorphGeometry&, const Pose&);
+    uint64_t triangles_{}, fragments_{}, geometryBytes_{};
+    double time_{};
+};
+} // namespace ifscape::render::dx12

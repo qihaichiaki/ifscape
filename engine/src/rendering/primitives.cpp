@@ -1,4 +1,4 @@
-#include "model.hpp"
+#include "mesh_source.hpp"
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@ struct Range {
     Box box() const { return {.5f*(lo+hi),.5f*(hi-lo)}; }
 };
 }
-Box Primitive::posedBox(std::span<const Mat4> palette,const Box* offset) const {
+Box MeshPart::posedBox(std::span<const Mat4> palette, const Box* offset) const {
     // Normalized, non-negative skin weights put each result inside the
     // union's convex hull. Transform each influencing box once per pose.
     if (influences.empty()) return offset?box.expandedBy(*offset):box;
@@ -28,7 +28,7 @@ Box Primitive::posedBox(std::span<const Mat4> palette,const Box* offset) const {
     }
     return result.box();
 }
-void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> indices) {
+void MeshPart::measure(std::span<const MeshVertex> v, std::span<const uint32_t> indices) {
     if (v.empty() || indices.empty() || indices.size()%3) throw std::runtime_error("invalid triangle list");
     Range range;
     for (const auto& item:v) range.extend(item.position);
@@ -44,27 +44,9 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
             if (joints[i].lo.x<=joints[i].hi.x) influences.push_back({i,joints[i].box()});
     }
     count=int(indices.size()); bytes=v.size_bytes()+indices.size_bytes();
-    glBindVertexArray(vao.id());
-    glBindBuffer(GL_ARRAY_BUFFER,vertexBuffer.id());
-    glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(v.size_bytes()),v.data(),GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexBuffer.id());
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indices.size_bytes()),indices.data(),GL_STATIC_DRAW);
-    attributes();
-    glBindVertexArray(0);
-    checkGL("mesh upload");
-}
-void Primitive::attributes() const {
-    auto attrib=[](GLuint location,int components,size_t offset) {
-        glEnableVertexAttribArray(location);
-        glVertexAttribPointer(location,components,GL_FLOAT,GL_FALSE,sizeof(MeshVertex),reinterpret_cast<void*>(offset));
-    };
-    attrib(0,3,offsetof(MeshVertex,position)); attrib(1,3,offsetof(MeshVertex,normal));
-    attrib(2,2,offsetof(MeshVertex,uv)); attrib(3,4,offsetof(MeshVertex,color));
-    attrib(4,4,offsetof(MeshVertex,joints)); attrib(5,4,offsetof(MeshVertex,weights));
-    attrib(6,4,offsetof(MeshVertex,tangent));
 }
 
-Model Model::primitive(const std::string& name) {
+void decodePrimitive(const std::string& name, animation::Rig& model, const MeshSink& sink) {
     std::vector<MeshVertex> v;
     std::vector<uint32_t> idx;
     if (name=="@cube") {
@@ -89,10 +71,10 @@ Model Model::primitive(const std::string& name) {
             }
         }
     } else throw std::runtime_error("unknown procedural geometry: "+name);
-    Model model;
     model.nodes.emplace_back();
-    model.geometry.emplace_back().upload(v,idx);
+    MeshPart part;
+    part.measure(v, idx);
     model.bindPose=model.evaluate({});
-    return model;
+    sink(std::move(part), {}, v, idx);
 }
 } // namespace ifscape::render

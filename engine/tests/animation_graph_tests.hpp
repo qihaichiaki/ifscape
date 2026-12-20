@@ -123,6 +123,9 @@ void graphScriptTests(Context& c, const fs::path& root, Json data) {
             local a=c.animationGraph3D("a",asset,{grounded=false},0.1)
             assert(a.entered and a.state=="air" and a.lastTransition.rule=="takeoff")
             assert(a.lastTransition.blend=="inertial")
+            local turn=c.constraint3D("a",1,{type="rotate",node="spine_01",target={0,-18,0}})
+            assert(turn.type=="rotate" and turn.target[2]==-18)
+            c.constraint3D("a",1,false)
             assert(a.fadeWeight==0.5 and a.clip=="Jump_Loop" and not a.lastTransition.inputs.grounded)
             local b=c.animationGraph3D("b",asset)
             assert(b.state=="gait" and b.weight>0.4 and not b.lastTransition)
@@ -185,6 +188,33 @@ void graphScriptTests(Context& c, const fs::path& root, Json data) {
     }
 }
 
+void rotationControlTests(Context& c) {
+    auto& entity = c.world.create("rotation");
+    entity.position = {2, 1, -3};
+    entity.rotation.y = 57;
+    auto& mesh = entity.mesh.emplace();
+    mesh.model = "assets/models/actor.glb";
+    mesh.play("Idle_Loop");
+    const auto position = [&](const char* node) {
+        return c.world.localPoint("rotation", Vec3(c.socket("rotation", node)[3]));
+    };
+    auto& control = mesh.constraints.emplace_back();
+    control.type = "rotate";
+    control.node = "spine_01";
+    const auto pivot = position("spine_01"), hand = position("hand_r"), foot = position("foot_l");
+    control.target = {-90, 0, 0};
+    control.limit = 30;
+    control.weight = .5f;
+    const auto expected = pivot + glm::angleAxis(glm::radians(-15.f), Vec3(1, 0, 0)) * (hand - pivot);
+    check(glm::length(position("hand_r") - expected) < .00001f && position("foot_l") == foot,
+          "model-space rotation caps before weighting and moves only descendants");
+    control.target = Vec3(0);
+    check(position("hand_r") == hand, "zero rotation restores the current sampled frame");
+    control.target.x = INFINITY;
+    rejects([&] { control.validate(); }, "non-finite rotation vectors fail early");
+    c.world.destroy("rotation");
+}
+
 void animationGraphTests() {
     const auto root = pathFromUtf8(TEST_OUTPUT) / "graph";
     const auto sample = pathFromUtf8(TEST_FIXTURES).parent_path().parent_path() / "templates/locomotion/assets";
@@ -198,6 +228,7 @@ void animationGraphTests() {
     Runtime app({root}, {}, true);
     app.start();
     auto& c = app.context();
+    rotationControlTests(c);
     motionMatchingTests(c, root);
     footLockReplay(c);
     inertialReplay(c, root);

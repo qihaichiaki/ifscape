@@ -102,6 +102,7 @@ include(src/navigation/Navigation.cmake)
 
 add_library(ifscape_render STATIC
   src/rendering/canvas.cpp
+  src/rendering/quad_list.cpp
   src/rendering/clouds.cpp
   src/rendering/cooked.cpp
   src/rendering/effects.cpp
@@ -116,8 +117,12 @@ add_library(ifscape_render STATIC
   src/rendering/lighting.cpp
   src/rendering/light_grid.cpp
   src/rendering/instances.cpp
+  src/rendering/placements.cpp
+  src/rendering/frame_data.cpp
   src/rendering/irradiance.cpp
+  src/rendering/model.cpp
   src/rendering/morph.cpp
+  src/rendering/morph_source.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
   src/rendering/primitives.cpp
@@ -129,7 +134,8 @@ add_library(ifscape_render STATIC
   src/rendering/probes.cpp
 )
 if(NOT EMSCRIPTEN)
-  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp)
+  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp src/rendering/bc7.cpp)
+  include(src/rendering/dx12/Direct3D.cmake)
 endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
   target_sources(ifscape_render PRIVATE src/rendering/capture.cpp src/rendering/bake_field.cpp)

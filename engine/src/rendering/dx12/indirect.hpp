@@ -1,0 +1,35 @@
+#pragma once
+#include "scene.hpp"
+
+namespace ifscape::render::dx12 {
+// Index-buffer view (16), draw ID (4), D3D12_DRAW_INDEXED_ARGUMENTS (20).
+// The GPU supplies the per-view instance counts. No render-thread map of
+// the visibility list or readback of a counter is needed for the draw.
+class Indirect {
+    Device& d_;
+    ComPtr<ID3D12CommandSignature> signature_;
+    Pipeline prepare_, place_;
+    struct Lists {
+        Resource commands, visible;
+        size_t commandBytes{}, visibleBytes{};
+    };
+    std::shared_ptr<Lists> lists_;
+    struct Counts {
+        uint draws{}, objects{}, placements{}, triangles{};
+    };
+    struct Result {
+        Resource cpu;
+        uint64_t ready{};
+    };
+    std::array<Result, inFlight> results_;
+    unsigned cursor_{};
+    void capacity(size_t commands, size_t visible);
+
+  public:
+    explicit Indirect(Device&);
+    void build(const Scene&, GpuAddress frame, GpuAddress draws);
+    void execute(uint first, uint count);
+    GpuAddress visible() const { return lists_->visible->GetGPUVirtualAddress(); }
+    void stats(Json&) const;
+};
+} // namespace ifscape::render::dx12
