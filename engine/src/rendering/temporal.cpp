@@ -1,25 +1,11 @@
 #include "temporal.hpp"
+#include "camera_history.hpp"
 #include "animation/rig.hpp"
 #include "native_device.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace ifscape::render {
-namespace {
-// Stratified along both axes. Keep adjacent taps dispersed even at a
-// half-pixel pan, where an alternating +/- quarter pixel would phase lock.
-constexpr Vec2 sequence[] = {{5, 9},    {13, 15}, {-5, -1}, {-1, -7},  {-9, 5},  {-13, 13}, {9, -9}, {3, -3},
-                             {-7, -13}, {-3, 11}, {15, 7},  {-11, -5}, {7, -15}, {11, 1},   {1, 3},  {-15, -11}};
-bool cut(const Camera3D& before, const Camera3D& now) {
-    if (now.ortho != before.ortho || now.nearPlane != before.nearPlane || now.farPlane != before.farPlane)
-        return true;
-    const Vec3 oldRay = before.target - before.eye, newRay = now.target - now.eye;
-    const float zoom = now.ortho ? now.height / before.height : now.fov / before.fov;
-    return zoom < .8f || zoom > 1.25f || glm::dot(glm::normalize(oldRay), glm::normalize(newRay)) < .85f ||
-           glm::dot(glm::normalize(before.up), glm::normalize(now.up)) < .85f ||
-           glm::distance(before.eye, now.eye) > std::max(1.5f, .5f * glm::length(oldRay));
-}
-} // namespace
 
 bool Temporal::supported() {
 #ifdef __EMSCRIPTEN__
@@ -48,7 +34,7 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
         reason = "coverage";
     else if (c.frame < frame_ || c.frame - frame_ > 3)
         reason = "gap";
-    else if (cut(views_[write_].camera, camera) || (frame_ == c.frame && views_[write_].vp != vp))
+    else if (cameraHistory::cut(views_[write_].camera, camera) || (frame_ == c.frame && views_[write_].vp != vp))
         reason = "camera";
     // Repeating a capture at the same tick must repeat the very same resolve,
     // reading the last distinct tick rather than feeding the capture back.
@@ -88,7 +74,9 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
     // Repeated captures share a temporal sample, but may visit palettes
     // in a different order. Only keep references from the latest draw.
     view.stamp = ++draw_;
-    jitter_ = samples_ == 1 ? Vec2(0) : sequence[(samples_ - 2) % std::size(sequence)] / (coverage_ > 1 ? 128.f : 32.f);
+    jitter_ = samples_ == 1 ? Vec2(0)
+                            : cameraHistory::sequence[(samples_ - 2) % std::size(cameraHistory::sequence)] /
+                                  (coverage_ > 1 ? 128.f : 32.f);
     const Vec2 ndc = 2.f * jitter_ / Vec2(v.width, v.height);
     jittered_ = vp;
     for (int i = 0; i < 4; ++i) {

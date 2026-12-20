@@ -32,7 +32,7 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
     in.Texture2D.MipLevels = 1;
     d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
-Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), scene(d, a, images) {
+Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), temporal_(d), scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
@@ -40,7 +40,6 @@ Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), scene(
     resolve_ = Pass{screen, shader(dxil_ResolvePS), ldrFormat}.build(d);
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
-    (void)continuous;
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
         auto next = std::make_shared<Targets>(d_, w, h);
         d_.retire(std::move(buffers_));
@@ -63,6 +62,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         }
         tracing_ = rays_->plan(scene);
     }
+    const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -90,15 +90,23 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(6, lights);
     cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
+    auto* opaque = temporal ? temporal_.attach(hdr, z, tracing_) : (tracing_ ? shadowSolid_.Get() : solid_.Get());
     if (scene.opaque) {
-        cmd->SetPipelineState(tracing_ ? shadowSolid_.Get() : solid_.Get());
+        cmd->SetPipelineState(opaque);
         indirect_.execute(0, scene.opaque);
         ++passes_;
     }
     d_.mark("opaque");
+    if (temporal)
+        cmd->OMSetRenderTargets(1, &hdr, false, &z);
     cmd->SetPipelineState(sky_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
     d_.mark("sky");
+    if (temporal) {
+        temporal_.resolve(b.color.Get(), b.hdr.id());
+        cmd->OMSetRenderTargets(1, &hdr, false, &z);
+        d_.mark("temporal");
+    }
     if (scene.opaque < scene.draws.size()) {
         cmd->SetPipelineState(tracing_ ? shadowAlpha_.Get() : transparent_.Get());
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
@@ -111,16 +119,17 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetPipelineState(resolve_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
     d_.mark("grading");
-    return passes_ + 2;
+    return passes_ + 2 + int(temporal);
 }
 Json Stage::stats() const {
     auto result = scene.stats();
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
+    result["temporal"] = temporal_.stats();
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
-        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12;
+        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

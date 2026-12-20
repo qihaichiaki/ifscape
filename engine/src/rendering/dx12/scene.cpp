@@ -132,8 +132,10 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         if (alpha) {
             const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));
             alpha_.push_back({item, distance});
-        } else
+        } else {
             draws.push_back(item);
+            owners.push_back(owner_);
+        }
     }
 }
 void Scene::environment(const Context& c, Viewport viewport) {
@@ -176,6 +178,9 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
+    state.raster = {viewport.x, viewport.y, 0, 0};
+    state.previousWind = Vec4(0);
+    state.lens = {camera.nearPlane, camera.farPlane, 0, float(c.frame % 4096)};
     environmentMaps(c.world);
     for (const auto& [id, e] : c.world.entities()) {
         if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)
@@ -205,6 +210,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
 void Scene::gather(const Context& c, Viewport viewport) {
     time_ = c.worldTime;
     draws.clear();
+    owners.clear();
     bones.clear();
     shapes.clear();
     lights.clear();
@@ -219,6 +225,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
         if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
             continue;
         const auto& m = *e.mesh;
+        owner_ = e.instance;
         const auto matrix = e.parent.empty() ? e.matrix() : c.world.matrix(id);
         if (std::abs(glm::determinant(glm::mat3(matrix))) < 1e-10f)
             continue;
@@ -249,6 +256,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
         } else
             add(m, matrix, distant, fade(m.lodDistance, m.cullDistance));
     }
+    owner_ = 0;
     for (const auto& p : c.particles) {
         if (!p.in3D || p.model.empty() || p.life <= 0)
             continue;
@@ -282,6 +290,7 @@ Json Scene::stats() const {
                    {"lights", lights.size()},
                    {"fragments", fragments_},
                    {"reverseZ", true},
+                   {"samples", 1},
                    {"morphUploadBytes", shapes.size() * 4}};
     poses_.describe(result);
     size_t probeBytes = dfg_ ? dfg_->bytes : 0;

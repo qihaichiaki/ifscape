@@ -21,7 +21,18 @@ struct SceneData {
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved
     float4 traceSettings; // shadow softness, scene distance, ambient radius, ray count
+    float4x4 previousVP;
+    float4 previousWind;  // wind xy, time, history age
+    float4 raster;        // viewport origin, jitter in pixels
+    float4 lens;          // near, far, sharpness, frame
     float4 planes[6];
+};
+
+struct MotionData {
+    float4x4 object;
+    float4 surface;       // sway, ground morph, valid, reserved
+    uint4 morph;
+    uint4 skin;
 };
 
 struct DrawData {

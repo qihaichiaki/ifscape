@@ -6,7 +6,13 @@
 #include "rays.hlsli"
 #endif
 
-float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
+struct SurfaceOutput {
+    float4 color : SV_Target0;
+#ifdef IFSCAPE_MOTION
+    float4 motion : SV_Target1;
+#endif
+};
+SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
@@ -71,5 +77,10 @@ float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
     color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
-    return float4(color, (item.flags.y & Transparent) ? alpha : 1.0);
+    SurfaceOutput result;
+    result.color = float4(color, (item.flags.y & Transparent) ? alpha : 1.0);
+#ifdef IFSCAPE_MOTION
+    result.motion = velocity(i);
+#endif
+    return result;
 }

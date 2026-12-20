@@ -25,6 +25,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/rays.cpp"
+  "${dx_dir}/temporal.cpp"
   "${dx_dir}/stage.cpp"
 )
 target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
@@ -53,7 +54,12 @@ set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/sh
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(world MeshVS vs ${mesh_headers})
 ifscape_dxil(world MeshPS ps ${mesh_headers})
-ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/world.hlsl" "${dx_dir}/shaders/rays.hlsli")
+list(APPEND mesh_headers "${dx_dir}/shaders/world.hlsl")
+ifscape_dxil(motion MotionVS vs ${mesh_headers})
+ifscape_dxil(motion MotionPS ps ${mesh_headers})
+ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
+ifscape_dxil(rayMotion RayMotionPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
+ifscape_dxil(temporal TemporalPS ps ${screen_headers})
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
 ifscape_dxil(screen SkyPS ps ${screen_headers})
 ifscape_dxil(screen ResolvePS ps ${screen_headers})
