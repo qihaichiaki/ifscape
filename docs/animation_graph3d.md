@@ -20,7 +20,8 @@
   },
   "transitions": [
     {"name":"takeoff", "from":"*", "to":"air", "when":{"grounded":false}, "fade":0.09},
-    {"name":"land", "from":"air", "to":"move", "when":{"grounded":true}, "entry":"resume", "fade":0.12},
+    {"name":"land", "from":"air", "to":"move", "when":{"grounded":true}, "entry":"resume",
+     "fade":0.12, "minEventWeight":0.65},
     {"name":"jab", "from":"move", "to":"strike", "when":{"jab":true, "speed":{"lt":0.3}}},
     {"name":"recover", "from":"strike", "to":"move", "finished":true, "entry":"resume"}
   ]
@@ -80,6 +81,7 @@ if (frame.entered && frame.lastTransition)
 - `after` 是来源状态至少要停留的秒数。`finished:true` 等一次性动作播完。`on:"impact"` 等上一步穿过名为 `impact` 的标记。各门槛可以同时使用。先交付事件，下一步才据此切换，末帧标记也能完整送达。锁定期间经过的标记不会排队。
 - `entry` 默认为 `start`，从目标起始相位进入。`sync` 沿用来源的公共相位。`resume` 使用上一次离开目标时的相位，首次进入按 `start`。停留时间在进入时归零。
 - `fade` 默认为 0.12 秒，0 表示立即切换。`interruptible:false` 会在这段过渡结束前锁住切换。普通过渡让两侧播放器都继续采样，来源按离开前的实际速度推进。发生打断时，以当前可见的局部骨骼姿势、形态权重作为新过渡的静态起点，动画 LOD 也单独采样。此时较长的过渡容易让脚部停滞，短动作建议从 0.08 到 0.15 秒开始试。之后统一应用动作层、表情覆盖和 IK。
+- `minEventWeight` 默认为 0，允许所有当前状态标记。落地时可以提高到 0.65，让脚步声等到步态占据主要姿势后再发出。按每个标记在本步中穿过的时刻计算过渡权重，等于门槛时保留。被过滤的标记不参与 `on`，也不会推迟补发。本步的过滤数量见 `suppressedEvents`。门槛对这次转入的所有标记生效，根位移照常推进。
 
 ## 诊断和边界
 

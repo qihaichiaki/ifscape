@@ -39,7 +39,7 @@ struct Graph {
         enum Entry { Start, Resume, Sync } entry = Start;
         std::string name, marker;
         size_t target = 0;
-        double after = 0, fade = .12;
+        double after = 0, fade = .12, minEventWeight = 0;
         bool finished = false, interruptible = true;
         std::vector<Test> tests;
 

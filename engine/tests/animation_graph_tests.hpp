@@ -14,6 +14,26 @@ void graphRootTests(Context& c, Mesh& mesh) {
     const auto frozen = graph.step(c, mesh, Json::object(), 0);
     check(frozen.phase == line.phase && frozen.rootDelta == Vec3(0) && !frozen.entered,
           "zero duration does not repeat root motion or transition pulses");
+
+    const AnimationGraph3D gated(c, mesh.model, Json::parse(R"({
+      "initial":"curve","inputs":{"go":true},
+      "states":{"curve":{"clip":"turn"},"line":{"clip":"straight","events":[
+        {"name":"early","phase":0.125},{"name":"meet","phase":0.25},{"name":"full","phase":0.5}]}},
+      "transitions":[
+        {"name":"go","from":"curve","to":"line","when":{"go":true},"fade":0.5,"minEventWeight":0.5},
+        {"name":"hidden","from":"line","to":"curve","on":"early"}
+      ]
+    })"));
+    const auto full = gated.step(c, mesh, Json::object(), .5);
+    check(full.suppressedEvents == 1 && full.events.size() == 2 && full.events[0].name == "meet" &&
+              full.events[1].name == "full" && full.rootDelta == Vec3(0, 0, 1),
+          "threshold at the precise substep accepts ties even on the final frame of a fade");
+    AnimationGraph3D::reset(mesh);
+    const auto early = gated.step(c, mesh, Json::object(), .125);
+    const auto meet = gated.step(c, mesh, Json::object(), .125);
+    check(early.suppressedEvents == 1 && early.events.empty() && meet.state == "line" && meet.events.size() == 1 &&
+              meet.events.front().name == "meet",
+          "suppressed markers cannot trigger transitions and do not queue for a later step");
 }
 
 void graphMorphTests(Context& c, Mesh& mesh) {
@@ -58,6 +78,7 @@ void graphErrors(const Context& c, const Mesh& mesh, const Json& valid) {
     error("/states/gait/motion", "assets/../other.json", "states.gait", "../other.json");
     error("/states/gait/motion", "assets/missing.json", "states.gait", "assets/missing.json");
     error("/transitions/0/fade", -1, "transitions[0]", "fade");
+    error("/transitions/0/minEventWeight", 1.1, "takeoff", "minEventWeight");
     error("/transitions/0/when/grounded", 0, "takeoff", "boolean");
     error("/transitions/1/name", "takeoff", "transitions[1]", "duplicate");
     error("/transitions/2/when/speed", {{"gt", 3}, {"lte", 3}}, "when.speed", "empty");
