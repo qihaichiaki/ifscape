@@ -39,7 +39,7 @@ def supported(host):
     )
 
 
-def address(session, frame, draw):
+def address(session, frame, draw, extras=None):
     """A GPU instance ID is not an edit address. Bind only to the current draft's matching mesh."""
     name = draw.get("entity")
     key = draw.get("material") or "*"
@@ -50,6 +50,11 @@ def address(session, frame, draw):
         return result
     live = frame.entities.get(name, {})
     cell = live.get("cell")
+    if not cell and extras:
+        prefix, _, entity = name.partition("/")
+        if entity and prefix in extras:
+            data = extras[prefix]
+            cell = {"id": prefix, "scene": data["scene"], "origin": data["origin"], "entity": entity, "preview": True}
     if cell:
         result.update(origin="partition", cell=cell)
         return result
@@ -88,7 +93,10 @@ class Pixels:
     def __init__(self, session, frame, reply, points, mode, image, before=None):
         self.report = {**frame.report, "capture": mode, "layer": "opaque-mask"}
         self.points, self.image, self.reply, self.size = points, image, reply, frame.size
-        self.addresses = {row["id"]: address(session, frame, row) for row in reply["surfaces"]["draws"]}
+        if "cells" in reply:
+            self.report["cells"] = reply["cells"]
+        extras = reply.get("cells", {}).get("extra")
+        self.addresses = {row["id"]: address(session, frame, row, extras) for row in reply["surfaces"]["draws"]}
         self.before = before
         self._samples = None
 

@@ -226,6 +226,8 @@ def dispatch(args, emit):
                 raise Problem("bad_output", "Use a new PNG file.")
             install_bytes(args.out.resolve(), raw)
             result.update(file=str(args.out.resolve()), width=width, height=height)
+            if capture.get("cells") is not None:
+                result["cells"] = capture["cells"]
             if args.view == "collision":
                 result["source"] = {k: capture.get(k) for k in ("scene", "frame", "generation", "ticks", "camera3d")}
                 result.update(markers=capture["markers"], markerCount=capture["markerCount"])

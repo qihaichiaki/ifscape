@@ -5,6 +5,15 @@
 #include <stdexcept>
 
 namespace ifscape::scene {
+namespace {
+World readCell(const std::string& file, const World::DocumentLoader& read) {
+    auto document = read(file);
+    if (document.contains("partition"))
+        throw std::invalid_argument("nested partitions are not allowed");
+    return World::fromJson(document, read);
+}
+} // namespace
+
 CellLibrary::CellLibrary(Paths paths) : paths_(std::move(paths)) {
 #ifndef __EMSCRIPTEN__
     worker_ = std::thread([this] { process(); });
@@ -30,10 +39,7 @@ std::shared_ptr<const CellLibrary::Blueprint> CellLibrary::load(const std::strin
             result->documents.emplace(name, data.size());
             return Json::parse(data.begin(), data.end());
         };
-        auto document = read(file);
-        if (document.contains("partition"))
-            throw std::invalid_argument("nested partitions are not allowed");
-        result->world = World::fromJson(document, read);
+        result->world = readCell(file, read);
 #ifndef __EMSCRIPTEN__
         std::set<std::pair<std::string, bool>> seen;
         mediaIn(result->world, [&](const std::string& path, bool repeat) {
@@ -52,6 +58,38 @@ std::shared_ptr<const CellLibrary::Blueprint> CellLibrary::load(const std::strin
     }
     return result;
 }
+
+#ifdef IFSCAPE_DEV
+std::shared_ptr<const CellLibrary::Preview> CellLibrary::preview(const std::string& file, size_t& budget) const {
+    auto result = std::make_shared<Preview>();
+    const auto start = budget;
+    result->world = readCell(file, [&](const std::string& name) {
+        const auto path = paths_.resolve(name, true);
+        std::error_code issue;
+        const auto size = fs::file_size(path, issue);
+        if (issue)
+            throw std::invalid_argument("preview document unavailable: " + name);
+        if (size > budget)
+            throw std::invalid_argument("preview exceeds 16 MiB of documents: " + name);
+        auto data = readBytes(path, budget);
+        budget -= data.size();
+        return Json::parse(data.begin(), data.end());
+    });
+    result->bytes = start - budget;
+    mediaIn(result->world, [&](const std::string& path, bool) {
+        if (!assetPath(path) || result->media.contains(path))
+            return;
+        if (result->media.size() >= 256)
+            throw std::invalid_argument("cell preview exceeds 256 media files");
+        std::error_code issue;
+        const auto size = fs::file_size(paths_.resolve(path, true), issue);
+        if (issue)
+            throw std::invalid_argument("preview asset unavailable: " + path);
+        result->media.emplace(path, size);
+    });
+    return result;
+}
+#endif
 
 void CellLibrary::request(const std::vector<std::string>& ordered) {
     std::map<std::string, std::shared_ptr<const Blueprint>> next;

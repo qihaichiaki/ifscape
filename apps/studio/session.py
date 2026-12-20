@@ -388,6 +388,8 @@ class Session:
             "colliders": False,
             "frustum": False,
             "topMap": False,
+            "clearFog": False,
+            "previewCells": True,
             "hidden": [],
             "hiddenLayers": [],
             "lightIcons": False,
@@ -690,8 +692,15 @@ class Session:
                                 "usage": "暂停后将模型或预制件的底面中心落在设计像素命中的表面。可按 game 镜头、"
                                 "用 ignore 忽略网格、snap 吸附。可选 id、motion、heading 度、lift 米、ratio 倍率或 fit "
                                 "包围盒占画面最大比例。也可在 items 中传 1 到 64 项，共用 view 和 image:true 的整组 png。"
-                                "检查 hit、target、projection，"
+                                "检查 hit、target、projection。分区表面另报 cell 与保存位置 destination，新增对象常驻宿主。"
                                 "用返回的 revision 提交 compose {add:result.add}。",
+                            },
+                            "cellPreview": {
+                                "op": "view",
+                                "args": {"previewCells": True, "clearFog": False},
+                                "usage": "暂停后的场景镜头可补入附近分区，或临时隐藏雾。先查 host.session.observe 中的 cells、clearFog。"
+                                "pick 的 result.cells.extra 列出只读来源，skipped 为省略数量；result.cell.preview 为 true 表示补入分区。"
+                                "使用 source 检查原件，切到子场景后再编辑。",
                             },
                             "moveInView": {
                                 "op": "moveInView",
@@ -1134,7 +1143,18 @@ class Session:
             and all(type(i) is int for i in view["hiddenLayers"])
             and (not view["topMap"] or self.dimension == "3d")
             and all(
-                type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum", "lightIcons", "topMap")
+                type(view[k]) is bool
+                for k in (
+                    "grid",
+                    "snap",
+                    "axes",
+                    "colliders",
+                    "frustum",
+                    "lightIcons",
+                    "topMap",
+                    "clearFog",
+                    "previewCells",
+                )
             ),
             "视图参数无效。",
         )

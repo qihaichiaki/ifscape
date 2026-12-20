@@ -462,6 +462,8 @@ void Runtime::tick() {
     if (!active()) return;
     if (!live_->scriptFault.empty()) throw std::runtime_error(live_->scriptFault);
 #ifdef IFSCAPE_DEV
+    if (live_->beforeCells)
+        trimPreview();
     if (playtest_ && playtest_->opened()) playtest_->beforeTick();
 #endif
 #ifndef IFSCAPE_RELEASE

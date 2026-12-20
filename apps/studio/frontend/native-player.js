@@ -167,6 +167,14 @@ export class NativePlayer extends Player {
   async observe(query,preview=false){
     try{return await this.call('observe',{query,...(preview?this.frameOptions():{})});}
     catch(error){
+      // A bad model in a dormant source must not freeze camera navigation.
+      // Report a partial view, so placement will not silently use y=0.
+      if(error.info?.code==='player_error'&&query.cells==='camera'){
+        const {cells,...safe}=query;
+        const result=await this.observe(safe,preview);
+        result.cells={extra:{},skipped:0,issues:[{message:error.message}]};
+        return result;
+      }
       // Let the domain-specific sampler classify malformed requests.
       if(error.info?.code==='player_error'&&(query.onlyMotion||query.onlySequence||query.sequence||query.inputTrack))
         return {ok:false,errors:[error.message]};
@@ -201,7 +209,7 @@ export class NativePlayer extends Player {
           (!next.gesture||next.gesture===scene.gesture());
         if(!next||content!==this.content||this.failure||!current())continue;
         let result;
-        try{result=await this.call('observe',{query:next.query,...this.frameOptions()});}
+        try{result=await this.observe(next.query,true);}
         catch(error){
           if(!current())continue;
           throw error;
@@ -209,7 +217,7 @@ export class NativePlayer extends Player {
         if(!current())continue;
         await paint(this.scene,result.image,null,current);
         if(!current())continue;
-        scene.guides.draw(next.guides);scene.labels();
+        scene.cells(result.cells);scene.guides.draw(next.guides);scene.labels();
         if(next.guides.preview===scene.preview)scene.guides.clearTarget();
       }
     })().catch(e=>{if(!this.app.closed&&!this.stopped)this.app.error(e);}).finally(()=>{
@@ -239,10 +247,10 @@ export class NativePlayer extends Player {
       }
       if(op==='pick')return this.observer.pick(a.point,a.rect,a.view);
       if(this.stopped)return {png:(a.view==='game'?this.game:this.scene).toDataURL('image/png')};
-      const {image,session}=a.view==='game'
+      const {image,session,cells}=a.view==='game'
         ? await this.call('observe',{gameOnly:true})
         : await this.observe(this.observer.request());
-      return {png:image,source:session};
+      return {png:image,source:session,cells};
     }
     if(op==='play'){
       const {session}=await this.call('play',{releaseInput:a.releaseInput});

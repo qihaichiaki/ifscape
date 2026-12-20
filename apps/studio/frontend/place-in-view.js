@@ -41,7 +41,7 @@ async function sample(scene,args,context){
   const entry=entries.get(key);
   const at=await placement.anchor(point,{view,snap,ignore});
   check();
-  if(!at)invalid('无稳定落点，请下俯镜头或指定模型表面。','no_surface');
+  if(!at)invalid('无稳定落点。若镜头省略了分区，请拉近镜头，也可用 ignore:true 明确放在地面。','no_surface');
   const options={entry,id,heading,lift:lift??liftOf(entry),ratio,prefix:uid(),repeated:[]};
   const evaluate=()=>placement.at(at.target,at.site,options);
   let row=evaluate();
@@ -50,6 +50,7 @@ async function sample(scene,args,context){
     row=evaluate();
   }
   const report={point,hit:at.hit,target:at.target,ratio:options.ratio,size:row.box.size,
+    ...at.cell&&{cell:at.cell,destination:s.editorScene},
     projection:framing(row,at.camera,canvas),...row.omittedNodes&&{omittedNodes:row.omittedNodes}};
   return {entry,row,report};
 }

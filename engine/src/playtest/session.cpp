@@ -165,15 +165,16 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                 if (std::find(versions.begin(), versions.end(), Json(1)) == versions.end())
                     throw std::invalid_argument("no common session protocol version (player supports 1)");
             }
-            result["host"] = {
-                {"protocol", "ifscape.session"},
-                {"version", 1},
-                {"actions", {"describe", "status", "hold", "seek", "resume", "observe"}},
-                {"observe", {"gameOnly", "camera2d", "camera3d", "point", "onlyMotion", "onlySequence", "inputTrack"}},
-                {"capture", "png"},
-                {"ownerPreview", allowPreview
-                                     ? Json::array({"primeInput", "remount", "rgba8", "entityDelta", "release"})
-                                     : Json::array()}};
+            result["host"] = {{"protocol", "ifscape.session"},
+                              {"version", 1},
+                              {"actions", {"describe", "status", "hold", "seek", "resume", "observe"}},
+                              {"observe",
+                               {"gameOnly", "camera2d", "camera3d", "point", "cells", "clearFog", "onlyMotion",
+                                "onlySequence", "inputTrack"}},
+                              {"capture", "png"},
+                              {"ownerPreview",
+                               allowPreview ? Json::array({"primeInput", "remount", "rgba8", "entityDelta", "release"})
+                                            : Json::array()}};
             if (rt_.live_ && rt_.live_->graphics) {
                 const auto stats = rt_.live_->graphics->stats();
                 if (stats.contains("device") && stats.at("device").value("path", "") == "d3d12") {

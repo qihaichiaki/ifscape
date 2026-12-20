@@ -13,6 +13,18 @@ void require(bool ok, const std::string& reason) {
 bool finitePoint(Vec3 p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
 }
+Entity& appendObject(std::map<std::string, Entity>& table, const std::string& id, const Entity& source,
+                     uint64_t instance, const std::string& prefix, Vec3 origin) {
+    auto& e = table.emplace(id, source).first->second;
+    e.id = id;
+    e.instance = instance;
+    if (e.parent.empty()) {
+        e.position += origin;
+        require(finitePoint(e.position), id + ": invalid translated position");
+    } else
+        e.parent = prefix + e.parent;
+    return e;
+}
 auto difference(const std::set<size_t>& a, const std::set<size_t>& b) {
     std::set<size_t> result;
     std::set_difference(a.begin(), a.end(), b.begin(), b.end(), std::inserter(result, result.end()));
@@ -53,15 +65,7 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
                 "cell prefix already in use: " + prefix);
         const auto& prototype = library_.acquire(cell.scene);
         for (const auto& [local, source] : prototype.objects_) {
-            const auto id = prefix + local;
-            auto& e = batch.objects_.emplace(id, source).first->second;
-            e.id = id;
-            e.instance = instance++;
-            if (e.parent.empty()) {
-                e.position += cell.origin;
-                require(finitePoint(e.position), id + ": invalid translated position");
-            } else
-                e.parent = prefix + e.parent;
+            auto& e = appendObject(batch.objects_, prefix + local, source, instance++, prefix, cell.origin);
             if (e.body3d && e.body3d->shape == "mesh")
                 w.collisionMesh(e);
         }
@@ -240,4 +244,145 @@ void CellStream::inspect(Json& j) const {
         }
     }
 }
+
+#ifdef IFSCAPE_DEV
+namespace {
+// Cull the declared coverage box, not the scene's individual meshes. Zero-sized
+// bounds represent a streaming point, so allow the same margin as an arriving player.
+bool visibleCell(const scene::Cell& cell, const Mat4& rows, float distance) {
+    auto low = cell.low, high = cell.high;
+    for (int i = 0; i < 3; ++i)
+        if (low[i] == high[i]) {
+            low[i] -= distance;
+            high[i] += distance;
+        }
+    for (int axis = 0; axis < 3; ++axis)
+        for (float sign : {-1.f, 1.f}) {
+            const auto plane = rows[3] + rows[axis] * sign;
+            const Vec3 p{plane.x >= 0 ? high.x : low.x, plane.y >= 0 ? high.y : low.y, plane.z >= 0 ? high.z : low.z};
+            if (glm::dot(Vec3(plane), p) + plane.w < 0)
+                return false;
+        }
+    return true;
+}
+} // namespace
+
+CellStream::Preview CellStream::preview(const World& world, float aspect, const Json& request) {
+    constexpr size_t limit = 64;
+    const auto& camera = world.camera3d;
+    std::vector<std::pair<double, size_t>> candidates;
+    if (request == "camera") {
+        const auto rows = glm::transpose(camera.matrix(aspect));
+        for (size_t i = 0; i < index_.cells.size(); ++i) {
+            const auto& cell = index_.cells[i];
+            if (active_.contains(i) || !visibleCell(cell, rows, index_.load))
+                continue;
+            const glm::dvec3 offset =
+                glm::dvec3(camera.target) - glm::dvec3(glm::clamp(camera.target, cell.low, cell.high));
+            candidates.emplace_back(glm::dot(offset, offset), i);
+        }
+        std::partial_sort(candidates.begin(), candidates.begin() + std::min(limit, candidates.size()),
+                          candidates.end());
+    } else {
+        require(request.is_array() && request.size() <= limit, "expected cells: 'camera' or up to 64 IDs");
+        Set named;
+        for (const auto& name : request) {
+            auto found = index_.byName.find(name.get<std::string>());
+            require(found != index_.byName.end(), "unknown preview cell " + name.dump());
+            require(named.insert(found->second).second, "duplicate preview cell " + name.dump());
+            if (!active_.contains(found->second))
+                candidates.emplace_back(0, found->second);
+        }
+    }
+    Preview view;
+    Json extra = Json::object(), errors = Json::array();
+    const auto count = candidates.size();
+    candidates.resize(std::min(limit, count));
+    // Reserve an instance range separate from gameplay and observer additions.
+    uint64_t instance = uint64_t{1} << 62;
+    size_t budget = 16 * 1024 * 1024;
+    uintmax_t bytes = 0;
+    decltype(previews_) next;
+    decltype(visited_) media;
+    for (const auto& item : candidates) {
+        const auto& cell = index_.cells[item.second];
+        try {
+            const auto prefix = cell.id + "/";
+            const auto first = world.objects_.lower_bound(prefix);
+            require(first == world.objects_.end() || !first->first.starts_with(prefix),
+                    "preview cell prefix already in use");
+            std::shared_ptr<const scene::CellLibrary::Preview> source;
+            if (auto found = next.find(cell.scene); found != next.end())
+                source = found->second;
+            else if (auto cached = previews_.find(cell.scene); cached != previews_.end()) {
+                source = cached->second;
+                require(source->bytes <= budget, "preview scene budget exceeded");
+                budget -= source->bytes;
+            } else
+                source = library_.preview(cell.scene, budget);
+            require(view.objects.size() + source->world.objects_.size() <= 4096, "preview exceeds 4096 extra entities");
+            auto total = bytes;
+            auto files = media.size();
+            for (const auto& [name, size] : source->media)
+                if (!media.contains(name)) {
+                    require(size <= 128 * 1024 * 1024 - total && files < 256,
+                            "preview exceeds 256 media files or 128 MiB of source assets");
+                    total += size;
+                    ++files;
+                }
+            World batch;
+            batch.media_ = world.media_;
+            batch.sockets_ = world.sockets_;
+            for (const auto& [key, e] : source->world.objects_)
+                appendObject(batch.objects_, prefix + key, e, instance++, prefix, cell.origin);
+            for (const auto& [id, e] : batch.objects_)
+                if (!e.parentNode.empty())
+                    batch.matrix(id);
+            extra[cell.id] = {
+                {"scene", cell.scene}, {"origin", coords(cell.origin)}, {"entities", batch.objects_.size()}};
+            view.objects.merge(batch.objects_);
+            bytes = total;
+            media.insert(source->media.begin(), source->media.end());
+            next.emplace(cell.scene, std::move(source));
+        } catch (const std::exception& e) {
+            if (errors.size() < 4)
+                errors.push_back({{"id", cell.id}, {"scene", cell.scene}, {"message", e.what()}});
+        }
+    }
+    previews_.swap(next);
+    visited_.insert(media.begin(), media.end());
+    uintmax_t retained = 0;
+    for (const auto& entry : visited_)
+        retained += entry.second;
+    if (visited_.size() > 384 || retained > 192 * 1024 * 1024) {
+        visited_.swap(media);
+        view.trim = true;
+    }
+    view.report = {{"skipped", count - extra.size()},
+                   {"entities", view.objects.size()},
+                   {"extra", std::move(extra)},
+                   {"issues", std::move(errors)},
+                   {"mediaBytes", bytes}};
+    return view;
+}
+Json CellStream::source(const std::string& id) const {
+    if (auto index = owner(id)) {
+        const auto& cell = index_.cells[*index];
+        return {{"id", cell.id},
+                {"scene", cell.scene},
+                {"entity", id.substr(cell.id.size() + 1)},
+                {"origin", coords(cell.origin)},
+                {"preview", !active_.contains(*index)}};
+    }
+    return nullptr;
+}
+void CellStream::clearPreview() {
+    // A view may have consumed a warm upload originally intended for the
+    // game. Reconsider the existing ring without changing its membership.
+    if (!visited_.empty())
+        planned_ = 0;
+    previews_.clear();
+    visited_.clear();
+}
+#endif
 } // namespace ifscape
