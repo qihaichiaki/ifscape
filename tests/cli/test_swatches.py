@@ -28,6 +28,28 @@ class MaterialSheet(unittest.TestCase):
     def samples(self, vary=None, materials=None):
         return swatches._samples(argparse.Namespace(materials=materials, vary=vary), self.project)
 
+    def test_optical_target_is_bound_only_to_transmitting_cells(self):
+        from toolchain.paths import TOOLS
+        import sys
+
+        sys.path.insert(0, str(TOOLS / "python"))
+        try:
+            from toolchain.inspection.bake_swatches import optical_target
+        finally:
+            sys.path.pop(0)
+
+        slots = [{}, dict(refraction=0), dict(refraction=-1), dict(transmission=1), dict(refraction=0.5)]
+        frame = swatch.sheet(slots, columns=3, rows=2, angle=42)
+        self.assertTrue(frame["isolated"])
+        rows = frame["additions"]
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows[5]["position"], rows[4]["position"])
+        self.assertNotIn("rotation", rows[5])
+        self.assertEqual(swatch.assets()[rows[5]["mesh"]["model"]], optical_target())
+        full = swatch.sheet([dict(refraction=1)] * 64, columns=8, rows=8)["additions"]
+        self.assertEqual(len({item["id"] for item in full}), 128)
+        self.assertEqual([row["position"] for row in full[:64]], [row["position"] for row in full[64:]])
+
     def test_only_declared_media_use_private_content_paths(self):
         samples = self.samples(["roughness", "0.2", "0.4"])
         self.assertEqual([s["name"] for s in samples], [self.name] * 2)

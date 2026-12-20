@@ -21,6 +21,8 @@ class Swatch:
 
 class Swatches(thumbnails.Sheet):
     def __init__(self, session, args):
+        from toolchain.inspection.swatch import VERSION
+
         require(thumbnails.supported(session), "当前宿主不能预览独立材质样品。", "unsupported_host")
         items = args.get("items")
         require(
@@ -61,7 +63,7 @@ class Swatches(thumbnails.Sheet):
                         raise Problem("invalid_material", str(exc)) from exc
                     material_library.checked(session, settings)
                 media = {settings[key]: resources[settings[key]] for key in MAPS if settings.get(key)}
-                key = fingerprint(["swatch/1", self.version, self.shape, self.angle, settings, media])
+                key = fingerprint(["swatch", VERSION, self.version, self.shape, self.angle, settings, media])
                 self.unique.setdefault(key, Swatch(key, settings, media))
                 row["key"] = key
             except Problem as exc:

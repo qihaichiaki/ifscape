@@ -10,14 +10,14 @@ from pathlib import Path
 from toolchain.assets.materials import problems
 
 SHAPES = ("sphere", "tile")
-VERSION = 1
+VERSION = 2
 
 
 @lru_cache(maxsize=1)
 def _rig():
     root = Path(__file__).with_name("swatches")
     rig, resources = {}, {}
-    for file in ("sphere.glb", "tile.glb", "studio.ibl"):
+    for file in ("sphere.glb", "tile.glb", "target.glb", "studio.ibl"):
         path = root / file
         data = path.read_bytes()
         key = "assets/_ifscape_swatch/" + sha256(data).hexdigest() + path.suffix
@@ -40,7 +40,7 @@ def sheet(settings, *, columns=1, rows=1, aspect=1.0, angle=0.0, shape="sphere")
     rig = _rig()[0]
     # All cells share the same orthographic rays and illumination. Do not
     # let one sample tint, reflect, occlude or cast shadows on another.
-    additions = []
+    additions, targets = [], []
     height = 2.28 / min(1.0, aspect)
     width = height * aspect
     for i, slot in enumerate(settings):
@@ -57,9 +57,11 @@ def sheet(settings, *, columns=1, rows=1, aspect=1.0, angle=0.0, shape="sphere")
                 mesh=dict(model=rig[shape], materials={"surface": dict(slot)}),
             )
         )
+        if slot.get("refraction", 0) > 0:
+            targets.append(dict(id=f"target{i}", position=[x, y, 0], mesh=dict(model=rig["target"])))
     return dict(
         isolated=True,
-        additions=additions,
+        additions=additions + targets,
         camera3d=dict(
             eye=[0, 0, 6], target=[0, 0, 0], up=[0, 1, 0], near=0.08, far=15, ortho=True, height=height * rows
         ),
@@ -77,6 +79,10 @@ def sheet(settings, *, columns=1, rows=1, aspect=1.0, angle=0.0, shape="sphere")
             shadows=False,
             ambientOcclusion=0,
             reflections=0,
+            # Explicit mirror slots still trace even when global reflections
+            # are off. Restrict them to the sample's own near field; the IBL
+            # covers farther directions. Transmission uses the camera far plane.
+            reflectionDistance=0.1,
             haze=0,
             clouds=0,
             bloom=0,

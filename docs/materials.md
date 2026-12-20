@@ -84,6 +84,10 @@ python ifscape.py asset swatch D:\games\harbor assets/paint/copper.material.json
 
 页面支持选中两格、拖动分界线和查看差异。`palette.json` 记录实际渲染器、样品设置、贴图和出图哈希。用 `--vary` 时，JSON 还会分别给出两种形状相对**该材质第一个取值**的差异。按最终 8 位 RGB 计算各通道的平均绝对误差 `mean`、最大误差 `peak` 及任一通道相差超过 2 个色阶的像素数 `changed`。统计包含背景，过滤轻微的显示抖动只作用于 `changed`。回到游戏里可以用 [study](study.md) 检查实际光照和模型上的取值。
 
+`refraction` 大于 0 的样品背后有独立光学标尺。用 D3D12 观察球体中的条纹弯折，用平板中细线的清晰度比较磨砂程度。中间的浅色区域便于评估吸收，左右色条帮助识别翻转。转动样品时标尺保持静止，侧壁隔开相邻格。两种形状共用相同材质参数，封闭体的实测光程不同，颜色也可能不同。
+
+样品台把 `mirror` 的反射距离限制在 0.1 米，远处取柔光箱环境，避免映出相邻样品。跨格比较可能出现少量轮廓误差，尤其在折射后的高反差边缘。要核对实际场景的倒影或细微差异，可用 [Studio 同帧比较](studio-3d.md#在同一帧比较两个材质) 固定同一像素位置。
+
 ## 清漆、拉丝和折射率
 
 Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md)、[各向异性](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_anisotropy/README.md) 和 [折射率](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_ior/README.md)。GL 和 Web 显示基础材质。以下两种槽覆盖分别适合有透明外漆的红色车身、沿切线打磨的金属。
