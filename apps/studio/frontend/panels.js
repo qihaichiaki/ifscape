@@ -234,7 +234,8 @@ export class Panels{
         <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
       html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${doc.rawEntityCount??scene.entities.length}</span></div>`+
-        (s.dimension==='3d'?btn('partition','globe','查看与编辑场景分区','场景分区','stage-link'):''));
+        (s.dimension==='3d'?btn('partition','globe','查看与编辑场景分区','场景分区','stage-link')+
+          btn('terrain','scene','从高度图生成新场景','地形','stage-link'):''));
     }
     const config=[];
     const params=(vals,source,path)=>Object.entries(vals).forEach(([k,v])=>{
@@ -347,6 +348,8 @@ export class Panels{
     const lead=kind==='image'?`<img class="large-preview" src="${src}" alt="">`:
       kind==='audio'?`<audio controls src="${src}"></audio>`:icon(kind,42);
     const instances=file.type==='instances';
+    if(file.type==='png'&&this.app.state.dimension==='3d')
+      html+=btn('terrain:'+path,'scene','从单通道 8 或 16 位灰度 PNG 生成地形','用作高度图…','stage-link');
     if(instances)html='<div id="placementInfo" aria-live="polite">正在核对实例文件…</div>'+html;
     this.app.modal(instances?'静态实例组':'资源信息',lead+`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`+html);
     if(!instances)return;

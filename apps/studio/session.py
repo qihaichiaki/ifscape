@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export
+from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export, terrain
 from .scenes import SceneLibrary
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -41,6 +41,9 @@ READS = {
     "catalog",
     "catalog.preview",
     "prefab.extract",
+    "terrain.sources",
+    "terrain.plan",
+    "terrain.sample",
     "plan",
     "scenes",
     "source",
@@ -92,6 +95,7 @@ OPERATIONS = (
     "sequence.save",
     "input.save",
     "prefab.export",
+    "terrain.create",
     "undo",
     "redo",
     "discard",
@@ -134,6 +138,8 @@ AUTHORING = {
     "input.save",
     "prefab.export",
     "prefab.extract",
+    "terrain.plan",
+    "terrain.create",
 }
 
 
@@ -558,7 +564,11 @@ class Session:
                     "hierarchy": hierarchy.describe(),
                     "operations": list(OPERATIONS),
                     **(
-                        {"arrays": composition.describe(), "lighting": lighting.describe()}
+                        {
+                            "arrays": composition.describe(),
+                            "lighting": lighting.describe(),
+                            "terrain": terrain.describe(),
+                        }
                         if self.dimension == "3d"
                         else {}
                     ),
@@ -656,6 +666,12 @@ class Session:
                 return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}
             if op == "prefab.extract":
                 return prefab_export.prepare(self, a)
+            if op == "terrain.sources":
+                return terrain.sources(self, a)
+            if op == "terrain.plan":
+                return terrain.forecast(self, a, actor)
+            if op == "terrain.sample":
+                return terrain.sample(self, a)
             if op == "lighting":
                 return lighting.listing(self, a)
             if op == "colliders":
@@ -1037,6 +1053,8 @@ class Session:
             return self.save(a, actor)
         elif op == "prefab.export":
             return prefab_export.prepare(self, a, write=True)
+        elif op == "terrain.create":
+            return terrain.create(self, a)
         elif op == "transaction":
             require(not self.args, "在线操作请先预览再保存。")
             require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")
@@ -1063,6 +1081,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        self.terrain_plan = None
         self.native_sample = None
         if self.native:
             self.native.close()
