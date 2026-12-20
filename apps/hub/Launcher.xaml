@@ -192,7 +192,11 @@
             AutomationProperties.Name="复制工程路径" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" ToolTip="复制完整工程路径 · 在工程列表按 Ctrl + C"/>
           <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
          </DockPanel>
-         <Button x:Name="Enter" Content="进入工作台   →" Style="{StaticResource Primary}" Height="39"/>
+         <DockPanel>
+          <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Margin="7,0,0,0"
+                  Padding="10,0" FontSize="13" ToolTip="为所选工程生成新的 Windows 或 Web 游戏包"/>
+          <Button x:Name="Enter" Content="进入工作台   →" Style="{StaticResource Primary}" Height="39"/>
+         </DockPanel>
          <Button x:Name="Forget" Content="从最近列表移除记录" Visibility="Collapsed" Margin="0,6,0,0"/>
          <TextBlock x:Name="GameIssue" Visibility="Collapsed" Foreground="{StaticResource Gold}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
         </StackPanel>
@@ -207,6 +211,69 @@
        </Grid>
       </Border>
      </Grid>
+    </Grid>
+
+    <Grid x:Name="Export" Visibility="Collapsed">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel>
+      <Button x:Name="ExportBack" Content="返回工程库" Style="{StaticResource Small}" DockPanel.Dock="Right"/>
+      <TextBlock Style="{StaticResource Heading}" Text="构建与导出"/>
+     </DockPanel>
+     <ScrollViewer x:Name="ExportScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,4">
+      <StackPanel MaxWidth="740">
+       <Border Background="#1B2630" Padding="16" CornerRadius="9">
+        <StackPanel>
+         <TextBlock x:Name="ExportTitle" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
+         <TextBlock x:Name="ExportSource" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+        </StackPanel>
+       </Border>
+       <TextBlock Text="运行平台" FontWeight="SemiBold" Margin="0,16,0,9"/>
+       <UniformGrid Columns="2">
+        <RadioButton x:Name="ExportWeb" IsChecked="True" Margin="0,0,6,0">
+         <StackPanel><TextBlock Text="Web" FontWeight="SemiBold"/>
+          <TextBlock Style="{StaticResource Hint}" Text="现代桌面浏览器 · 通过 HTTP 运行" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ExportWindows" Margin="6,0,0,0">
+         <StackPanel><TextBlock Text="Windows x64" FontWeight="SemiBold"/>
+          <TextBlock Style="{StaticResource Hint}" Text="可独立运行 · 构建需要 MSVC 与 Windows SDK" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+       </UniformGrid>
+       <TextBlock Text="玩家版本" FontWeight="SemiBold" Margin="0,16,0,9"/>
+       <UniformGrid Columns="2">
+        <RadioButton x:Name="ExportRetail" IsChecked="True" Margin="0,0,6,0">
+         <StackPanel><TextBlock Text="正式版" FontWeight="SemiBold"/>
+          <TextBlock Style="{StaticResource Hint}" Text="正常存档 · 关闭测试和开发接口" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ExportDev" Margin="6,0,0,0">
+         <StackPanel><TextBlock Text="共创体验版" FontWeight="SemiBold"/>
+          <TextBlock Style="{StaticResource Hint}" Text="F8 标注反馈 · 存档仅保留在本局内存" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+       </UniformGrid>
+       <TextBlock x:Name="StorageNote" Style="{StaticResource Hint}" Margin="0,9,0,0"/>
+       <TextBlock Text="导出父目录" FontWeight="SemiBold" Margin="0,16,0,9"/>
+       <DockPanel>
+        <Button x:Name="ChooseOutput" DockPanel.Dock="Right" Content="浏览…" Margin="8,0,0,0"/>
+        <TextBox x:Name="OutputParent" AutomationProperties.Name="导出父目录"/>
+       </DockPanel>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0" Text="每次在新子目录生成 ZIP、展开目录和校验清单。操作只在本机完成。"/>
+       <TextBlock x:Name="ExportIssue" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,13,0,0" Foreground="{StaticResource Gold}"/>
+       <Border x:Name="ExportResult" Padding="16" CornerRadius="9" Background="#1D3738" Margin="0,15,0,0" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock x:Name="ExportSummary" Foreground="{StaticResource Mint}" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+         <TextBlock x:Name="ArchivePath" Margin="0,7,0,0" TextWrapping="Wrap"/>
+         <TextBlock x:Name="ArchiveDigest" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button x:Name="ShowOutput" Content="打开所在目录" Style="{StaticResource Small}"/>
+          <Button x:Name="CopyOutput" Content="复制 ZIP 路径" Style="{StaticResource Small}" Margin="8,0,0,0"/>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+     <DockPanel Grid.Row="2" Margin="0,14,0,0">
+      <Button x:Name="StartExport" DockPanel.Dock="Right" Style="{StaticResource Primary}" Height="40" Content="构建并导出 ZIP"/>
+      <TextBlock VerticalAlignment="Center" Style="{StaticResource Hint}" Text="仅导出可信的工程。请先保存工作台中的改动。" Margin="0,0,12,0"/>
+     </DockPanel>
     </Grid>
 
     <Grid x:Name="Create" Visibility="Collapsed">

@@ -30,6 +30,14 @@
 
 新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
 
+## 构建与导出
+
+1. 在 Studio 保存改动。回到工程库，选择你的工程，点「构建与导出」。核对来源路径和存档 ID。
+2. 选择 Web 或 Windows x64。正式版关闭开发和测试接口，正常保存进度。共创体验版允许按 F8 留下反馈，存档只保留到本次游戏关闭。
+3. 选择导出父目录，点「构建并导出 ZIP」。每次都会新建一个子目录，保留以前的同名包。点「打开所在目录」可查看 ZIP、展开后的游戏和校验清单。构建失败时点下方「查看详情」读取错误和修复建议。
+
+独立解压的 Windows 正式版默认把存档放在游戏旁的 `userdata\saves\游戏ID`，关联引擎后会跟随它的路径设置。Web 正式版按浏览器、站点及游戏 ID 保存进度，切换端口会切换存档。共创体验版的反馈默认位于 Windows 游戏的 `userdata\feedback` 或浏览器下载目录，分享反馈前请检查其中的画面和操作记录。
+
 ## 从 PowerShell 或 Agent 创作
 
 在含有 `Ifscape.Cli.exe` 的文件夹打开 PowerShell。每条命令都能独立运行。用 `--json` 取得结构化结果，用 `--help` 查看子命令选项。`hub doctor --require` 会针对所选流程返回退出码，可检查 `studio`、`web`、`web-test`、`windows` 或 `art`。
@@ -50,16 +58,16 @@ $game = $created.path
 ```powershell
 & $cli build $game -p web -j 3 --json
 & $cli test $game -p web --render -j 3 --json
-& $cli package $game -p web -j 3 --dest .\dist --json
+& $cli hub export $game -p web -j 3 --dest .\dist --json
 & $cli hub doctor --require windows --json
 & $cli test $game -p windows --render -j 3 --json
-& $cli package $game -p windows -j 3 --dest .\dist --json
+& $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
-Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。在浏览器打开 http://127.0.0.1:8123/，按 **Ctrl + C** 停止服务。
+Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。`hub export` 加 `--dev` 生成共创体验版，`--preview` 只读取来源和设置。自动化流程可把预览结果的 `expected` 字段传给 `--expect` 再执行，确认仍是同一工程和存档 ID。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。
 
 ```powershell
-.\Runtime\python.exe -I -B -m http.server 8123 --bind 127.0.0.1 --directory "导出目录"
+& $cli serve "导出目录" --port 8123
 ```
 
 用内置 Python 制作资源时，无需配置全局 Python 环境。下面的命令在新目录生成小飞鱼模型、泡泡和音效，原工程保持不变。

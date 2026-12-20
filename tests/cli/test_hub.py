@@ -455,3 +455,58 @@ class HubTests(unittest.TestCase):
                 reply = self.run_hub("doctor", "--require", "web")
                 self.assertTrue(reply["ok"])
                 self.assertEqual(reply["targets"]["studio"]["blockedBy"], ["browser"])
+
+    def test_export_preview_checks_source_and_keeps_outputs_out_of_projects(self):
+        game = self.run_hub("create", "绘本")
+        other = self.run_hub("create", "原件")
+        parent = self.root / "成品"
+        args = ("export", game["path"], "--preview")
+        plan = self.run_hub(*args, "--dest", parent)
+        self.assertEqual((plan["source"], plan["copy"], plan["project"]), (game["path"], game["copy"], game["id"]))
+        self.assertEqual(plan["profile"], "release")
+        self.assertIn("浏览器", plan["storage"])
+        self.assertIn("userdata/saves", plan["storageOptions"]["windows"]["release"])
+        self.assertIn("F8", plan["storageOptions"]["windows"]["dev"])
+        self.assertFalse(parent.exists())
+        self.check_error("changed_project", *args, "--expect", other["copy"])
+        self.check_error("excluded", *args, "--dest", self.excluded)
+        self.check_error("protected_path", *args, "--dest", self.home / "userdata/output")
+        for row in (game, other):
+            self.check_error("invalid_output", *args, "--dest", Path(row["path"]) / "assets/export")
+            self.assertFalse((Path(row["path"]) / "assets/export").exists())
+
+    def test_export_preserves_earlier_archives_and_explains_build_failures(self):
+        from toolchain.build.package import publish
+        from toolchain.workspace import game_export
+
+        game = self.run_hub("create", "灯光")
+        parent = self.root / "本地 导出"
+        args = ("export", game["path"], "--dest", parent, "-p", "windows", "-j", 3)
+        binary = self.root / "compiler"
+        binary.mkdir()
+        player = binary / "game.exe"
+        player.write_bytes(b"first")
+
+        def package(source, platform, folder, output, *, dev):
+            return publish(source.id, platform, folder, output, "same-name", profile="dev" if dev else "release")
+
+        with patch.object(game_export, "build", side_effect=Problem("build_failed", "compile", log="missing")):
+            with self.assertRaises(Problem) as caught:
+                self.run_hub(*args)
+            self.assertEqual(caught.exception.details["stage"], "build")
+            self.assertEqual(caught.exception.details["log"], "missing")
+            self.assertFalse(parent.exists())
+        with patch.object(game_export, "build", return_value=binary) as build, patch.object(game_export, "package", package):
+            first = self.run_hub(*args)
+            self.assertEqual(build.call_args.kwargs["jobs"], 3)
+            self.assertTrue(build.call_args.kwargs["release"])
+            player.write_bytes(b"second")
+            second = self.run_hub(*args)
+            self.assertNotEqual(first["output"], second["output"])
+            self.assertNotEqual(first["sha256"], second["sha256"])
+            self.assertEqual(sha256(Path(first["archive"])), first["sha256"])
+            self.assertEqual(Path(second["archive"]).name, Path(first["archive"]).name)
+            third = self.run_hub(*args, "--dev")
+            self.assertEqual(third["profile"], "dev")
+            self.assertTrue(build.call_args.kwargs["dev"])
+            self.assertFalse(build.call_args.kwargs["release"])

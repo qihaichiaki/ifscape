@@ -76,7 +76,7 @@ class StudioComponentTests(unittest.TestCase):
             with self.subTest(standalone=standalone):
                 guide = startup_guide(self.commit, standalone=standalone)
                 for term in (self.commit[:7], mode, "Ifscape.exe", "Ifscape.Cli.exe", "hub doctor", "hub create",
-                             "paths migrate", "package $game", "Runtime\\python.exe", "CMake", "Ninja"):
+                             "paths migrate", "hub export $game", "Runtime\\python.exe", "CMake", "Ninja"):
                     self.assertIn(term, guide)
 
     def test_portable_zip_is_scoped_read_back_and_never_overwritten(self):
