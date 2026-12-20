@@ -505,7 +505,15 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
     shared = build == project.build_dir(platform, None, dev, release) and not isolated.exists()
     engine = locations.location("build") / ".engine" / (platform + ("-dev" if dev else "-release" if release else "")) if shared else None
     start = time.perf_counter()
-    cache = build / ".ifscape-vc.json"
+    if shared and platform == "windows":
+        from toolchain.workspace.workspace import guard
+
+        # Tool discovery belongs to this installation, independent of the
+        # game and build profile. Never seed it from an old project cache.
+        cache = guard(locations.location("cache") / "toolchains/vcvars-x64.json")
+        locations.protect_generated(cache)
+    else:
+        cache = build / ".ifscape-vc.json"
     check_output(cache)
     try:
         prepared = environment(platform, cache=cache)

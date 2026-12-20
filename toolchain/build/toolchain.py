@@ -72,6 +72,10 @@ def _stamp(file: Path):
         return [str(file), None]
 
 
+def _vc_checksum(record):
+    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def _vcvars(vs, env, cache):
     """Cache only build variables, never the inherited shell environment."""
     script = vs / "VC/Auxiliary/Build/vcvars64.bat"
@@ -85,16 +89,29 @@ def _vcvars(vs, env, cache):
     if cache and cache.is_file():
         try:
             saved = json.loads(cache.read_bytes())
+            if not isinstance(saved, dict):
+                raise ValueError("Invalid build environment cache")
+            checksum = saved.pop("checksum", None)
+            if checksum != _vc_checksum(saved):
+                raise ValueError("Incomplete build environment cache")
             variables = saved["variables"]
             sdk = Path(variables["WINDOWSSDKDIR"])
-            if (saved["input"] == signature and set(variables).issubset(keys)
-                    and saved["files"] == [_stamp(p) for p in [*files, sdk / "Include", sdk / "Lib"]]
-                    and all(isinstance(v, str) for v in variables.values())
-                    and isinstance(saved["prefix"], str)):
+            if (
+                saved["input"] == signature
+                and set(variables).issubset(keys)
+                and sdk.is_absolute()
+                and Path(variables["VSINSTALLDIR"]) == vs
+                and Path(variables["VCTOOLSINSTALLDIR"]).is_relative_to(vs)
+                and variables["VSCMD_ARG_TGT_ARCH"] == "x64"
+                and saved["files"] == [_stamp(p) for p in [*files, sdk / "Include", sdk / "Lib"]]
+                and all(isinstance(v, str) for v in variables.values())
+                and isinstance(saved["prefix"], str)
+                and all(Path(p).is_absolute() for p in saved["prefix"].split(os.pathsep) if p)
+            ):
                 env.update(variables)
                 env["PATH"] = saved["prefix"] + env.get("PATH", "")
                 return
-        except (ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError):
             pass
     original_path = env.get("PATH", "")
     # Only execute the installed Visual Studio script. No project path goes through cmd.
@@ -111,11 +128,22 @@ def _vcvars(vs, env, cache):
     prefix = os.pathsep.join(additions) + os.pathsep if additions else ""
     env["PATH"] = prefix + original_path
     if cache and env.get("WINDOWSSDKDIR"):
+        from toolchain.workspace import locations, workspace
+
         sdk = Path(env["WINDOWSSDKDIR"])
         settings = {"input": signature, "variables": {k: env[k] for k in keys if k in env},
                     "prefix": prefix,
                     "files": [_stamp(p) for p in [*files, sdk / "Include", sdk / "Lib"]]}
-        cache.write_text(json.dumps(settings), encoding="utf-8")
+        # Simultaneous projects may discover the same compiler before either
+        # obtains an engine lock. Publish a complete snapshot in one rename.
+        settings["checksum"] = _vc_checksum(settings)
+        workspace.guard(cache)
+        locations.protect_generated(cache)
+        try:
+            locations.atomic_json(cache, settings, recheck=lambda: locations.protect_generated(cache))
+        except PermissionError:
+            # The tools are ready even when a concurrent reader holds the file.
+            pass
 
 
 def environment(platform: str, *, cache: Path | None = None) -> tuple[dict[str, str], list[str]]:
