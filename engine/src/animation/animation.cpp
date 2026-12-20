@@ -1,6 +1,5 @@
 #include "graph_state.hpp"
 #include "layer.hpp"
-#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -12,7 +11,12 @@ glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
 } // namespace
 Mat4 Node::local(const Joint& pose) const {
     if (baked) return matrix;
-    return glm::translate(Mat4(1), pose.translation) * glm::mat4_cast(pose.rotation) * glm::scale(Mat4(1), pose.scale);
+    auto result = glm::mat4_cast(pose.rotation);
+    result[0] *= pose.scale.x;
+    result[1] *= pose.scale.y;
+    result[2] *= pose.scale.z;
+    result[3] = Vec4(pose.translation, 1);
+    return result;
 }
 Vec4 Track::sample(float time) const {
     const auto stride=curve==Cubic?3u:1u;
@@ -48,8 +52,8 @@ LocalPose Rig::sample(const std::string& model, const std::string& name, float a
         if (time < 0)
             time += clip.duration;
     }
-    if (clip.linear)
-        clip.linear->sample(time, pose.nodes);
+    for (const auto& group : clip.linear)
+        group.sample(time, pose.nodes);
     for (const Track& track : clip.tracks) {
         Joint& n = pose.nodes.at(track.node);
         const auto v = track.sample(time);
