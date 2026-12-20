@@ -128,9 +128,11 @@ def manifest_names(doc):
 
 
 class Plan:
-    def __init__(self, path, raw_hash, doc, binary):
+    def __init__(self, path, raw_hash, doc, binary, *, member=None):
         names = manifest_names(doc)
         self.path = path
+        self.raw_hash = raw_hash
+        self.member = member
         self.binary = binary
         self.rules = direct_policy()
         self.root = next((d for d in path.parents if (d / "game.json").is_file()), None)
@@ -144,7 +146,9 @@ class Plan:
         self.items = []
         outputs = set()
         checksum = cache(sha256)  # Bounded to one snapshot. Shared textures are read once per scan.
-        for key in names:
+        if member is not None and member not in names:
+            raise Problem("invalid_recipe", "Select a recipe listed in this imports manifest.", recipe=member)
+        for key in names if member is None else [member]:
             with context(key):
                 recipe = fbx.regular(path.parent / key, self.rules)
                 if recipe in (self.lock, self.path):
@@ -176,7 +180,7 @@ class Plan:
                 self.items.append(Item(key, recipe, spec, source, target, inputs, images, before, *state))
         self.dirty = [item for item in self.items if item.dirty]
         self.conflicts = [item.key for item in self.items if item.state in ("modified", "untracked")]
-        self.detached = sorted(self.old.keys() - set(names))
+        self.detached = sorted(self.old.keys() - set(names)) if member is None else []
         # A local single-file import may already have converted the right model.
         # Its portable receipt still has to be published, even if no GLB changes.
         self.pending = bool(self.dirty or self.detached) or any(
@@ -187,6 +191,7 @@ class Plan:
         )
         self.stamp = fingerprint(
             [
+                self.name,
                 raw_hash,
                 digest(self.raw) if self.raw else None,
                 [(it.key, it.inputs, it.before, it.state) for it in self.items],
@@ -194,9 +199,12 @@ class Plan:
         )
 
     def records(self):
-        return {item.key: item.record() for item in self.items}
+        changed = {item.key: item.record() for item in self.items}
+        return self.old | changed if self.member is not None else changed
 
     def save(self):
+        if sha256(self.rules.guard_project(self.path)) != self.raw_hash:
+            raise Problem("changed", "The import manifest changed during conversion. Check --status again.")
         records = self.records()
         if records == self.old:
             return
@@ -240,7 +248,7 @@ class Plan:
 
 
 def dispatch(path, raw_hash, doc, binary, args):
-    if not (args.status or args.reimport) or args.replace:
+    if not (args.status or args.reimport) or args.replace or getattr(args, "imports", None):
         raise Problem(
             "invalid_recipe",
             "Use --status or --reimport for an FBX imports manifest. "

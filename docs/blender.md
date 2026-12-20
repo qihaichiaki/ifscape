@@ -118,7 +118,21 @@ if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw 
 
 把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
 
-已登记的模型可以用 [asset move](asset-audit.md) 移到 `assets/` 下的新位置。预演会列出配方、锁文件和场景中需要修改的字段。提交后请用**清单**运行 `--status`，单件配方的本机记录仍属于旧路径。若移动前已改过 FBX 或贴图，重导仍会检测到这些变化，只更新新路径的结果。源文件、授权和 `art/` 中的动作库留在原处。单件导入需要先加入清单并完成一次 `--reimport` 才能这样移动。
+### 只改一个模型
+
+选中已保存的单件配方时，若境会检查工程的 `art/imports.json`。精确列出的配方会使用共享记录，结果中的 `imports` 给出清单路径。没列入清单的单件继续使用本机记录。若团队按角色或场景分了清单，请显式指定 `--imports`。例如美术只签出了主角的源件和生成物，仍可单独检查、重导。
+
+```powershell
+$recipe = '.\Game\art\actors\knight\body.json'
+$set = '.\Game\art\actors\imports.json'
+$check = .\Ifscape.Cli.exe asset blender $recipe --imports $set --status --json | ConvertFrom-Json
+if (!$check.inputSha256 -or $check.status -in 'untracked','modified') { throw '请核对输入、输出和 Blender 路径' }
+.\Ifscape.Cli.exe asset blender $recipe --imports $set --reimport --expect $check.inputSha256 --json
+```
+
+清单中已登记输出的单件只需自身的配方、源文件和图片，加上清单及锁文件。新输出还要核对同一清单内其他配方声明的目标，不读取其 FBX 和图片。提交只更新这一件的记录，保留其他工作中的条目。新增、移除或统一检查多个配方时仍用整份清单。清单和锁在预检后发生变化，请重新检查。
+
+已登记的模型可以用 [asset move](asset-audit.md) 移到 `assets/` 下的新位置。预演会列出配方、锁文件和场景中需要修改的字段。若移动前已改过 FBX 或贴图，重导仍会检测到这些变化，只更新新路径的结果。源文件、授权和 `art/` 中的动作库留在原处。独立的单件配方需要先加入清单并完成一次 `--reimport` 才能这样移动。
 
 - 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容，无法核对 Blender 版本或重导。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
 - `stale` 表示需要生成、更新或登记文件。`summary` 统计整份清单，`changes` 最多列 24 条，`changedTextures` 最多列 12 个贴图名。指定 Blender 后，`--reimport` 仅转换缺失和过期项。同一进程最多处理 16 件，按源文件和图片估算分组，每组约 192 MiB，单件超出时独立处理。`blenderRuns` 给出实际启动次数。

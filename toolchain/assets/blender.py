@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 import json
 import os
@@ -29,6 +29,12 @@ def register(actions):
         "blender", allow_abbrev=False, help="Export a trusted .blend or binary FBX through a checked GLB recipe"
     )
     parser.add_argument("recipe", type=Path, help="A model recipe or an explicit FBX imports manifest under art/")
+    parser.add_argument(
+        "--imports",
+        type=Path,
+        metavar="MANIFEST",
+        help="Use this FBX recipe's shared import set (auto: art/imports.json)",
+    )
     parser.add_argument(
         "--blender", type=Path, help="Absolute path to trusted local Blender, defaults to IFSCAPE_BLENDER"
     )
@@ -333,12 +339,18 @@ def _status(receipt, target, inputs):
     return {"status": state, "changes": changes, "sha256": current, **delta}, saved
 
 
-def _preview(path, spec, source, target, binary, *, draft=None):
+def _preview(path, spec, source, target, binary, *, draft=None, member=None):
     from . import fbx
 
-    inputs, images = fbx.dependencies(path, spec, source, binary, draft=draft)
-    state, saved = _status(fbx.receipt(path, target), target, inputs)
-    metadata = saved["fbx"] if state["status"] == "current" else fbx.prepare(source, None, spec, inputs, images)
+    if member:
+        inputs, images = member.item.inputs, member.item.images
+        state, saved = member.state(), None
+    else:
+        inputs, images = fbx.dependencies(path, spec, source, binary, draft=draft)
+        state, saved = _status(fbx.receipt(path, target), target, inputs)
+    metadata = (
+        saved["fbx"] if saved and state["status"] == "current" else fbx.prepare(source, None, spec, inputs, images)
+    )
     return {
         **state,
         "file": str(target),
@@ -347,28 +359,31 @@ def _preview(path, spec, source, target, binary, *, draft=None):
         "sourceSha256": inputs["source"],
         "recipeSha256": inputs["recipe"],
         "blenderReady": binary is not None,
-        **({"inputSha256": fingerprint(inputs)} if binary else {}),
+        **({"inputSha256": member.plan.stamp if member else fingerprint(inputs)} if binary else {}),
         "fbx": metadata,
     }
 
 
-def _import(args, binary, path, spec, source, target, recipe_hash, draft, callback):
+def _import(args, binary, path, spec, source, target, recipe_hash, draft, callback, member):
     from . import fbx
 
-    inputs, images = fbx.dependencies(path, spec, source, binary, draft=recipe_hash if draft else None)
+    if member:
+        inputs, images = member.item.inputs, member.item.images
+    else:
+        inputs, images = fbx.dependencies(path, spec, source, binary, draft=recipe_hash if draft else None)
     if inputs["recipe"] != recipe_hash:
         raise Problem("changed", "The recipe changed while being read. Run again.")
     expected = getattr(args, "expected", None)
-    if expected is not None and (not isinstance(expected, str) or fingerprint(inputs) != expected.lower()):
+    stamp = member.plan.stamp if member else fingerprint(inputs)
+    if expected is not None and (not isinstance(expected, str) or stamp != expected.lower()):
         raise Problem("changed", "The FBX inputs changed after preview. Check --status again.")
-    receipt = fbx.receipt(path, target)
     previous = args.replace
     if getattr(args, "reimport", False):
-        state, saved = _status(receipt, target, inputs)
+        state, saved = (member.state(), None) if member else _status(fbx.receipt(path, target), target, inputs)
         if state["status"] in ("untracked", "modified"):
             raise Problem(
                 "changed",
-                "No matching local import. Check the GLB, then use a new output or --replace SHA256.",
+                "No matching import. Check the GLB, then use a new output or --replace SHA256.",
                 file=str(target),
                 **state,
             )
@@ -379,6 +394,13 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
             _check_destination(target, previous)
             if report["sha256"] != previous:
                 raise Problem("changed", "The installed GLB changed during inspection. Run again.", file=str(target))
+            if member:
+                report.update(imports=member.plan.name, fbx=fbx.prepare(source, None, spec, inputs, images))
+                if member.plan.pending:
+                    member.check()
+                    member.plan.save()
+            else:
+                report.update(fbx=saved["fbx"], blender=saved["blender"], warnings=saved["warnings"])
             return {
                 **report,
                 "status": "current",
@@ -386,13 +408,12 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
                 "sourceSha256": inputs["source"],
                 "recipe": str(path),
                 "recipeSha256": inputs["recipe"],
-                "fbx": saved["fbx"],
-                "blender": saved["blender"],
-                "warnings": saved["warnings"],
             }
     _check_destination(target, previous)
     with _convert(binary, path, spec, source, target, inputs, images) as (file, report):
         report["status"] = "updated" if previous else "created"
+        if member:
+            report["imports"] = member.plan.name
 
         def verify():
             after, _ = fbx.dependencies(path, spec, source, binary)
@@ -404,6 +425,9 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
                 )
 
         def commit():
+            if member:
+                member.publish(file, report)
+                return report
             _install(path, target, previous, file, report["sha256"], draft, verify)
             _save_receipt(path, target, inputs, report)
             return report
@@ -471,7 +495,7 @@ def _draft(path, value):
     return spec, digest(raw), raw
 
 
-def fbx_status(project: Path, recipe: Path, value: dict, binary: Path | None = None):
+def fbx_status(project: Path, recipe: Path, value: dict, binary: Path | None = None, *, imports=None):
     """Preview a Studio recipe without writing a draft or starting Blender."""
     rules = direct_policy()
     path = rules.guard_project(recipe)
@@ -483,7 +507,11 @@ def fbx_status(project: Path, recipe: Path, value: dict, binary: Path | None = N
     if source.suffix.lower() != ".fbx":
         raise Problem("invalid_recipe", "Choose a binary FBX below the recipe directory.")
     rules.guard_project(target)
-    return _preview(path, spec, source, target, executable(binary) if binary else None, draft=recipe_hash)
+    from . import fbx_member
+
+    tool = executable(binary) if binary else None
+    member = fbx_member.resolve(path, spec, tool, recipe_hash, root, imports)
+    return _preview(path, spec, source, target, tool, draft=recipe_hash, member=member)
 
 
 def dispatch(args, *, staged=None, draft=None):
@@ -509,10 +537,22 @@ def dispatch(args, *, staged=None, draft=None):
 
             return fbx_batch.dispatch(path, recipe_hash, spec, binary, args)
         preflight.requirements(path, spec)
-    if not preview and not binary:
-        raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender with a trusted absolute path.")
+    imports = getattr(args, "imports", None)
     source, target = _paths(path, spec, project)
     rules.guard_project(target)
+    member = None
+    if source.suffix.lower() == ".fbx":
+        from . import fbx_member
+
+        member = fbx_member.resolve(path, spec, binary, recipe_hash, project, imports)
+    elif imports is not None:
+        raise Problem("invalid_recipe", "Use --imports with a single FBX recipe.")
+    if (
+        not preview
+        and not binary
+        and not (member and args.reimport and not member.plan.pending and not member.plan.conflicts)
+    ):
+        raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender with a trusted absolute path.")
     if source.suffix.lower() != ".fbx":
         if (
             project is not None
@@ -534,10 +574,13 @@ def dispatch(args, *, staged=None, draft=None):
     if target.exists() and not target.is_file():
         raise Problem("invalid_target", "Choose a file path for the exported GLB.", file=str(target))
     if preview:
-        return _preview(path, spec, source, target, binary, draft=recipe_hash)
+        return _preview(path, spec, source, target, binary, draft=recipe_hash, member=member)
     try:
-        with build_lock(target):
-            return _import(args, binary, path, spec, source, target, recipe_hash, draft, staged)
+        with ExitStack() as stack:
+            if member:
+                stack.enter_context(build_lock(member.plan.path))
+            stack.enter_context(build_lock(target))
+            return _import(args, binary, path, spec, source, target, recipe_hash, draft, staged, member)
     except BuildBusy as exc:
         raise Problem(
             "import_busy", "Another import is writing this GLB. Retry when it finishes.", file=str(target)
