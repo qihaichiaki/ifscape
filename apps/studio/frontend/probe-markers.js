@@ -21,7 +21,7 @@ export function probeSamples(rows,spacing){
 
 export function probeLabel(p,live){
   const at=`${live?'实时点 ':''}#${p.index}　${vector(p.position)} m`;
-  if(p.inactive)return at+'\n失效 · 被几何遮挡，不参与间接光。请检查墙体和网格间距。';
+  if(p.inactive)return at+'\n失效 · 不参与间接光。请核对墙体和网格间距。';
   const move=p.relocated?`\n偏移　${vector(p.offset)} m　·　原格点 ${vector(p.nominal)} m`:'';
   if(live)return at+move;
   return at+(p.close?'　临近表面':'')+move+`\n线性 RGB　${vector(p.rgb)}\n可视距离　最近 ${num(p.near)} · 平均 ${num(p.distance)} m`;

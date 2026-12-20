@@ -448,6 +448,32 @@ F8 点选反馈记录实际取样的模型和材质名。细节层级交替时�
 
 镜头序列中的「调色」可为这些参数记键。冷暖、色调、对比度和强度按序列插值，电影映射开关和查色表路径在对应键切换。想柔和地切换两个表，可先把旧表降至零强度，在该时刻切到新表，再升高强度。
 
+### 原尺寸检查渲染比例
+
+在「镜头与光照 → 调色」点「渲染比例和细节」，先试 75%。D3D12 会降低三维画面的内部宽高，保持最终输出、拾取和叠层坐标不变。例如 1440×864 输出对应 1080×648 输入，输入像素量约为原来的 56%。实际帧时还受场景和其他处理影响。面板列出本次试调和暂停现场各自的输入、输出尺寸。GL 4.3 可保存此参数，运行仍按原尺寸绘制。
+
+勾选「对照 100% 输入」，左侧只把渲染比例调回 100%，保留试调中的镜头、光照和查色表。按住 Ctrl 单击金属刻线、细枝或运动物体的轮廓，两张小图取同一块输出像素，每个画面像素对应一个设备像素。靠近四角时取样框向内移动。此对照与「只对比查色表」互斥。
+
+`/environment/renderScale` 范围为 0.5 到 1，默认 1。D3D12 低于 1 时自动使用时序重建。单帧试调只有空间重建，无法判断拖影或移动时的闪烁。应用到草稿后按 F5 旋转镜头或跑过同一区域检查，按 Ctrl + Z 可撤销本次应用。
+
+暂停后可用 `lighting.sample` 取原生试调结果，再把 `renderScale` 改成 1，沿用相同的 `view` 和第一次返回的 `ticks` 采样。对比两次 `result.png` 的同一输出区域。可同时传入布尔值 `temporalAA` 和 0 到 1 的 `temporalSharpness`。从 `result.lighting.temporal` 读出 `inputSize`、`outputSize` 和 `upscaling`。单独查询 `lighting` 的 `runtime.temporal` 可核对实际现场。要采用试调结果，将非空的 `result.changes` 交给同一版本的 `edit`。
+
+```json
+{"op":"lighting.sample","args":{"view":"game","environment":{"renderScale":0.75},"image":true}}
+```
+
+用 `lighting.compare` 可在 D3D12 暂停现场直接比较两次绘制，也可以在无工作台时运行 `studio project`。两侧从同一时刻开始，均无前帧历史。镜头、时间和试调设置保持一致，左图只把渲染比例改成 1。结果的 `before`、`after` 给出两次实际内部尺寸和输出尺寸。要看运动中的累积效果，可在采用设置后对相同录制运行 `study --history 16`。
+
+```json
+{"op":"lighting.compare","args":{"view":"game","environment":{"renderScale":0.75},"point":[320,180],"size":[160,96],"image":"pair"}}
+```
+
+`point` 为最终画面整数像素，原点在左上。指定点时 `size` 默认 160×96，返回的 `rect` 是向内收齐后的左、上、宽、高。不传点则比较全图。`difference.pixels` 和 `ratio` 统计任一 RGB 通道相差超过 2/255 的像素和占比。`difference.bounds` 相对取样区域，散列也只覆盖该区域。默认只返回数字，`image` 可选 `pair`、`difference`、`before` 或 `after`。可传 `scene`、`frame`、`ticks`、`generation`、`stamp`、`content` 避免比较过时画面。在终端可用下面的命令另存一份新 PNG。
+
+```powershell
+python ifscape.py studio project templates/optics --op lighting.compare --args '{"environment":{"renderScale":0.75},"point":[658,316],"size":[256,144]}' --out detail.png
+```
+
 ## 对准角色或画面中的一点
 
 在「镜头与光照 → 镜头」或「镜头序列 → 运镜」找到「景深」。透视镜头可按下面的方法把人物与背景分开。正交镜头保持清晰。

@@ -60,7 +60,8 @@ export const lightingTabs=[
     ['saturation','饱和度',0,2],['vignette','暗角',0,1],
     '泛光',['bloom','强度',0,1],['bloomThreshold','亮度阈值',0,3],
     '环境遮蔽',['ambientOcclusion','强度',0,1],['occlusionRadius','半径',.05,3],['horizonOcclusion','原生地平线遮蔽'],
-    '原生连续试玩',['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
+    '原生连续试玩',['renderScale','渲染比例',.5,1],
+    ['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
     '单帧与回退',['samples','多重采样'],['fxaa','边缘平滑']
   ]],
   ['ocean','海面','ocean',[
@@ -273,6 +274,7 @@ export class Lighting extends Trial{
     this.panel.innerHTML=html+rows.map(row=>{
       if(typeof row==='string')return '<h3>'+row+'</h3>';
       const [key,label,min,max,step=.01]=row;
+      if(key==='renderScale'&&!this.grade)return '';
       const target=`data-light="${key}" aria-label="${label}"`;
       let input;
       if(key==='samples')input=`<select ${target}><option value="1">关闭</option>
@@ -416,6 +418,10 @@ export class Lighting extends Trial{
     this.refresh();
   }
   referenceRequest(plan){return this.rig?.reference(plan)??this.caustics?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  fail(message){
+    super.fail(message);
+    this.grade?.fail();
+  }
   schedule(){
     this.caustics?.resetProbe();
     super.schedule();
@@ -438,8 +444,8 @@ export class Lighting extends Trial{
     if(canvas===this.after&&this.field?.auditing)request={...request,lightingLayout:true};
     const result=await super.render(request,canvas);
     if(canvas!==this.after||!this.desk.isConnected)return result;
-    if(!this.again||this.playClock)this.grade?.read();
-    const stats=result.lighting;
+    if(!this.again||this.playClock)this.grade?.read(result.lighting||{});
+    const stats=this.tab==='grade'?null:result.lighting;
     this.budget.hidden=!stats;
     if(stats){
       const {localLights,probeVolumes,projectors,volumeLights,lightOverflow,projectorOverflow,volumeOverflow}=stats;
@@ -494,7 +500,7 @@ export class Lighting extends Trial{
     validateField(env);
     validateReflections(env);
     validateZone(env.caustics);
-    request.lightingStats=['sun','light','probe','ibl'].includes(this.tab);
+    request.lightingStats=['sun','light','probe','ibl','grade'].includes(this.tab);
     const {light,probe}=this.values;
     if(!Number.isInteger(env.pointShadowLimit)||env.pointShadowLimit<0||env.pointShadowLimit>8)
       throw Error('点光阴影上限须为 0 到 8 之间的整数。');

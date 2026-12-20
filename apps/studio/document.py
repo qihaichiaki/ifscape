@@ -71,6 +71,7 @@ ENVIRONMENT = {
     "occlusionRadius": 0.65,
     "samples": 1,
     "fxaa": True,
+    "renderScale": 1.0,
     "temporalAA": False,
     "temporalSharpness": 0.18,
     "clouds": 0,
@@ -236,7 +237,9 @@ def check_flags(value, equivalent, path):
 
 def check_value(path, value, original):
     fields = split(path)
-    if fields == ["environment", "caustics"]:
+    if fields == ["environment", "renderScale"]:
+        require(type(value) in (int, float) and 0.5 <= value <= 1, "渲染比例须为 0.5 到 1 之间的数值。", path=path)
+    elif fields == ["environment", "caustics"]:
         from .caustics import validate
 
         validate(value)

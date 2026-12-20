@@ -5,7 +5,7 @@ from unittest import TestCase
 
 from PIL import Image
 
-from apps.studio import material_compare as compare
+from apps.studio import image_pair, paused_view, material_compare as compare
 from apps.studio.session import Session
 from apps.studio.tests.asset_fixture import ART, fixture
 from apps.studio.tests.environment import studio_home
@@ -19,7 +19,7 @@ class Difference(TestCase):
         b.putpixel((0, 0), (2, 0, 0))
         b.putpixel((2, 1), (3, 0, 0))
         b.putpixel((1, 2), (0, 1, 4))
-        _, values = compare.changed_pixels(a, b)
+        _, values = image_pair.changed_pixels(a, b)
         self.assertEqual(values["pixels"], 2)
         self.assertEqual(values["bounds"], [1, 1, 2, 2])
         self.assertEqual(values["ratio"], 2 / 12)
@@ -36,9 +36,9 @@ class Difference(TestCase):
             "f": {"parent": "e"},
         }
         view = dict(hidden=[], solo=["b"], hiddenLayers=[])
-        self.assertEqual(compare.hidden_ids(view, entities), ["d", "e", "f"])
-        self.assertEqual(compare.hidden_ids(dict(view, hidden=["a"]), entities), list(entities))
-        self.assertEqual(compare.hidden_ids(dict(view, solo=[], hiddenLayers=[2]), entities), ["e", "f"])
+        self.assertEqual(paused_view.hidden_ids(view, entities), ["d", "e", "f"])
+        self.assertEqual(paused_view.hidden_ids(dict(view, hidden=["a"]), entities), list(entities))
+        self.assertEqual(paused_view.hidden_ids(dict(view, solo=[], hiddenLayers=[2]), entities), ["e", "f"])
 
 
 class Trial(TestCase):
