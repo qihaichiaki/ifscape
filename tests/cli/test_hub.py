@@ -445,6 +445,11 @@ class HubTests(unittest.TestCase):
                 r"Engine/toolchain/a\..\secret",
                 "/Engine/docs/demo.md",
                 "Runtime/Lib/a./source.py",
+                "Runtime/Lib/__pycache__/unpaired.cpython-314.pyc",
+                "Engine/apps/cli/__pycache__/app.cpython-313.pyc",
+                "Engine/apps/cli/__pycache__/app.py",
+                "Engine/toolchain/module.pyc",
+                "Engine/templates/basic3d/__pycache__/module.cpython-314.pyc",
             ):
                 inputs[name] = "a" * 64
                 receipt()
