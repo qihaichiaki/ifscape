@@ -127,6 +127,16 @@ class Actor(unittest.TestCase):
         self.failed("ragdoll_skin", "--hide", "Mannequin")
         self.failed("actor_node", "--hide", "*")
 
+    def test_resampled_stride_noise_does_not_mask_real_speed_limits(self):
+        path = self.project / "game.json"
+        project = read(path)
+        speed = self.prepare(flags=FULL)["gait"]["clips"][-1]["speed"]
+        for difference, expected in ((0.000006, False), (0.01, True)):
+            project["config"]["motion"]["speed"] = speed - difference
+            write_json(path, project)
+            issues = self.prepare(flags=FULL)["warnings"]
+            self.assertEqual(any("speed cap" in row["message"] for row in issues), expected)
+
     def test_edited_during_analysis(self):
         with patch("toolchain.assets.actor.sha256", side_effect=["initial", "replacement"]):
             self.failed("changed")

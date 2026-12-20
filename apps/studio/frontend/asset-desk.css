@@ -69,6 +69,15 @@ dialog:has(#assetDesk) .dialog-body{padding:0;flex:1;overflow:hidden}
 .fbx-buttons{flex-wrap:wrap;margin:0}
 .fbx-receipt{color:var(--mint)}
 .fbx-receipt button,#fbxCheck:not(.primary),#fbxInspect{background:#343d48}
+#assetActor,.actor-roles button{background:#343d48}
+#actorSettings label{margin:7px 0}
+#actorSettings label span{flex:0 0 74px}
+#actorSettings :is(select,input,textarea){flex:1;min-width:0}
+#actorSettings button{margin-left:82px}
+#actorIssue{max-height:64px}
+.actor-speed{display:grid;grid-template-columns:minmax(0,1fr) 98px 98px;gap:6px;padding:7px 0;border-bottom:1px solid var(--line)}
+.actor-speed span{text-align:right;font-variant-numeric:tabular-nums}
+.actor-speed span:last-child{color:var(--mint)}
 #fbxBack{color:var(--muted)}
 .asset-history button{margin-right:10px}
 @container (max-width:395px){#panel-assets [data-action=assetDesk]{font-size:0;padding:0 3px;gap:0}}

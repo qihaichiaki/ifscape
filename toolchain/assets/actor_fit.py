@@ -213,7 +213,8 @@ def assemble(args, src, folder, graph, mapping, axes, controller):
             physics = None
         gait, cfg["landing"], report = movement(body, joints, labels, args, warnings)
         shape = bounds(rig, meshes, args.idle, controller, warnings)
-        if "speed" in controller and controller["speed"] < gait["clips"][-1]["speed"]:
+        # A GLB → FBX → GLB resample can shift inferred sole speed by a few μm/s.
+        if "speed" in controller and controller["speed"] + 1e-4 < gait["clips"][-1]["speed"]:
             warnings.append({"message": "The controller speed cap prevents reaching the fastest gait."})
         feet = [sole(side, body, joints, labels, surfaces[f"{side}.foot"], warnings) for side in SIDES]
         swing = None
