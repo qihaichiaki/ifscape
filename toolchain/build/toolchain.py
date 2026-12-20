@@ -189,14 +189,13 @@ def environment(platform: str, *, cache: Path | None = None) -> tuple[dict[str, 
     return env, flags
 
 
-def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target: str | None = None,
-          *, fresh: bool = False, prepared=None, incremental=False, log=None):
-    env, flags = prepared or environment(platform)
+def cmake_plan(build, platform, definitions, prepared):
+    """Compute the exact command and compiler signature without touching the Ninja cache."""
+    env, flags = prepared
     executable = shutil.which("cmake", path=env["PATH"])
     ninja = shutil.which("ninja", path=env["PATH"])
     config = [executable, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
               "-DCMAKE_BUILD_TYPE=Release", *flags, *definitions]
-    stamp = build / ".ifscape-config"
     variables = (
         "CC",
         "CXX",
@@ -227,15 +226,33 @@ def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target:
     fingerprint = hashlib.sha256(json.dumps(
         [[_stamp(p) for p in tools], [env.get(k) for k in variables]]).encode()).hexdigest()
     options = hashlib.sha256(json.dumps(config).encode()).hexdigest()
-    signature = fingerprint + "\n" + options + "\n"
+    return config, ninja, fingerprint + "\n" + options + "\n"
+
+
+def cmake(
+    build: Path,
+    platform: str,
+    definitions: list[str],
+    jobs: int,
+    target: str | None = None,
+    *,
+    fresh: bool = False,
+    prepared=None,
+    incremental=False,
+    log=None,
+):
+    prepared = prepared or environment(platform)
+    env = prepared[0]
+    config, ninja, signature = cmake_plan(build, platform, definitions, prepared)
+    stamp = build / ".ifscape-config"
     configured = True
     if incremental and stamp.is_file() and (build / "build.ninja").is_file() and (build / "CMakeCache.txt").is_file():
         # A different toolchain is not a normal source edit. Regenerate the cache too.
         previous = stamp.read_text(encoding="utf-8", errors="replace")
-        fresh |= previous.partition("\n")[0] != fingerprint
+        fresh |= previous.partition("\n")[0] != signature.partition("\n")[0]
         configured = fresh or previous != signature
     if fresh:
-        if b"--fresh" not in subprocess.check_output([executable, "--help"], env=env):
+        if b"--fresh" not in subprocess.check_output([config[0], "--help"], env=env):
             raise RuntimeError("Engine version or location changed. Select a new --build-dir or use CMake 3.24+.")
         config.append("--fresh")
     if configured:
