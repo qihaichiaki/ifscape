@@ -21,8 +21,10 @@ export function validateReflections(env){
 function explain(data){
   if(!data)return '播放器未报告动态反射状态。';
   const method={dxr:'DXR 光线追踪',screen:'屏幕空间反射'}[data.method]||'动态反射';
+  if(!data.supported&&data.method==='dxr')return '动态反射需要支持 DXR 1.1 的设备。';
   if(!data.supported)return `当前播放器不支持${method}。可继续试调与保存。`;
   if(!data.requested)return method+'　·　关闭';
+  if(!data.enabled&&data.method==='dxr')return '已请求 DXR 反射。请确认画面内有接受光照的不透明表面。';
   if(!data.enabled)return `已请求${method}，本帧未生效。请检查渲染路径与设备资源。`;
   const bytes=data.targetBytes;
   const amount=bytes>=1048576?(bytes/1048576).toFixed(1)+' MiB':Math.ceil(bytes/1024)+' KiB';
@@ -42,7 +44,7 @@ export class Reflections {
   reference({request}){
     if(!this.isolating)return;
     const environment={...request.environment,reflections:0};
-    // With DXR, material mirrors still respond to distance and roughness
+    // With DXR, material mirrors still respond to trace distance
     // at zero global strength. Keep those settings identical on both sides.
     if(!this.desk.mirror.viaRays)for(const [key] of reflectionRows.slice(1))delete environment[key];
     return {...request,environment};
@@ -59,7 +61,7 @@ export class Reflections {
       });
     }
     const hint=this.desk.mirror.viaRays?
-      '光线可追踪画面外的物体。曲面也可单独设置材质「倒影比例」，与全局强度取较大值。全局设为 0 时仍保留材质倒影。':
+      '可映出画面外的物体。曲面可单独设置材质「倒影比例」，与全局效果取较强项。全局设为 0 时仍保留材质倒影。':
       '追踪画面内的不透明物体，屏外沿用探针或环境光。指定的平面镜优先。反射断裂可略增厚度容差，倒影穿帮则减小。';
     panel.insertAdjacentHTML('beforeend',`<div class="field-controls">
       <button id="reflectionSwitch"></button>
@@ -71,7 +73,7 @@ export class Reflections {
         <p class="field-readout"></p>
       </div>
       <p class="hint">${hint}</p>
-      <p class="hint">增大粗糙度上限，让较粗糙的材质也参与。</p>`);
+      <p class="hint">增大粗糙度上限，让较粗糙的材质也参与全局反射。</p>`);
     $('#reflectionSwitch').onclick=()=>{
       const strength=this.desk.values.environment.reflections;
       if(strength>0)this.saved=strength;
