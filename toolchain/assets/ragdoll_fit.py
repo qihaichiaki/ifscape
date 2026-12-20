@@ -202,44 +202,52 @@ def hinge(role, data, markers, override):
 
 
 def analyze(source, clips, mapping, axes, mass):
+    with library(source) as rig:
+        return analyze_rig(rig, clips, mapping, axes, mass)[0]
+
+
+def measure(rig, mapping, visible=None):
+    joints, segments = resolve(rig, mapping)
+    body = Body(rig, joints.values(), None)
+    labels = {k: label(rig, i) for k, i in joints.items()}
+    surfaces = envelopes(rig, {joints[k]: k for k in segments}, visible)
+    return body, joints, segments, labels, surfaces
+
+
+def analyze_rig(rig, clips, mapping, axes, mass, *, visible=None):
     bends = [k for _, k, _ in LIMBS]
     if set(axes) - set(bends):
         raise Problem("ragdoll_option", "Use --axis only for elbows or knees.", available=bends)
-    with library(source) as rig:
-        joints, segments = resolve(rig, mapping)
-        if clips is None:
-            clips = sorted(rig.clips, key=lambda name: not name.lower().startswith("idle"))
-        elif len(set(clips)) != len(clips) or any(name not in rig.clips for name in clips):
-            raise Problem("ragdoll_clip", "Choose distinct existing clips.", available=list(rig.clips))
-        body = Body(rig, joints.values(), None)
-        preview, markers, probes, sparse = sample(body, joints, clips)
-        labels = {k: label(rig, i) for k, i in joints.items()}
-        surfaces = envelopes(rig, {joints[k]: k for k in segments})
-        profile, report = fit_bodies(body.neutral, preview, joints, labels, segments, surfaces, mass)
-        warnings = []
-        if sparse:
-            warnings.append({"clips": sparse, "message": "Dense clips were subsampled. Check extreme poses manually."})
-        for k, probe in probes.items():
-            rule, evidence = hinge(k, probe, markers, axes.get(k))
-            report[k]["bend"] = evidence
-            if rule:
-                profile[k].update(rule)
-            else:
-                warnings.append({"role": k, "joint": "ball", "message": evidence["issue"]})
-        for role, entry in report.items():
-            if entry["estimate"]:
-                warnings.append(
-                    {"role": role, "message": "Check estimated dimensions or tip against the rendered skin."}
-                )
-        return {
-            "status": "review" if warnings else "ready",
-            "warnings": warnings,
-            "copyright": rig.doc.get("asset", {}).get("copyright", ""),
-            "joints": labels,
-            "explicit": sorted(mapping),
-            "reference": {"clip": clips[0] if clips else None, "time": 0},
-            "clips": clips,
-            "samples": len(markers),
-            "segments": report,
-            "profile": {"frequency": 0.6, "bones": list(profile.values())},
-        }
+    body, joints, segments, labels, surfaces = measure(rig, mapping, visible)
+    if clips is None:
+        clips = sorted(rig.clips, key=lambda name: not name.lower().startswith("idle"))
+    elif len(set(clips)) != len(clips) or any(name not in rig.clips for name in clips):
+        raise Problem("ragdoll_clip", "Choose distinct existing clips.", available=list(rig.clips))
+    preview, markers, probes, sparse = sample(body, joints, clips)
+    profile, report = fit_bodies(body.neutral, preview, joints, labels, segments, surfaces, mass)
+    warnings = []
+    if sparse:
+        warnings.append({"clips": sparse, "message": "Dense clips were subsampled. Check extreme poses manually."})
+    for k, probe in probes.items():
+        rule, evidence = hinge(k, probe, markers, axes.get(k))
+        report[k]["bend"] = evidence
+        if rule:
+            profile[k].update(rule)
+        else:
+            warnings.append({"role": k, "joint": "ball", "message": evidence["issue"]})
+    for role, entry in report.items():
+        if entry["estimate"]:
+            warnings.append({"role": role, "message": "Check estimated dimensions or tip against the rendered skin."})
+    result = {
+        "status": "review" if warnings else "ready",
+        "warnings": warnings,
+        "copyright": rig.doc.get("asset", {}).get("copyright", ""),
+        "joints": labels,
+        "explicit": sorted(mapping),
+        "reference": {"clip": clips[0] if clips else None, "time": 0},
+        "clips": clips,
+        "samples": len(markers),
+        "segments": report,
+        "profile": {"frequency": 0.6, "bones": list(profile.values())},
+    }
+    return result, body, joints, surfaces

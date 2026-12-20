@@ -2,46 +2,31 @@
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from toolchain.projects.project import Problem
-from .lod_glb import geometry
 from .retarget_pose import inverse, rotate, unit
-from .skin_pose import node_matrices, skin_positions
+from .skin_pose import vertex_samples
 
 
-def envelopes(rig, selected):
+def envelopes(rig, selected, visible=None):
     """Fold small auxiliary, finger and twist joints into their closest proxy."""
-    primitives = []
-    total = 0
-    for i in sorted(rig.active):
+    bindings = {}
+    for i in sorted(rig.active if visible is None else rig.active.intersection(visible)):
         node = rig.nodes[i]
         if "skin" not in node or "mesh" not in node:
             continue
         owners = []
         for j in rig.doc["skins"][node["skin"]]["joints"]:
             owners.append(next((n for n in (j, *rig.ancestors(j)) if n in selected), -1))
-        if max(owners) < 0:
-            continue
-        for idx, prim in enumerate(rig.doc["meshes"][node["mesh"]]["primitives"]):
-            total += rig.doc["accessors"][prim["attributes"]["POSITION"]]["count"]
-            primitives.append((i, idx, prim, np.array(owners)))
-    if not primitives:
+        if max(owners) >= 0:
+            bindings[i] = np.array(owners)
+    if not bindings:
         raise Problem("ragdoll_skin", "The selected skeleton does not drive an active skinned mesh.")
-    # Bound the temporary skin matrices per character, keeping a stable
-    # sampling interval across meshes instead of skipping small body parts.
-    step = max(1, math.ceil(total / 131072))
-    transforms = node_matrices(rig, {}, 0)
     points, winners = [], []
-    for i, idx, prim, owners in primitives:
-        path = f"/meshes/{rig.nodes[i]['mesh']}/primitives/{idx}"
-        attrs, morphs, *_ = geometry(rig.streams, prim, path)
-        attrs = {key: attrs[key][::step] for key in ("POSITION", "JOINTS_0", "WEIGHTS_0")}
-        slots = [k for k, target in enumerate(prim.get("targets", [])) if "POSITION" in target]
-        deltas = [(k, v[::step]) for k, v in zip(slots, morphs)]
-        points.append(skin_positions(rig, {}, 0, i, transforms, attrs, deltas))
+    for i, attrs, vertices in vertex_samples(rig, bindings, {}):
+        points.append(vertices)
+        owners = bindings[i]
         indices = attrs["JOINTS_0"]
         winners.append(owners[indices[np.arange(len(indices)), np.argmax(attrs["WEIGHTS_0"], axis=1)]])
     owner = np.concatenate(winners)
