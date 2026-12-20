@@ -107,6 +107,34 @@ def run(args, scratch, engine, platform):
         require(restored["targets"]["compiled"] >= 1 and restored["targets"]["links"], restored)
         cli("test", "--no-build", "--report", root / "restored.json", game=sibling)
         summary["gamePch"] = {"customPrelude": skipped, "restored": restored}
+        # Introduce C only after the C++ game is configured, then change a
+        # header shared by C and C++. A C++ PCH cannot enter the C unit.
+        native = source.with_name("score.c")
+        local = source.with_name("score.h")
+        local.write_bytes(b"#define BASE 2\n")
+        native.write_bytes(
+            b'#ifdef __cplusplus\n#error expected C\n#endif\n#include "score.h"\nint bonus(void) {return BASE;}\n'
+        )
+        source.write_bytes(
+            original_source.replace(
+                b"namespace ifscape {", b'#include "score.h"\nextern "C" int bonus(void);\nnamespace ifscape {'
+            ).replace(b'ctx.state["score"] = 0;', b'ctx.state["score"] = bonus() + BASE;')
+        )
+        for value in (2, 3):
+            local.write_bytes(f"#define BASE {value}\n".encode())
+            mixed = compile_game(game=sibling)
+            require(mixed["targets"]["compiled"] == 2 and not mixed["engine"]["compiled"], mixed)
+            case = root / "mixed.json"
+            write_json(
+                case,
+                {"steps": [{"op": "advance", "frames": 1}, {"op": "assert", "path": "/state/score", "eq": value * 2}]},
+            )
+            cli("test", "--no-build", "--headless", "--script", case, game=sibling)
+            summary["insertC" if value == 2 else "sharedCHeader"] = mixed
+        source.write_bytes(original_source)
+        native.unlink()
+        local.unlink()
+        summary["removeC"] = compile_game(game=sibling)
     # New source, removed source and a shared header are dependencies even on a warm build.
     extra = sibling / "src/new.cpp"
     extra.write_bytes(b"int extra() { return 1; }\n")
@@ -128,6 +156,8 @@ def run(args, scratch, engine, platform):
     check_no_link(idle)
     require(not idle["resources"]["copied"] and not idle["resources"]["glyphRescans"], idle)
     summary["idle"] = idle
+    if args.code_only:
+        return summary
     _, original = frame("initial")
     previous = "assets/pilot.png"
     page = host.browser(binary) if platform == "web" else nullcontext()
@@ -215,9 +245,12 @@ def main():
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--platform", nargs="+", choices=PLATFORMS, default=PLATFORMS)
+    parser.add_argument(
+        "--code-only", action="store_true", help="Check code edits and shared headers, skip clean asset comparisons"
+    )
     args = parser.parse_args()
     output = args.reports / "build-cache.json"
-    results = {"startedUtc": now(), "platforms": {}}
+    results = {"startedUtc": now(), "codeOnly": args.code_only, "platforms": {}}
     with tempfile.TemporaryDirectory(prefix="cache-", dir=scratch_dir()) as tmp:
         root = Path(tmp)
         engine, results["engine"] = save_inputs(None, root)
