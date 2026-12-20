@@ -259,6 +259,7 @@ class Workbench{
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
       if(result.superseded){this.closed=true;this.shutdown();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}
       if(result.closed){this.closed=true;this.shutdown();this.busy('本机会话已关闭',true);return;}
+      this.terrainOffer?.(result.terrainOffer);
       if(result.state&&result.state.revision>this.state.revision){
         const state=result.state.editPatch?
           await this.mergeEdit(result.state,payload.copy,payload.revision,payload.draftBase):result.state;

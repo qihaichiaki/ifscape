@@ -211,9 +211,10 @@ class Grid:
         require(len(files[recipe]) <= terrain.RECIPE_BYTES, "派生配方超过 2 MiB。")
         return files, compiler.receipt(recipe, value, inputs, {})
 
-    def outputs(self, out, assets, folder):
+    def outputs(self, out, assets, folder, strokes):
         sources, index = self.recipe_files(folder)
         yield from sources.items()
+        yield folder + "/strokes.json", compiler._json(dict(scene=self.entry, recipe=self.recipe, strokes=strokes))
         media = index["media"]
 
         def emit(name, raw=None):
@@ -267,7 +268,7 @@ class Grid:
         yield compiler.origin_file(out), compiler._json(index)
         yield out + "/main.json", compiler._json(main)
 
-    def publish(self, out):
+    def publish(self, out, *, strokes):
         def verify():
             self.verify()
             output_paths(self.project, out)
@@ -277,7 +278,7 @@ class Grid:
         files = []
 
         def stream():
-            for name, raw in self.outputs(out, assets, folder):
+            for name, raw in self.outputs(out, assets, folder, strokes):
                 files.append(name)
                 yield name, raw
 

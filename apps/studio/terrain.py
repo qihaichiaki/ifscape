@@ -23,6 +23,12 @@ MAX_POINTS = 128
 def describe():
     return {
         "sources": {"op": "terrain.sources", "args": {"query": "", "limit": 48}},
+        "shared": {"op": "terrain.strokes", "args": ["samples?", "proposal?"], "requires": "Windows Studio brush"},
+        "propose": {
+            "op": "terrain.propose",
+            "args": ["basis", "append|strokes", "label?", "supersede?"],
+            "requires": "Windows Studio brush",
+        },
         "open": {"op": "terrain.sources", "args": {"file": "art/valley/terrain.json"}},
         "plan": {
             "op": "terrain.plan",
@@ -51,6 +57,8 @@ def describe():
                 "strokes?",
                 "camera3d?",
                 "point?",
+                "trace?",
+                "radius?",
                 "original?",
                 "draft?",
                 "ticket?",

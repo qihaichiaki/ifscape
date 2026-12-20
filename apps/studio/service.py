@@ -26,7 +26,7 @@ from .pixel import Pixels
 from .cloth import Sample as ClothSample
 from .textures import TexturePage
 from .fbx_import import Conversion
-from . import actor_play
+from . import actor_play, terrain_sculpt
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
@@ -281,6 +281,7 @@ class Handler(BaseHTTPRequestHandler):
                 with session.lock:
                     if session.client != client:
                         actor_play.close(session)
+                        terrain_sculpt.release(session, owner="ui")
                         session.metrics.pop("preview", None)
                         session.last_sample = 0
                     session.client = client

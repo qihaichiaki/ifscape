@@ -1,5 +1,6 @@
 """Cross-tile authoring is deterministic, additive, and rooted in this project."""
 
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -32,10 +33,10 @@ class TerrainSculpt(TestCase):
         self.s = Session(self.project)
         self.s.open_scene(dict(scene="scenes/ridge/main.json"))
 
-    def op(self, op="sculpt", **args):
+    def op(self, op="sculpt", *, actor="cli", **args):
         s = self.s
         return s.request(
-            dict(v=1, session=s.id, copy=s.project.copy_id, base=s.revision, op="terrain." + op, args=args)
+            dict(v=1, session=s.id, copy=s.project.copy_id, base=s.revision, op="terrain." + op, args=args), actor
         )
 
     def changed(self, **params):
@@ -110,6 +111,8 @@ class TerrainSculpt(TestCase):
             saved = self.op("derive", **args, draft=reply["draft"], ticket=reply["ticket"])["terrain"]
             self.assertEqual(make.call_count, 4)
         self.assertEqual((saved["rebuilt"], saved["reused"]), (4, 4))
+        history = read_object(self.root / saved["strokes"])
+        self.assertEqual(history, dict(strokes=strokes, scene="scenes/ridge/main.json", recipe=RECIPE))
         self.assertTrue(all(p.read_bytes() == old for p, old in originals.items()))
         self.assertIn("other", str(read_object(self.root / "scenes/path/0_0.json")))
         self.assertEqual(read_object(self.root / saved["entry"])["entities"][0]["id"], "marker")
@@ -125,6 +128,49 @@ class TerrainSculpt(TestCase):
         self.assertEqual(test["samples"][0]["layers"], [0, 0, 0, 1])
         self.assertEqual(test["recipe"], saved["recipe"])
         self.assertEqual(test["dirty"], [])
+
+    def test_shared_strokes_are_only_a_proposal_until_applied(self):
+        self.load()
+        first = self.op(actor="ui", keep=True, strokes=[HILL])
+        snapshot = self.op("strokes", samples=[[0, 0]])
+        self.assertEqual(snapshot["plan"]["strokes"], [HILL])
+        self.assertNotIn("draft", snapshot)
+        self.assertEqual(snapshot["basis"], first["basis"])
+        accepted = self.op("propose", basis=snapshot["basis"], append=[SNOW], label="雪线")
+        proposal = accepted["terrainOffer"]["id"]
+        response = self.op("strokes", proposal=proposal, samples=[[0, 0]])
+        self.assertEqual(response["samples"], snapshot["samples"])
+        self.assertEqual(response["plan"], snapshot["plan"])
+        self.assertEqual(response["suggested"]["strokes"], [HILL, SNOW])
+        self.assertEqual(response["revision"], snapshot["revision"])
+        with self.assertRaisesRegex(Problem, "terrain.strokes"):
+            self.op(keep=True, strokes=[SNOW])
+        with self.assertRaises(Problem):
+            self.op("propose", basis=snapshot["basis"], strokes=[])
+        with self.assertRaises(Problem):
+            self.op("propose", basis=snapshot["basis"], append=[dict(SNOW, layer="未知")], supersede=proposal)
+        with self.assertRaises(Problem):
+            self.op(draft=first["draft"], strokes=[])
+        with self.assertRaisesRegex(Problem, "terrain.propose"):
+            self.op("derive", out=first["out"], ticket=first["ticket"], strokes=[HILL])
+        self.assertFalse(self.op("view", draft=first["draft"], release=True)["released"])
+        host = SimpleNamespace(player=True, content=self.s.doc.content)
+        with (
+            patch.object(self.s, "native", host),
+            patch("apps.studio.terrain_sculpt.render", side_effect=ValueError("frame lost")),
+        ):
+            with self.assertRaisesRegex(ValueError, "frame lost"):
+                self.op("view", actor="ui", draft=first["draft"], ticket=first["ticket"], proposal=proposal)
+        self.assertEqual(self.op("strokes", proposal=proposal, samples=[[0, 0]]), response)
+        applied = self.op(actor="ui", draft=first["draft"], proposal=proposal, **response["suggested"])
+        self.assertNotEqual(applied["basis"], snapshot["basis"])
+        self.assertNotIn("terrainOffer", self.op("strokes"))
+        with self.assertRaises(Problem):
+            self.op("propose", basis=snapshot["basis"], append=[SNOW])
+        changed = self.op("propose", basis=applied["basis"], strokes=[])
+        self.op("propose", actor="ui", basis=applied["basis"], dismiss=changed["terrainOffer"]["id"])
+        self.assertNotIn("terrainOffer", self.op("strokes"))
+        self.assertEqual(self.op("strokes")["plan"]["strokes"], [HILL, SNOW])
 
     def test_author_override_persists_when_visually_identical(self):
         self.load()
