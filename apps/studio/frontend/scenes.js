@@ -141,12 +141,12 @@ export class Scenes{
     if(history.length>1){
       track.innerHTML='<div>本次试玩的切场记录</div>'+history.slice(-16).map(v=>`<button data-at="${v.ticks}" title="${esc(v.scene)}">
         ${v.ticks} · ${esc(short(v.scene||'切换'))}</button>`).join('');
-      track.onclick=e=>{
+      track.onclick=async e=>{
         const item=e.target.closest('button[data-at]');
         if(!item)return;
         $('#modal').close();
-        if(!r.active)r.freeze(true);
-        r.pause();r.seek(+item.dataset.at);
+        if(!r.active)await r.freeze(true);
+        r.pause();await r.seek(+item.dataset.at);
       };
     }
   }

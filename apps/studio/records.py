@@ -41,13 +41,30 @@ def publish(session, args):
     ac = {k: final[k] for k in ("frame", "scene", "seed", "camera2d", "camera3d", "generation")}
     history = [{"ticks": n, "generation": i+1, "stamp": session.stamp} for i, n in enumerate(args["sessionTicks"])]
     trace = {k: trace[k] for k in ("scene", "seed", "recordedTicks", "recordedWith", "steps", "arrival") if k in trace}
-    packet = {"schema": fb.SCHEMA, "id": "fb-"+secrets.token_hex(12), "createdUtc": utc(),
-              "project": session.project.id, "platform": "web", "note": note, "versions": session.versions,
-              "anchor": {**ac, "ticks":ticks, "design":design, "viewport":design, "fit":[0,0,*design]},
-              "history": history, "requiresHistory": False, "recording":trace, "recent":trace["steps"][-32:],
-              "selection":None, "marks":[], "screenshot":args["screenshot"],
-              "snapshot":intervals.normalized(final), "interval":{**iv, "schema":intervals.SCHEMA,
-              "boundary":intervals.BOUNDARY, "edits":session.recent.get("changes", [])}}
+    packet = {
+        "schema": fb.SCHEMA,
+        "id": "fb-" + secrets.token_hex(12),
+        "createdUtc": utc(),
+        "project": session.project.id,
+        "platform": session.target,
+        "note": note,
+        "versions": session.versions,
+        "anchor": {**ac, "ticks": ticks, "design": design, "viewport": design, "fit": [0, 0, *design]},
+        "history": history,
+        "requiresHistory": False,
+        "recording": trace,
+        "recent": trace["steps"][-32:],
+        "selection": None,
+        "marks": [],
+        "screenshot": args["screenshot"],
+        "snapshot": intervals.normalized(final),
+        "interval": {
+            **iv,
+            "schema": intervals.SCHEMA,
+            "boundary": intervals.BOUNDARY,
+            "edits": session.recent.get("changes", []),
+        },
+    }
     fb._validate(packet)
     validate_replay(session.project, fb._recording(packet), "studio")
     fb._origin(packet)

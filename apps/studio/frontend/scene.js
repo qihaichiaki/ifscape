@@ -94,6 +94,7 @@ export class Scene{
     if(!this.player.api||!this.player.last||!force&&this.app.state.view.mode==='game')return;
     const request=this.request(),rows=this.placement.rows;
     if(rows)request.additions=rows;
+    if(this.player.native)return this.player.sceneFrame(request);
     const result=this.player.api.control(request);
     if(!result.ok)throw Error(result.errors?.join(' ')||'场景绘制失败。');
     this.player.scene.getContext('2d',{alpha:false}).drawImage(this.player.canvas,0,0);
@@ -105,6 +106,7 @@ export class Scene{
     if(!inside(point,this.canvas))return {id:'',surface:null,bounds:null,coverage:[],reason:'outside'};
     const args={...this.request(view==='game',excluded),point};
     if(rect)args.rect=rect;
+    if(this.player.native)return this.player.observe(args).then(result=>result.pick);
     const result=this.player.api.control(args);
     if(!result.ok)throw Error(result.errors?.join(' ')||'拾取失败。');
     return result.pick;
@@ -134,7 +136,7 @@ export class Scene{
         throw Error('需要画面内的设计像素坐标。');
       return {...source,...(g.colliderAt(point,entities,hidden)||{id:'',reason:'no_collider_edge'})};
     }
-    this.render(true);
+    await this.render(true);
     g.ctx.drawImage(player.scene,0,0);
     g.colliders(entities,hidden,this.app.state.selectedIds,null);
     const active=new Set(this.app.state.selectedIds);
@@ -263,25 +265,25 @@ export class Scene{
     this.root.classList.remove('placing');
     $('#placeHint').hidden=true;
   }
-  place(point){
+  async place(point){
     const {ids,entries,box,revision}=this.placing;
     try{
-      const hit=this.pick(point,null,'scene',ids);
+      const hit=await this.pick(point,null,'scene',ids);
       if(hit.surface?.kind!=='mesh'){this.app.toast('没有拾取到模型表面。可选择另一个位置，Esc 取消。');return;}
       this.cancelPlace();
       const foot=[box.center[0],box.lo[1],box.center[2]];
       this.commit(moveBy(entries,sub(hit.surface.world,foot)),'贴放至 '+hit.id.slice(0,100),revision);
     }catch(e){this.cancelPlace();this.app.error(e);}
   }
-  marquee(d){
+  async marquee(d){
     const {width,height}=this.canvas;
     const [x,y]=d.start,[a,b]=[clamp(d.p[0],0,width),clamp(d.p[1],0,height)];
     if(!d.changed||Math.abs(x-a)<2||Math.abs(y-b)<2){
-      const hit=this.selectAt(d.start);
+      const hit=await this.selectAt(d.start);
       if(hit.id&&(!d.subtract||this.app.state.selectedIds.includes(hit.id)))this.app.select(hit.id,true);
       return;
     }
-    const hit=this.pick(midpoint([x,y],[a,b]),[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]);
+    const hit=await this.pick(midpoint([x,y],[a,b]),[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]);
     const s=this.app.state,objects=s.document.values.entities;
     const ids=new Set(s.selectedIds.filter(id=>Object.hasOwn(objects,id)));
     const contains=p=>p&&p[0]>=Math.min(x,a)&&p[0]<=Math.max(x,a)&&p[1]>=Math.min(y,b)&&p[1]<=Math.max(y,b);
@@ -403,6 +405,14 @@ export class Scene{
       handle=guides.hit(p);
       if(!handle){
         const hit=this.selectAt(p);
+        if(hit?.then){
+          hit.then(result=>{
+            if(this.app.state.revision!==s.revision)return;
+            this.hit=result;this.app.select(result.id);
+            if(this.draft)this.finishView();
+          }).catch(err=>this.app.error(err));
+          return;
+        }
         if(this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
           if(this.draft)this.finishView();
@@ -415,7 +425,7 @@ export class Scene{
       const entries=roots(doc,s.selectedIds);
       const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
       this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
-      this.player.operate('pause');
+      if(!this.player.native||this.player.playing)this.player.operate('pause');
     }else return;
     if(kind!=='hit')this.drag={kind,p,start:p};
     this.drag.pointer=e.pointerId;
@@ -490,7 +500,7 @@ export class Scene{
     $('#statusInfo').textContent='';
     if(d.kind==='marquee'){
       this.guides.draw();
-      if(!cancel&&this.app.state.revision===d.revision)this.marquee(d);
+      if(!cancel&&this.app.state.revision===d.revision)await this.marquee(d);
     }else if(property[d.kind]){
       const change=this.preview;
       if(change&&!cancel){

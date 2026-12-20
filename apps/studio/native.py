@@ -1,0 +1,236 @@
+"""A private, versioned Windows development player behind Studio's transport."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+import os
+from pathlib import Path
+import shutil
+import tempfile
+
+from toolchain.build.build import sha256
+from toolchain.build.identity import digest
+from toolchain.inspection.replay import validate_replay
+from toolchain.projects.project import Problem, scratch_dir, write_json
+from toolchain.sessions.player import WindowsPlayer
+from toolchain.sessions.runner import _native
+from toolchain.workspace import locations
+from .document import require
+
+
+def checked(reply):
+    if not reply.get("ok"):
+        raise Problem("player_error", "\n".join(reply.get("errors", [])) or "Windows 玩家未能执行操作。")
+    return reply
+
+
+class NativeHost:
+    """Serve asynchronous controls without accepting a path or program from the viewport.
+
+    A draft gets a private archive. The official build, the project and the
+    player's saves are never patched. Assets are copied once per resource epoch.
+    """
+
+    def __init__(self, session):
+        self.s = session
+        self.work = self.player = self.content = self.source = None
+        self.entry = self.candidate = None
+        self.epoch = 0
+
+    def prepare(self, source):
+        if self.work and self.source == source.binary:
+            return
+        self.close()
+        self.work = tempfile.TemporaryDirectory(prefix="studio-win-", dir=scratch_dir(), ignore_cleanup_errors=True)
+        root = Path(self.work.name).resolve()
+        locations.protect_generated(root)
+        require(not root.is_relative_to(source.project.path), "临时目录不能设在工程中。", "protected_path")
+        self.binary = root / "bin"
+        self.data = self.binary / "data"
+        self.executable = self.binary / (source.project.id + ".exe")
+        self.binary.mkdir()
+        self.source = None
+        # A copied executable must not infer a disposable feedback directory
+        # from the sandbox. Freeze the same personal paths as this Studio
+        # session, including when new paths were queued for the next launch.
+        paths = {k: str(self.s.active_paths[k]) for k in ("data", "feedback", "saves")}
+        write_json(root / locations.SETTINGS, {"schema": locations.SCHEMA, "paths": paths})
+
+        def copy(origin, dest, expected=None):
+            require(
+                origin.is_file() and origin.resolve() == origin and not locations.linked(origin),
+                "原生构建文件已变动，请重新构建。",
+                "rebuild_required",
+            )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(origin, dest)
+            require(not expected or sha256(dest) == expected, "原生构建内容已变动，请重新构建。", "rebuild_required")
+
+        for name, expected in self.s.program.items():
+            copy(source.binary / name, self.binary / name, expected)
+        versions = source.versions
+        for name, expected in {**versions["resources"], **versions["scripts"]}.items():
+            if source is self.s and name in self.s.library.updated:
+                copy(source.project.path / name, self.data / name, expected)
+            else:
+                copy(source.binary / "data" / name, self.data / name, expected)
+        for name in ("engine/font.json", "engine/font.png", "engine/playtest/font.json", "engine/playtest/font.png"):
+            copy(source.binary / "data" / name, self.data / name)
+        self.source = source.binary
+
+    def stop(self):
+        process, self.player = self.player, None
+        if process:
+            return process.close()
+
+    def close(self):
+        if self.candidate:
+            self.candidate.close()
+            self.candidate = None
+        try:
+            self.stop()
+        except (OSError, Problem):
+            # Closing a tab must also free the archive after a player crash.
+            pass
+        finally:
+            if self.work:
+                self.work.cleanup()
+            self.work = self.source = self.content = self.entry = None
+
+    def mount(self, source, recording=None):
+        self.prepare(source)
+        self.stop()
+        self.content = None
+        doc = source.doc
+        versions = deepcopy(source.versions)
+        for name, raw in doc.preview().items():
+            (self.data / name).write_bytes(raw)
+            versions["resources"][name] = digest(raw)
+        # The embedded F8 panel must never claim that an unsaved draft has
+        # the same source identity as the original scene on disk.
+        write_json(self.data / "engine/playtest.json", versions)
+        self.epoch += 1
+        folder = self.binary.parent / f"run-{self.epoch}"
+        env = {**os.environ, "IFSCAPE_HOME": str(self.binary.parent)}
+        self.player = WindowsPlayer.launch(self.executable, folder, hidden=True, paused=True, env=env)
+        try:
+            self.player.ready()
+            if recording is None and (doc.scene != source.project.game["scene"] or self.s.editor_arrival):
+                recording = {
+                    "scene": doc.scene,
+                    "seed": doc.docs["game.json"].get("seed", 1),
+                    "arrival": self.s.editor_arrival,
+                    "steps": [],
+                }
+            reply = self.seek(recording) if recording is not None else self.hold()
+            self.content = doc.content
+            self.entry = doc.scene, self.s.editor_arrival
+            return reply
+        except Exception:
+            self.stop()
+            raise
+
+    def status(self):
+        if not self.player or not self.player.running():
+            return {"running": False}
+        return {"running": True, **checked(self.player.session("status"))["session"], "pid": self.player.pid}
+
+    def inspect(self):
+        """An explicit state read may sample a running game. Never invent intervening input."""
+        if not self.player or not self.player.running() or self.content != self.s.doc.content:
+            return self.s.runtime
+        data = checked(self.player.request({"op": "inspect"}))["final"]
+        return {**data, "content": self.content, "ticks": data["playtest"]["ticks"], "playing": not data["paused"]}
+
+    def observe(self, query):
+        require(isinstance(query, dict), "缺少观察参数。")
+        return checked(self.player.session("observe", query=query))
+
+    def picture(self, reply):
+        view = self.observe({})
+        require(
+            view["session"]["ticks"] == reply["session"]["ticks"], "等待画面期间玩家已继续运行，请重试。", "wrong_tick"
+        )
+        return {**reply, "image": view["image"], "pid": self.player.pid}
+
+    def hold(self, *, close_panel=False):
+        return self.picture(checked(self.player.session("hold", closePanel=close_panel)))
+
+    def validate(self, recording, *, samples=False):
+        require(
+            isinstance(recording, dict) and "initial" not in recording, "需要从开局录制的完整输入。", "invalid_script"
+        )
+        validate_replay(self.s.project, recording, "studio")
+        steps = recording["steps"]
+        allowed = {"key", "mouse", "pad", "advance", "clear", "step", "tap"}
+        if samples:
+            allowed.add("snapshot")
+        require(
+            len(steps) <= 250000
+            and all(row["op"] in allowed for row in steps)
+            and sum(row.get("frames", 0) for row in steps) <= 216000,
+            "请检查输入内容与时长。",
+            "invalid_script",
+        )
+        return {k: recording[k] for k in ("steps", "scene", "seed", "arrival") if k in recording}
+
+    def seek(self, recording):
+        return self.picture(checked(self.player.session("seek", recording=self.validate(recording))))
+
+    def rebuild(self, script):
+        # Checkpoints are replayed separately. No scene, device, recording
+        # cursor or live input is transferred back into the interactive host.
+        replay = self.validate(script, samples=True)
+        replay.update(trackSessions=True, trackAudio=True)
+        with tempfile.TemporaryDirectory(prefix="review-", dir=self.binary.parent) as folder:
+            return checked(_native(self.executable, replay, Path(folder), True, 90))
+
+    def command(self, request):
+        kind = request.get("kind")
+        if kind == "status":
+            return {"status": self.status()}
+        if kind == "mount":
+            if (
+                self.player
+                and self.player.running()
+                and self.content == self.s.doc.content
+                and self.entry == (self.s.doc.scene, self.s.editor_arrival)
+            ):
+                return {**self.hold(), "attached": True}
+            return self.mount(self.s)
+        if kind == "stop":
+            released = self.stop()
+            return {"released": released}
+        if not self.player or not self.player.running():
+            require(kind in ("play", "step", "seek", "drive", "hold"), "Windows 玩家已结束，请重新开始。", "stopped")
+            self.mount(self.s)
+        require(self.content == self.s.doc.content, "玩家尚未载入当前草稿。", "preview_pending")
+        if kind == "observe":
+            return self.observe(request.get("query"))
+        if kind == "rebuild":
+            return self.rebuild(request.get("script"))
+        if kind == "play":
+            return checked(
+                self.player.session(
+                    "resume",
+                    show=not getattr(self.s.args, "hidden", False),
+                    releaseInput=bool(request.get("releaseInput")),
+                )
+            )
+        if kind == "hold":
+            return self.hold(close_panel=bool(request.get("closePanel")))
+        if kind == "seek":
+            return self.seek(request.get("recording"))
+        if kind in ("drive", "step"):
+            if kind == "step":
+                frames = request.get("frames", 1)
+                require(type(frames) is int and 1 <= frames <= 216000, "请检查步数。")
+                steps = [{"op": "step", "frames": frames}]
+            else:
+                rows = self.validate({"steps": request.get("steps")})["steps"]
+                require(all(row["op"] not in ("tap", "step") for row in rows), "只能驱动输入。", "unsupported_input")
+                steps = [{**row, "op": "step"} if row["op"] == "advance" else row for row in rows]
+            checked(self.player.session("hold", closePanel=True))
+            checked(self.player.request({"steps": steps}))
+            return self.hold()
+        raise Problem("unknown_operation", "不支持的播放器操作。")

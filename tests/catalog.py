@@ -76,6 +76,7 @@ STUDIO_SCENES = (
 )
 STUDIO_CHECKS = {
     "studio",
+    "studio_native",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -164,6 +165,12 @@ def all_checks(work, reports, jobs, base):
     for name in STUDIO_SCENES:
         args = ("--work", work / name, "--reports", reports / name, *parallel)
         yield Check(name, f"apps/studio/tests/{name}.py", "web", args)
+    yield Check(
+        "studio_native",
+        "apps/studio/tests/native_player.py",
+        "windows",
+        ("--work", work / "studio_native", "--reports", reports / "studio_native", *parallel),
+    )
     yield Check(
         "templates",
         "tests/cli/integration.py",
@@ -320,6 +327,9 @@ AREAS = {
     "apps/studio/frontend/motion": "motion",
     "apps/studio/frontend/resources.js": "refresh sequence controllers",
     "apps/studio/frontend/player.js": "refresh rooms",
+    "apps/studio/frontend/native-player.js": "studio_native",
+    "apps/studio/native.py": "studio_native",
+    "toolchain/sessions/player.py": "studio_native cli.live native_session",
     "apps/studio/frontend/material": "materials",
     "apps/studio/frontend/scene": "staging rooms collision",
     "apps/studio/frontend/catalog.js": "atelier illumination motion",

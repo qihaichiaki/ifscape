@@ -1,6 +1,28 @@
 # Studio 三维布景、取景、动作与试光
 
-在工作包打开 `Studio.cmd`，选择可信工程。源码版可在引擎目录运行 `python ifscape.py studio open examples/vale`。首次体验请使用工程副本。使用本版构建的 Web 开发版才支持布景预览、批量变换和试光。
+在工作包打开 `Studio.cmd`，选择可信工程。首次体验请使用工程副本。源码版可在引擎目录运行下列命令。
+
+```powershell
+python ifscape.py studio open examples/vale --target windows --collaborate
+```
+
+## 在独立 Windows 窗口试玩
+
+`--target windows` 只构建 Windows 开发播放器，不需要 Web SDK。浏览器显示编辑器，游戏模拟、画面、输入与设备音频由独立原生进程负责。工作台准备私有资源副本和临时存档，首次载入大型工程可能较慢。CLI 协作按需开启，单人使用可省略 `--collaborate`。
+
+1. 修改检查器参数并核对草稿画面。按 F5 打开独立游戏窗口。试玩期间工作台保留最近检查的画面，底栏显示当前步数。回到工作台按 F6 获取当前帧、F7 单步、Shift + F5 停止播放器。再次 F5 从开局启动。
+2. 在游戏窗口按 F8 可使用原生反馈面板。在工作台按 F8，可暂停、回看时间轴、添加事件或画标记。先保存工程，再提交正式反馈。工作台会独立重演输入并核对关键帧，反馈原件平台为 `windows`。接管时从当前游标继续，释放录制时按住的键。
+3. 开启协作后，用 `studio state --session ID --full --json` 检查 `target`、`runtime` 和当前步数。运行中按需读取现场，完整输入以暂停或 F8 返回的 `trace` 为准。`studio capture --session ID --view game --out frame.png --json` 从原生窗口取图。自动化可加 `--hidden` 隐藏游戏，`--no-open` 只控制是否自动打开工作台网页。
+
+命令行不指定 `--target` 时仍使用 `web`。双工程并排复验、浏览器预览帧率控制等 Web 专用功能请用 `--target web`。
+
+### 无编辑器的本地控制
+
+独立 `live` 会话也可用同一组原生控制。用 `live PROJECT --dev --start --hidden --paused --op '{"op":"session","action":"status"}' --json` 启动。后续请求省去启动参数，保留 `--dev`。每次只发一个 `session` 操作。用完执行 `live PROJECT --dev --close --json`。
+
+- `status` 返回 `session.ticks`、场景、当前帧、暂停和面板状态。`hold` 原子暂停并返回 `recording`、`final`、`sessionTicks` 和 `sessionScenes`。附 `closePanel:true` 可关闭本机 F8 面板。
+- `seek` 传入从初始场景开始的 `recording` 输入前缀，成功时停在目标步，失败时保留原现场。可通过 `--script -` 从标准输入传整个操作。`resume` 可附 `releaseInput:true` 释放按键、`show:true` 显示独立窗口。
+- `observe` 的 `query` 可传镜头和 `point` 做拾取。无拾取请求时可返回原生 PNG 数据网址 `image`。用 `--select /session/ticks` 等字段指针可减少返回量。此组命令的指针从整个响应开始。
 
 ## 从空场景开始
 
