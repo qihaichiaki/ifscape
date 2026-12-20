@@ -91,10 +91,6 @@ void LightGrid::cookies(Textures& textures,const std::array<std::string_view,max
         checkGL("light cookie upload");
     }
 }
-const Mat4& LightGrid::begin(int shadow) const {
-    layers_.begin(shadow);
-    return matrices_[shadowIndex_[shadow]];
-}
 size_t LightGrid::bytes() const {
     size_t storage = 0;
 #ifndef __EMSCRIPTEN__

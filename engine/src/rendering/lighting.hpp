@@ -12,11 +12,20 @@ public:
     void prepare(int size,int count,int unit);
     void begin(int layer) const;
     void bind(int unit) const;
+    unsigned revision() const { return revision_; }
+    int resolution() const { return size_; }
     size_t bytes() const { return size_t(size_)*size_*layers_*4; }
 private:
     Framebuffer target_;
     Image depths_;
     int layers_{},size_{};
+    unsigned revision_{};
+};
+
+struct ShadowView {
+    const DepthLayers& target;
+    const Mat4& vp;
+    int layer;
 };
 
 class Shadows {
@@ -24,7 +33,7 @@ public:
     static constexpr int resolution=2048;
     void clearFrame() { count_=0; }
     void prepare(const Camera3D& camera,const Environment& environment);
-    const Mat4& begin(int index);
+    ShadowView shadow(int index) const { return {layers_, matrices_[index], index}; }
     void apply(Program& shader) const;
     int count() const { return count_; }
     size_t bytes() const { return layers_.bytes(); }
@@ -56,7 +65,7 @@ public:
         uploaded_=0;
     }
     void occlude(Vec3 a,Vec3 b,float radius,float strength);
-    const Mat4& begin(int shadow) const;
+    ShadowView shadow(int index) const { return {layers_, matrices_[shadowIndex_[index]], index}; }
     void build(Assets& assets, const Mat4& viewProjection, int width, int height);
     void describe(Json& result) const;
     void apply(Program& shader) const;

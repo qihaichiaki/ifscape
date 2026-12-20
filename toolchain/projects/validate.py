@@ -397,13 +397,17 @@ class Check:
             self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
                         unit="reflection")
         env = self.obj("", data, "environment")
-        self.fields("/environment", env, vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
-                    colors="sky horizon ground sun ambient mistColor",
-                    numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
-                            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
-                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-                            "mistDensity mistHeight mistHalfHeight mistSun",
-                    flags="shadows fxaa")
+        self.fields(
+            "/environment",
+            env,
+            vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
+            colors="sky horizon ground sun ambient mistColor",
+            numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
+            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
+            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
+            "mistDensity mistHeight mistHalfHeight mistSun",
+            flags="shadows fxaa shadowCache",
+        )
         self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
                     nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
                                 "mistDensity",

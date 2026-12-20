@@ -234,6 +234,7 @@ struct Environment {
     Vec3 direction{-.5f,.85f,.45f};
     float intensity = 2.2f, fogStart = 28, fogEnd = 85, shadowSize = 34;
     bool shadows = true;
+    bool shadowCache = true; // reuse unchanged native depth layers or update bounded regions
     int shadowCascades = 1;
     float shadowSoftness = 0; // 0: fixed PCF, 0..1: blocker-dependent penumbra
     // Exposure in stops. Bloom threshold is measured in exposed linear light.

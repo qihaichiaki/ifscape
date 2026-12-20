@@ -7,6 +7,7 @@
 #include "clouds.hpp"
 #include "effects.hpp"
 #include "probes.hpp"
+#include "shadow_cache.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -52,6 +53,7 @@ private:
     Pipeline pipeline_;
     Shadows shadows_;
     LightGrid lights_;
+    ShadowCache history_;
     std::optional<Sea> sea_;
     std::optional<Clouds> clouds_;
     Effects effects_;
@@ -75,6 +77,8 @@ private:
     void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit);
     void gather(const Context& ctx,bool effects);
     void fragments(const Context& ctx);
+    void buildQueue(const Mat4& vp, Pass pass);
+    void drawShadow(ShadowView view, int slot);
     void renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
                     ,const PickPalette* ids=nullptr

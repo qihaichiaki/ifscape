@@ -99,6 +99,7 @@ add_library(ifscape_render STATIC
   src/rendering/primitives.cpp
   src/rendering/renderer.cpp
   src/rendering/sea.cpp
+  src/rendering/shadow_cache.cpp
   src/rendering/stage.cpp
   src/rendering/probes.cpp
 )

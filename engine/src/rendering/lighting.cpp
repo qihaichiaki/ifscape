@@ -44,6 +44,7 @@ void DepthLayers::prepare(int size,int count,int unit) {
     // A complete texture is required on WebGL even for inactive samplers.
     size_=count?size:1;
     layers_=std::max(1,count);
+    ++revision_;
     bind(unit);
     glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_DEPTH_COMPONENT24,size_,size_,layers_,0,
                  GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
@@ -93,10 +94,6 @@ void Shadows::prepare(const Camera3D& camera,const Environment& env) {
         matrices_[i]=sunMatrix(center,toward,span,resolution);
         span*=3.6f;
     }
-}
-const Mat4& Shadows::begin(int index) {
-    layers_.begin(index);
-    return matrices_[index];
 }
 void Shadows::apply(Program& shader) const {
     layers_.bind(3);

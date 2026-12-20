@@ -200,6 +200,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
         a("shadowCascades",v.shadowCascades); a("shadowSoftness",v.shadowSoftness);
+        a("shadowCache", v.shadowCache);
         a("exposure",v.exposure); a("bloom",v.bloom);
         a("bloomThreshold",v.bloomThreshold); a("vignette",v.vignette); a("saturation",v.saturation);
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
