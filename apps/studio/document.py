@@ -7,7 +7,7 @@ import hashlib
 from typing import Any
 
 from toolchain.assets.materials import problems as material_problems
-from toolchain.build.identity import fingerprint
+from toolchain.build.identity import fingerprint, identify
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, pointer, source_path
@@ -15,6 +15,7 @@ from toolchain.projects.validate import Check, merge, vector
 from . import writeback
 from .bounds import model_info
 from .instances import External, Instances
+from .partitions import SceneIndex
 from .transforms import local_batch, world_fields
 
 ZERO = [0, 0, 0]
@@ -167,7 +168,7 @@ def stage3d(scene, entities):
     # Purely scripted and unqualified empty scenes retain the 2D default.
     if scene.get("environment", {}).get("ibl"):
         return True
-    return any(k in scene for k in ("camera3d", "ocean", "gravity3d")) or any(
+    return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e
         for e in (*entities.values(), *scene.get("prefabs", {}).values())
     )
@@ -198,7 +199,9 @@ def body_fields(row):
 
 def check_value(path, value, original):
     fields = split(path)
-    if body_slot(fields):
+    if fields == ["partition"]:
+        require(value is None or isinstance(value, dict), "请提供分区对象或 null。", path=path)
+    elif body_slot(fields):
         if value is None:
             return
         require(isinstance(value, dict) and value.keys() <= BODY.keys(), "请提供三维刚体属性或 null。", path=path)
@@ -237,17 +240,25 @@ class Addition:
 class SceneCheck(Check):
     """Validate a mounted path once per draft, even if 1,000 rows share it.
 
-    Keep no state across edits. Failures are reported at every bad reference
-    and the independent whole-project check still runs at save time.
+    Only verified per-scene summaries survive across edits. Report every bad
+    reference and check the whole project fingerprint again before saving.
     """
 
-    def __init__(self, project):
+    def __init__(self, project, scene_index=None):
         super().__init__(project)
         self.references = set()
+        self.scene_index = scene_index
+
+    def has_partition(self, name):
+        if self.scene_index:
+            return self.scene_index.get(name) is not None
+        return super().has_partition(name)
 
     def reference(self, path, name, prefix="assets/"):
         if not isinstance(name, str):
             return super().reference(path, name, prefix)
+        if prefix == "scenes/" and self.scene_index and name in self.scene_index.cache:
+            return
         key = prefix, name
         if key not in self.references:
             count = len(self.issues)
@@ -257,8 +268,9 @@ class SceneCheck(Check):
 
 
 class Document:
-    def __init__(self, project: Project, scene=None):
+    def __init__(self, project: Project, scene=None, *, scene_index=None):
         self.project = project
+        self.scene_index = scene_index
         self.scene = project.game.get("scene") if scene is None else scene
         require(
             isinstance(self.scene, str)
@@ -316,11 +328,14 @@ class Document:
     def index(self, docs):
         return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
 
-    def check(self, docs):
-        check = SceneCheck(self.project)
+    def check(self, docs, *, scene_index=None):
+        index = scene_index or self.scene_index
+        check = SceneCheck(self.project, index)
         check.file = self.scene
         check.scene(docs[self.scene], library=self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
+        if "partition" in docs[self.scene] and "partition" not in self.source[self.scene]:
+            (index or SceneIndex(self.project, identify(self.project))).check_root(self.scene)
 
     def expanded(self, scene, *, remember=False):
         return self.instances.expand(scene["entities"], remember=remember)
@@ -349,6 +364,9 @@ class Document:
         fields = split(path)
         category = fields[0]
         scene = docs[self.scene]
+        if fields == ["partition"]:
+            require(self.three, "请选择三维场景。", path=path)
+            return scene, category, scene.get(category), self.scene
         if category == "entities" and len(fields) in (3, 4, 5):
             key, name = fields[1], fields[-1]
             member = self.instances.members.get(key)
@@ -452,7 +470,7 @@ class Document:
         else:
             row.pop("body3d", None)
 
-    def materialize(self, patch):
+    def materialize(self, patch, *, scene_index=None):
         docs = deepcopy(self.first)
         rows = self.index(docs)
         leaves = []
@@ -490,6 +508,9 @@ class Document:
         for path, fields, value in leaves:
             obj, key, original, _ = self.target(path, docs, rows, write=True)
             check_value(path, value, original)
+            if fields == ["partition"] and value is None:
+                obj.pop(key, None)
+                continue
             if material_slot(fields):
                 self.material(rows, fields, obj, value)
                 continue
@@ -499,7 +520,7 @@ class Document:
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
             obj[key] = deepcopy(value)
-        self.check(docs)
+        self.check(docs, scene_index=scene_index)
         return docs
 
     def differences(self, patch, docs, rows):

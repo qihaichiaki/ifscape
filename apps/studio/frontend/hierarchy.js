@@ -15,7 +15,8 @@ export class Hierarchy{
   constructor(app,root){
     this.app=app;
     this.root=root;
-    root.innerHTML=`<button id="sceneChooser" data-action="scenes" hidden></button><div class="filter">
+    root.innerHTML=`<button id="sceneChooser" data-action="scenes" hidden></button>
+    <button id="partitionChooser" data-action="partition" hidden></button><div class="filter">
       <label>${icon('search',14)}<input id="find" type="search" placeholder="搜索对象" aria-label="搜索场景对象"
         title="按名称、ID、预制体、材质名和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
       ${btn('lightIcons','sun','显示或隐藏未选中的灯光与探针图标','','lamp-toggle')}
@@ -23,7 +24,7 @@ export class Hierarchy{
       ${btn('unfold','layers','展开所有层级')}
     </div>
     <div class="tree-scopes" hidden>${scopes.map(([key,text])=>
-      `<button data-scope="${key}" title="${key==='live'?'运行时生成的只读对象':text}">${text}</button>`).join('')}</div>
+      `<button data-scope="${key}" title="${key==='live'?'分区内与运行时生成的只读对象':text}">${text}</button>`).join('')}</div>
     <div class="treebody scroll" role="tree" aria-label="场景层级"></div>
     <div class="treefoot"></div>`;
     this.search=$('#find',root);
@@ -131,7 +132,8 @@ export class Hierarchy{
     if(s.scene!==this.app.player.last?.scene||!remote&&this.scope!=='live')return;
     const doc=remote?{}:s.document.values.entities;
     const keys=Object.keys(now).filter(id=>!Object.hasOwn(doc,id));
-    if(!this.dynamic||keys.length!==this.dynamic.length||keys.some((id,i)=>id!==this.dynamic[i]))this.render();
+    if(!this.dynamic||keys.length!==this.dynamic.length||
+        keys.some((id,i)=>id!==this.dynamic[i]||now[id].cell?.scene!==this.dynamicFiles[i]))this.render();
   }
   changedPaths(s){
     if(s.scene!==s.editorScene)return new Set();
@@ -143,7 +145,7 @@ export class Hierarchy{
     if(this.scope==='body3d'&&!e.body3d)return false;
     if(!terms.length)return true;
     const s=this.app.state,link=s.scene===s.editorScene&&s.document.instances?.[e.id];
-    const name=[label(e),e.id,e.prefab,link?.name,link?.file,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
+    const name=[label(e),e.id,e.prefab,link?.name,link?.file,e.cell?.scene,e.cell?'分区':'',e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
       ...(e.body3d?[e.body3d.sensor?'触发区 sensor':'阻挡 solid',e.body3d.shape||'box',e.body3d.type||'static',
         e.body3d.model,e.body3d.shape==='mesh'?'静态网格':'']:[]),
       this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
@@ -160,7 +162,10 @@ export class Hierarchy{
     const scene=doc.files[s.editorScene],remote=s.scene!==s.editorScene;
     const all=remote||live?(this.app.player.last?.entities||{}):doc.values.entities;
     const entities=Object.values(all).filter(e=>!live||!Object.hasOwn(doc.values.entities,e.id));
-    if(live||remote)this.dynamic=entities.map(e=>e.id);
+    if(live||remote){
+      this.dynamic=entities.map(e=>e.id);
+      this.dynamicFiles=entities.map(e=>e.cell?.scene);
+    }
     const filtering=live||terms.length||this.scope!=='all';
     const groups=new Map(),include=new Set(),matches=new Set();
     for(const e of entities){
@@ -181,7 +186,8 @@ export class Hierarchy{
       const link=!remote&&s.document.instances?.[e.id];
       const short=link?.path&&!e.properties?.name?e.id.split('/').at(-1):label(e);
       const id=esc(e.id),name=esc(short),on=selected.has(e.id),dim=hidden.has(e.id),named=name!==id&&!link?.path;
-      const title=[short,short!==e.id?e.id:'',link?.name,link?.file,file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
+      const title=[short,short!==e.id?e.id:'',link?.name,link?.file,file(e),e.cell?'分区来源 · '+e.cell.scene:
+        remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
       if(matches.has(e.id))this.results.push(e.id);
       const html=`<div role="treeitem" tabindex="0" aria-selected="${on}" data-node="${id}"
         class="node ${on?'selected':''} ${s.selection===e.id?'primary-node':''} ${dim?'dim':''} ${named?'named':''}"
@@ -198,7 +204,7 @@ export class Hierarchy{
       '<div class="empty">从资源面板拖入第一个对象<br>'+btn('catalog','plus','打开布景目录','选择资源','stage-link')+'</div>':
       '<div class="empty">没有匹配的对象</div>';
     this.list.innerHTML=`<button class="root-node ${s.selection?'':'selected'}" data-action="root">
-      ${icon(live?'console':'scene',16)}<strong class="clip">${remote?'现场 · 只读':live?'动态对象 · 只读':esc(scene.name)}</strong>
+      ${icon(live?'console':'scene',16)}<strong class="clip">${remote?'现场 · 只读':live?(scene.partition?'分区与动态对象 · 只读':'动态对象 · 只读'):esc(scene.name)}</strong>
       <i class="changed-dot" ${s.dirty&&!remote?'':'hidden'}></i><span class="push counter">${entities.length}</span>
       </button>${rows||empty}`;
     this.rows=new Map($$('[data-node]',this.list).map(item=>[item.dataset.node,item]));

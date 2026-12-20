@@ -13,6 +13,7 @@ from toolchain.workspace import locations
 from . import composition, lighting, writeback
 from .bounds import model_info
 from .document import Addition, Document, require
+from .partitions import SceneIndex
 from .scenes import SceneLibrary
 
 
@@ -86,10 +87,10 @@ def scan(session, args, versions=None):
     return result
 
 
-def check_history(doc, removed):
+def check_history(doc, removed, *, scene_index=None, graph_changed=False):
     """Deleting an asset used only by an undo or redo must not strand that action."""
-    doc.check(doc.docs)
-    if not removed or not (doc.undo or doc.redo):
+    doc.check(doc.docs, scene_index=scene_index)
+    if not (removed or graph_changed) or not (doc.undo or doc.redo):
         return
 
     def referenced(value):
@@ -101,13 +102,18 @@ def check_history(doc, removed):
             return any(referenced(v) for v in value.values())
         return isinstance(value, list) and any(referenced(v) for v in value)
 
-    initial = referenced(doc.first)
+    initial = bool(removed) and referenced(doc.first)
+    checked = set()
     for actions, direction in ((doc.undo, "before"), (doc.redo, "after")):
         for action in reversed(actions):
             patch = getattr(action, direction)
-            if initial or referenced(patch):
+            # An empty patch can also restore a host after a saved removal.
+            # Do not revalidate the same graph for every unrelated transform.
+            graph = patch.get("/partition", doc.first[doc.scene].get("partition"))
+            if initial or (graph_changed and graph and id(graph) not in checked) or (removed and referenced(patch)):
                 try:
-                    doc.materialize(patch)
+                    doc.materialize(patch, scene_index=scene_index)
+                    checked.add(id(graph))
                 except Problem as exc:
                     raise Problem(
                         "history_conflict",
@@ -150,12 +156,20 @@ class Pending:
         )
         report = validate(project)
         require(report["ok"], "更新后的工程未通过校验。", "invalid_resources", issues=report["issues"][:8])
-        self.doc = session.doc if session.doc.sources_match(versions) else Document(project, session.doc.scene)
+        self.index = SceneIndex(project, versions)
+        self.doc = (
+            session.doc
+            if session.doc.sources_match(versions)
+            else Document(project, session.doc.scene, scene_index=self.index)
+        )
         require(self.doc.sources_match(versions), "装入资源期间场景或预制件已更改，请再次扫描。", "source_conflict")
         self.cache = {k: d for k, d in session.library.cache.items() if d.sources_match(versions)}
         removed = session.versions["resources"].keys() - versions["resources"].keys()
+        graph_changed = any(
+            self.index.hashes[name] != session.versions["resources"].get(name) for name in self.index.names
+        )
         for doc in [self.doc, *self.cache.values()]:
-            check_history(doc, removed)
+            check_history(doc, removed, scene_index=self.index, graph_changed=graph_changed)
         if candidate:
             updated = {f["path"]: f for f in session.files}
             updated[candidate.file] = {"path": candidate.file, "type": "json", "bytes": len(candidate.payload)}
@@ -208,7 +222,7 @@ class Pending:
         session.binary, session.versions, session.stamp = self.binary, self.versions, self.target
         session.project, session.doc = self.project, self.doc
         session.files, session.catalog = self.files, self.catalog
-        library = SceneLibrary(session)
+        library = SceneLibrary(session, self.index)
         library.cache = self.cache
         library.views = {k: v for k, v in session.library.views.items() if k in library.names}
         session.library = library

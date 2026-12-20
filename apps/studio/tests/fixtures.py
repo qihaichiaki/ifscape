@@ -36,7 +36,8 @@ def build_web(project, work, reuse=False, *, jobs=10):
 def build_player(project, work, target, *, jobs):
     if target == "web":
         return build_web(project, work, jobs=jobs)
-    folder = work / "build" / project.workspace / "windows-dev"
+    # Leave room for MSVC's generated object paths under nested worktrees.
+    folder = work / ("windows-" + project.copy_id)
     cli("build", project.path, "-p", "windows", "--dev", "--build-dir", folder, "-j", jobs)
     return folder
 

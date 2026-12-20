@@ -22,6 +22,7 @@ import {readController} from './controller-preview.js';
 import {showController} from './controller.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
+import {partitionChanges,showPartition} from './partition.js';
 import {reviewResources,reloadResources} from './resources.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
@@ -379,7 +380,7 @@ class Workbench{
     };
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
-      ['移除所选…',act('remove'),'trash','Delete'],null,['镜头序列…',act('sequence'),'timeline'],null);
+      ['移除所选…',act('remove'),'trash','Delete'],null,['场景分区…',act('partition'),'globe'],['镜头序列…',act('sequence'),'timeline'],null);
     menu.运行.push(['输入轨道…',act('controller'),'timeline']);
     this.pop(menu[name],a);
   }
@@ -567,6 +568,9 @@ class Workbench{
     }
     else if(action==='scenes')await this.scenes.picker();
     else if(action==='openLive')await this.scenes.open(this.scenes.live,true);
+    else if(action==='partition')await showPartition(this,j<0?null:key);
+    else if(action==='openCell')await this.scenes.openCell();
+    else if(action==='cellHost')await this.scenes.returnToHost();
     else if(action==='backToScene')await this.scenes.back();
     else if(action==='playEntry')await this.scenes.entry();
     else if(action==='open')this.open();
@@ -599,6 +603,7 @@ class Workbench{
     if(!s.dirty){this.toast('没有未保存的修改。');return;}
     if(!this.player.native||this.player.playing)await this.player.operate('pause');
     const rows=s.changes.map(x=>{
+      if(x.path==='/partition')return partitionChanges(x);
       if(/^\/entities\/[^/]+$/.test(x.path)){
         const adding=x.before===null,row=adding?x.value:x.before,tag=adding?'ins':'del';
         return `<details class="save-row entity-change">
@@ -612,7 +617,9 @@ class Workbench{
       btn('dismiss','','取消','取消')+btn('confirmSave','save','确认保存','确认保存','primary'));
     $('#modal [data-action="confirmSave"]').onclick=async e=>{
       const button=e.currentTarget;button.disabled=true;
-      if(this.player.native)await this.sync(true);
+      // A fast confirm after redo can beat the next periodic publication
+      // of a successful preview, including with the embedded player.
+      await this.sync(true);
       const result=await this.op('save',{stamp:s.stamp,content:s.content},s.revision);
       if(result){
         $('#modal').close();this.toast('已保存 '+s.changes.length+' 项修改。');this.log('保存成功 · '+result.saved.after.slice(0,12));

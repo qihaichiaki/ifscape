@@ -580,9 +580,12 @@ class Session:
             if op == "resources.scan":
                 return resources.scan(self, a)
             if op == "scenes":
-                return self.library.list()
+                return self.library.list(a)
             if op == "source":
-                return self.library.source(a)
+                # A running native player may have streamed the cell out
+                # since the browser's last paused snapshot.
+                sample = self.native.inspect() if a.get("id") and self.native and self.runtime.get("playing") else None
+                return self.library.source(a, sample=sample)
             if (
                 op in AUTHORING
                 or op in ("document", "catalog", "catalog.preview", "lighting", "diff")
@@ -757,7 +760,15 @@ class Session:
                 }
             ):
                 previous = self.doc.current["entities"]
+            before = self.doc.patch
             extra = self.modify(op, a, actor)
+            if op in ("edit", "undo", "redo", "discard", "transaction") and (
+                before.get("/partition", self) is not self.doc.patch.get("/partition", self)
+            ):
+                # The same qualified ID may now refer to a different file.
+                # Drop stale runtime selections before returning the new graph.
+                previous = None
+                self.reconcile(self.selected_ids)
             self.revision += 1
             try:
                 self.persist()
@@ -839,6 +850,7 @@ class Session:
             require(not self.preview_error, "请先修复草稿预览。", "preview_failed", reason=self.preview_error)
             require(self.runtime.get("content") == self.doc.content, "请等预览生效或修复错误。", "preview_pending")
         self.versions, self.recent = self.doc.save(self.stamp, actor, self.folder)
+        self.library.index.bind(self.versions)
         self.library.updated.update(self.recent["files"])
         self.stamp = self.recent["after"]
         self.notice = ""
@@ -1062,7 +1074,10 @@ class Session:
             if data.get("copy") == self.project.copy_id and data.get("epoch", self.scene_epoch) == self.scene_epoch:
                 sample = data.get("sample", self.last_sample + 1)
                 fresh = type(sample) is int and sample > self.last_sample
-                if fresh:
+                # A lightweight heartbeat can arrive ahead of the larger
+                # preview packet that authorizes a save. Only a newer sample
+                # may supersede it, not an empty poll.
+                if fresh and any(k in data for k in ("runtime", "trace", "previewError")):
                     self.last_sample = sample
                 failure = data.get("previewError")
                 if (

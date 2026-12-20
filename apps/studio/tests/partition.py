@@ -1,0 +1,192 @@
+"""Exercise shared partition selection, editing and writeback with an actual player."""
+
+import argparse
+from pathlib import Path
+
+from browser import browser, page_for, require, server, shot
+from editing import change, command, drag, inspect, point, press, save
+from fixtures import build_player
+from apps.studio.tests.test_partitions import MAIN, PIER, PORT, QUALIFIED, TIMBER, fixture
+from toolchain.projects.project import read_object, write_json
+
+
+def source_roundtrip(page, run, game, reports):
+    # All three lamps have the same local ID, including the one in the host.
+    page.mouse.click(*point(page, 338, 302))
+    page.wait_for_selector('[data-action="openCell"]')
+    require(inspect(run)["selection"] == QUALIFIED, "Picked the wrong lamp")
+    result = run.op("source", {"id": QUALIFIED})
+    require(result["origin"] == "partition" and result["source"]["scene"] == PIER, result)
+    require(result["source"]["path"] == "/entities/arch~1lamp", result)
+    require(run.op("source", {"id": "远/arch/lamp"})["source"]["scene"] == PIER, "Missing unloaded source")
+    args = {"path": "/entities/北.1~1arch~1lamp/position", "value": [0, 1, 0]}
+    require(run.op("edit", args, code=1)["error"]["code"] == "generated_entity", "Cell edit rewrote a local object")
+    shot(page, reports / "qualified.png")
+    press(page, "openCell")
+    page.wait_for_selector('[data-action="cellHost"]')
+    child = inspect(run)
+    require(child["selection"] == "arch/lamp" and child["editorScene"] == PIER, "Wrong local target")
+    shot(page, reports / "source.png")
+    change(page, "/entities/arch~1lamp/position", 1.75, 1)
+    press(page, "cellHost")
+    page.wait_for_selector("#modal[open]")
+    require("请先保存" in page.locator("#modal").inner_text(), "Source navigation lost a draft")
+    press(page, "dismiss")
+    save(page, run)
+    child = read_object(game.path / PIER)
+    require(child["entities"][0]["children"]["lamp"] == {"position": [0, 1.75, 0]}, "Lost sparse override")
+    press(page, "cellHost")
+    page.wait_for_selector("#cellMap")
+    actual = inspect(run)
+    require(actual["editorScene"] == MAIN and page.locator("#cellId").input_value() == "北.1", "Wrong return")
+    entities = actual["runtime"]["entities"]
+    require(entities[QUALIFIED]["position"][1] == entities["南/arch/lamp"]["position"][1] == 1.75, "Stale shared data")
+    require(abs(entities["arch/lamp"]["position"][1] - 2.24) < 1e-5, "Host lamp was overwritten")
+
+
+def edit_map(page, run, game, reports):
+    require(page.locator("#cellGap").inner_text() == "0.1 m", "Wrong box distance")
+    require("3 处" in page.locator("#cellUsage").inner_text(), "Missing shared count")
+    require(page.locator('[data-distance="keepDistance"]').get_attribute("placeholder") == "15", "Wrong keep")
+    require(page.locator('[data-distance="prepareDistance"]').get_attribute("placeholder") == "31", "Wrong prepare")
+    shot(page, reports / "map.png")
+    page.locator("#cellFrame").click()
+    canvas = page.locator("#cellMap").bounding_box()
+    x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
+    drag(page, (x, y), (x - 40, y + 45), modifier="Shift")
+    origin = [float(t.input_value()) for t in page.locator('[data-vector="origin"]').all()]
+    require(origin[0] < -4 and origin[1] == 0 and origin[2] > 0 and all(n.is_integer() for n in origin), origin)
+    require(page.locator("#openCellFile").is_disabled(), "Pending edits could be lost")
+    page.locator("#copyCell").click()
+    require(page.locator("#cellId").input_value() != "北.1", "Copy did not allocate a name")
+    page.locator("#removeCell").click()
+    page.locator("#addCell").click()
+    page.locator("#cellScene").select_option(PIER)
+    require(page.locator("#cellId").input_value() == "栈桥", "Suggested name did not follow the new file")
+    page.locator("#cellScene").select_option(PORT)
+    page.locator("#cellId").fill("南")
+    require(page.locator("#applyCells").is_disabled(), "Duplicate cell was accepted")
+    page.locator("#cellId").fill("候船厅")
+    page.locator("#cellScene").select_option(PIER)
+    page.locator("#cellScene").select_option(PORT)
+    require(page.locator("#cellId").input_value() == "候船厅", "Changing a source rewrote a manual ID")
+    page.locator('[aria-label="局部中心 Y"]').fill("18")
+    page.locator('[aria-label="完整尺寸 Z"]').fill("-1")
+    require(page.locator("#applyCells").is_disabled(), "Negative extent was accepted")
+    page.locator('[aria-label="完整尺寸 Z"]').fill("4")
+    require(page.locator("#cellGap").inner_text() == "15.76 m", "Distance ignored height")
+    page.locator('[data-distance="keepDistance"]').fill("4")
+    require(page.locator("#applyCells").is_disabled(), "Invalid hysteresis accepted")
+    page.locator('[data-distance="keepDistance"]').fill("")
+    page.locator("#cellFit").click()
+    shot(page, reports / "bounds.png")
+    page.locator("#applyCells").click()
+    page.wait_for_selector("#modal", state="hidden")
+    now = inspect(run)
+    require(now["runtime"]["partition"]["total"] == 4, "Preview did not load the draft")
+    require("候船厅" not in now["runtime"]["partition"]["active"], "Vertical offset was ignored")
+    require(len(now["changes"]) == 1 and now["changes"][0]["path"] == "/partition", "Expected one edit")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Undo did not restore the original partition")
+    redo = command(page, run, "redo")
+    page.keyboard.press("Control+s")
+    page.wait_for_selector(".cell-review")
+    review = page.locator(".cell-review").inner_text()
+    require("候船厅" in review and "北.1" in review and "远" not in review, "Review includes unchanged cells")
+    shot(page, reports / "save.png")
+
+    def publishes_preview(request):
+        if not request.url.endswith("/sync"):
+            return False
+        data = request.post_data_json
+        return "metrics" not in data and data.get("runtime", {}).get("content") == redo["content"]
+
+    with page.expect_request(publishes_preview):
+        press(page, "confirmSave")
+    page.wait_for_selector("#modal", state="hidden")
+    saved = read_object(game.path / MAIN)["partition"]
+    require(saved["cells"][0]["origin"] == origin, "Saved another field")
+    require(
+        saved["cells"][-1] == {"id": "候船厅", "scene": PORT, "center": [0, 18, 0], "size": [0, 0, 4]},
+        saved["cells"][-1],
+    )
+    require(set(saved) == {"cells", "loadDistance", "follow"}, "Inherited defaults became literals")
+
+
+def large_world(page, run, game, reports):
+    """Hot-reload thousands of cells without creating thousands of widgets."""
+    file = game.path / MAIN
+    scene = read_object(file)
+    cells = scene["partition"]["cells"]
+    for i in range(len(cells), 4096):
+        cells.append(
+            {"id": f"远桥.{i}", "scene": PIER, "origin": [24 * (i % 64), 0, 32 + 24 * (i // 64)], "size": [8, 3, 5]}
+        )
+    write_json(file, scene)
+    plan = run.op("resources.scan")
+    command(page, run, "resources.reload", {"target": plan["target"], "resetHistory": True})
+    page.locator("#partitionChooser").click()
+    page.wait_for_selector("#cellMap")
+    require("4096" in page.locator("#cellStatus").inner_text(), "Outdated streaming graph")
+    require(page.locator(".cell-row").count() == 50, "List rendered every entry")
+    page.locator("#nextCells").click()
+    require(page.locator(".cell-row").first.get_attribute("data-cell-index") == "50", "Broken paging")
+    shot(page, reports / "world.png")
+    page.locator("#cellSearch").fill("远桥.4095")
+    page.locator(".cell-row").click()
+    require(page.locator("#cellId").input_value() == "远桥.4095", "Search changed the wrong cell")
+    page.locator('[aria-label="世界偏移 Y"]').fill("5")
+    page.locator("#applyCells").click()
+    page.wait_for_selector("#modal", state="hidden", timeout=30000)
+    page.keyboard.press("Control+s")
+    page.wait_for_selector(".cell-review")
+    review = page.locator(".cell-review").inner_text()
+    require(len(review) < 128 and "远桥.4095" in review, "The entire world appeared in a one-cell review")
+    press(page, "confirmSave")
+    page.wait_for_selector("#modal", state="hidden", timeout=30000)
+    cells[-1]["origin"][1] = 5
+    require(read_object(file) == scene, "Writeback changed an unrelated cell")
+
+
+def exercise(page, run, game, reports):
+    runtime = inspect(run)["runtime"]
+    require(set(runtime["partition"]["active"]) == {"北.1", "南"}, "Expected two active piers")
+    original = {name: (game.path / name).read_bytes() for name in (MAIN, PORT, TIMBER)}
+    shot(page, reports / "harbour.png")
+    source_roundtrip(page, run, game, reports)
+    require(original[MAIN] == (game.path / MAIN).read_bytes(), "Writing a child changed its host")
+    child = (game.path / PIER).read_bytes()
+    edit_map(page, run, game, reports)
+    large_world(page, run, game, reports)
+    require(child == (game.path / PIER).read_bytes(), "Editing bounds changed a shared scene")
+    require(all(original[k] == (game.path / k).read_bytes() for k in (PORT, TIMBER)), "External source changed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--target", choices=("windows", "web"), default="windows")
+    args = parser.parse_args()
+    args.work.mkdir(parents=True)
+    args.reports.mkdir(parents=True)
+    game = fixture(args.work)
+    home = args.work / "home"
+    home.mkdir()
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
+    with server(game.path, home, use_build=True, build_dir=build, target=args.target) as run, browser() as web:
+        page, errors = page_for(web, run)
+        try:
+            exercise(page, run, game, args.reports)
+        except Exception:
+            shot(page, args.reports / "failure.png")
+            print(errors)
+            raise
+        require(not errors, errors)
+        page.close()
+    print("Studio partition map, scoped source editing and shared instances passed")
+
+
+if __name__ == "__main__":
+    main()
