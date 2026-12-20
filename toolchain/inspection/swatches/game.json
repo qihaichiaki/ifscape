@@ -1,0 +1,8 @@
+{
+  "id": "ifscape_swatch",
+  "title": "Ifscape",
+  "width": 512,
+  "height": 512,
+  "scene": "scenes/studio.json",
+  "script": "assets/scripts/inspect.lua"
+}

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>材质检视 · 若境</title>
+<style>
+:root{color-scheme:dark;font:14px/1.55 "Segoe UI Variable","Microsoft YaHei UI",sans-serif;color:#f1f4f3;background:#12151b;--soft:#a5afc0;--line:#333943;--jade:#7fe0ca;--pin:#efbe7e;--stage:#1b202a;--size:166px}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:6px;background:#232832;padding:6px 11px;transition:background .14s}
+button:hover{background:#303946}button[aria-pressed=true]{background:#1d403c;color:var(--jade);border-color:#4a9589}
+:focus-visible{outline:2px solid var(--jade);outline-offset:3px}
+a{color:var(--soft);text-decoration:none}a:hover{color:var(--jade)}
+small,.soft{color:var(--soft)}[hidden]{display:none!important}
+header,.actions,.row,.tabs,.split,.facts{display:flex;align-items:center;gap:10px}
+header{border-bottom:1px solid var(--line);padding:16px 3vw;background:#171a21;flex-wrap:wrap}
+header svg{width:30px}h1{font-weight:550;letter-spacing:.06em;font-size:18px}
+.brand{color:var(--jade);font-size:15px;font-weight:600;letter-spacing:.1em;margin-right:8px}
+.divider{height:16px;width:1px;background:var(--line);margin-right:6px}
+.versions{margin-left:auto;display:flex;align-items:center;gap:16px;font-size:12px;color:var(--soft)}
+.dot{width:7px;height:7px;border-radius:10px;background:var(--jade);display:inline-block;vertical-align:1px;margin-right:6px}
+main{display:grid;max-width:1840px;grid-template-columns:minmax(0,1fr) clamp(338px,29vw,472px);gap:2.2vw;margin:auto;padding:24px 3vw 40px}
+main>section{min-width:0}
+.actions{justify-content:space-between;margin-bottom:20px;flex-wrap:wrap}
+.tabs{display:inline-flex;gap:1px;background:#0e1116;padding:3px;border-radius:8px}
+.tabs button{border-color:transparent;background:none;padding:5px 13px}
+.tabs button[aria-pressed=true]{background:#2b3640;color:#e8fffa;box-shadow:0 1px 4px #0005}
+input[type=search]{background:#101218;border:1px solid var(--line);border-radius:6px;max-width:166px;min-width:60px;padding:6px 9px}
+#library{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(var(--size),100%),1fr))}
+.card{text-align:left;border-radius:10px;min-width:0;padding:0;overflow:hidden;background:#1c2029;position:relative;isolation:isolate}
+.card:hover{border-color:#748296}.card[aria-current=true]{border-color:var(--jade);box-shadow:0 0 0 1px var(--jade)}
+.card[data-pin=true] .index{color:var(--pin)}
+.index{position:absolute;top:8px;left:10px;font:11px/1.5 Consolas,monospace;letter-spacing:.04em;color:var(--soft);text-shadow:0 1px 4px black;z-index:1}
+.sample{display:block;aspect-ratio:1;background-size:var(--scale);background-image:var(--image);background-position:var(--pos);background-repeat:no-repeat}
+.caption{display:block;font-size:13px;background:#1c2029;border-top:1px solid #2a313c;padding:11px 13px;line-height:1.7}
+.card[aria-current=true] .caption{background:#203634;color:var(--jade)}
+.caption strong{font-weight:550;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.caption small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mark{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--color);margin-right:8px;border:1px solid #ffffff38;vertical-align:1px}
+aside{min-width:0;position:sticky;top:14px;align-self:start;padding:17px 20px 20px;border:1px solid var(--line);border-radius:12px;background:#191d25}
+h2{font-size:17px;font-weight:550;overflow-wrap:anywhere}.row{justify-content:space-between}
+.row button{flex-shrink:0;font-size:13px}
+#pin[aria-pressed=true]{border-color:#966638;color:var(--pin);background:#483828}
+#location{display:block;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace;margin:5px 0 12px}
+#focus{position:relative;border-radius:7px;overflow:hidden;width:min(100%,43vh);margin:0 auto 12px;background:var(--stage)}
+canvas{display:block;width:100%;height:auto}
+#cut{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:ew-resize}
+#focus:focus-within{outline:2px solid var(--pin)}
+.split{justify-content:center;margin:4px auto 8px;gap:4px}
+.split button{font-size:12px;padding:5px 11px}
+.facts{font:12px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--soft);flex-wrap:wrap;justify-content:space-between;margin:12px 0}
+#stats{font-variant-numeric:tabular-nums;color:#d4dce5}
+#message{padding:10px 15px;border-left:3px solid var(--pin);background:#2a2524;margin-bottom:14px}
+#pairs{display:grid;grid-template-columns:minmax(75px,.85fr) minmax(0,1fr);align-items:baseline;font-size:13px;font-variant-numeric:tabular-nums}
+#pairs.compare{grid-template-columns:minmax(75px,.9fr) repeat(2,minmax(0,1fr))}
+#pairs>span{padding:7px 0 6px;border-top:1px solid var(--line);align-self:stretch}
+#pairs .k{color:var(--soft)}#pairs .v{text-align:right;word-break:break-all}#pairs .diff{color:var(--jade)}#pairs .prior{color:var(--pin)}
+.notes{font-size:12px;color:var(--soft);margin:18px 0}
+#copybox{width:100%;height:130px;margin-top:10px}
+footer{border-top:1px solid var(--line);padding-top:14px;margin-top:18px;display:flex;gap:14px;font-size:12px;flex-wrap:wrap}
+@media(min-width:1480px){:root{--size:208px}}
+@media(max-width:850px){main{grid-template-columns:1fr;padding:16px 4vw;gap:22px}aside{position:static;grid-row:1}.card .caption{padding:7px 9px}:root{--size:133px}#focus{width:min(300px,34vh)}.versions{margin:0}.notes{display:none}}
+</style>
+<header>
+<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#66b4b4" d="M2 27 16 3l3 6L9 27Z"/><path fill="#7fe0ca" d="m12 22 7-12 4 7-4 7-3-5Z"/><path fill="#eab377" d="m20 23 4-6 10 16-9-2Z"/></svg>
+<span class="brand">若境</span><span class="divider"></span><h1>材质检视</h1>
+<div class="versions"><span id="project"></span><span><i class="dot"></i><span id="device"></span></span><span id="size"></span></div>
+</header>
+<main>
+<section>
+<div class="actions"><div class="tabs"><button id="sphere">样球</button><button id="tile">倒角板</button></div>
+<div class="row"><small id="count"></small><input type="search" id="filter" placeholder="搜索材质或贴图" aria-label="搜索"></div></div>
+<div id="message" hidden></div><div id="library"></div>
+<div class="notes">方向键选材质　·　空格切换形状　·　B 固定参照　·　Esc 清除对照</div>
+<footer><a href="palette.json">参数与来源 ↗</a><a href="sphere.png">样球原图 ↗</a><a href="tile.png">平板原图 ↗</a></footer>
+</section>
+<aside>
+<div class="row"><h2 id="title"></h2><button id="pin">固定参照</button></div>
+<small id="location"></small>
+<div id="focus"><canvas id="result"></canvas><input id="cut" aria-label="拖动分界" type="range" min="0" max="100" value="50" hidden></div>
+<div class="split" id="modes" hidden><button id="wipe">滑动对照</button><button id="delta">色差 × 4</button></div>
+<div id="stats"></div>
+<div class="facts"><span id="subtitle"></span><button id="copy">复制参数</button></div>
+<textarea id="copybox" aria-label="材质参数" readonly hidden></textarea>
+<div id="pairs"></div>
+</aside>
+</main>
+<script type="application/json" id="palette">__SWATCH_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($("palette").textContent);
+const {samples,columns,rows,size:n}=data, total=samples.length;
+const main=$("result"),ctx=main.getContext("2d",{willReadFrequently:true});
+main.width=main.height=n;
+const pictures={};
+const tags={roughness:"粗糙度",metallic:"金属度",color:"表面色",clearcoat:"清漆",clearcoatRoughness:"清漆粗糙",clearcoatNormalScale:"清漆法线比例",anisotropy:"拉丝强度",anisotropyRotation:"拉丝方向",ior:"折射率",albedo:"底色贴图",orm:"ORM 贴图",occlusion:"遮蔽",normal:"法线",normalScale:"法线比例",emission:"发光",emissionMap:"发光贴图",anisotropyMap:"拉丝贴图",clearcoatMap:"清漆贴图",clearcoatNormal:"清漆法线",clearcoatRoughnessMap:"清漆粗糙贴图",uvScale:"UV 缩放",uvOffset:"UV 偏移",scroll:"滚动",sway:"风摆",pin:"固定根部",mirror:"实时反射",transmission:"透光"};
+const label=(id,v)=>$(id).textContent=v;
+const val=(k,v)=>v===undefined?"—":k==="anisotropyRotation"?(v*180/Math.PI).toFixed(1)+"°":Array.isArray(v)?v.join(" · "):String(v);
+const pad=i=>String(i+1).padStart(2,"0");
+const title=i=>samples[i].name.split("/").pop().replace(/\.material\.json$/,"");
+function props(i){
+ const row=samples[i], m=row.settings, override=Object.keys(row.override)[0];
+ if(override)return (tags[override]||override)+"  "+val(override,m[override]);
+ return [["金属",m.metallic],["粗糙",m.roughness]].filter(pair=>pair[1]!==undefined).map(([name,v])=>name+" "+v).join("   ·   ")||"模型参数";
+}
+function el(name,cls,value){
+ const t=document.createElement(name);t.className=cls;
+ if(value!==undefined)t.textContent=value;
+ return t;
+}
+let active=0,pin=-1,shape="sphere",mode="wipe",visible=[];
+const compare=()=>pin>=0&&pin!==active;
+const press=(id,on)=>$(id).setAttribute("aria-pressed",String(on));
+const gallery=$("library");
+gallery.style.setProperty("--scale",columns*100+"% "+rows*100+"%");
+label("project",data.project||"参考材质");
+label("device",data.device.backend);
+label("size",n+" px  ·  "+data.angle+"°");
+if(data.device.path!=="d3d12"){
+ label("message","当前渲染路径只显示基础材质，清漆、拉丝和折射率等扩展未参与着色。");
+ $("message").hidden=false;
+}
+const cards=samples.map((item,i)=>{
+ const b=el("button","card");
+ const x=columns===1?0:(i%columns)*100/(columns-1);
+ const y=rows===1?0:Math.floor(i/columns)*100/(rows-1);
+ const tile=el("span","sample");
+ tile.style.setProperty("--pos",x+"% "+y+"%");
+ const caption=el("span","caption"), name=el("strong","",title(i)), color=item.settings.color;
+ if(typeof color==="string"){
+   const chip=el("i","mark");chip.style.setProperty("--color","#"+color.replace(/^#/,""));name.prepend(chip);
+ }
+ caption.append(name,el("small","",props(i)));
+ b.append(el("span","index",pad(i)),tile,caption);
+ b.onclick=()=>select(i);
+ b.title=item.name+" · "+props(i);
+ gallery.append(b);return b;
+});
+function search(){
+ const q=$("filter").value.toLowerCase().trim();
+ visible=[];
+ cards.forEach((b,i)=>{
+  b.hidden=!JSON.stringify(samples[i]).toLowerCase().includes(q);
+  if(!b.hidden)visible.push(i);
+ });
+ if(visible.length&&!visible.includes(active))select(visible[0]);
+ label("count",visible.length+" / "+total);
+}
+function paint(i){
+ ctx.drawImage(pictures[shape],(i%columns)*n,Math.floor(i/columns)*n,n,n,0,0,n,n);
+}
+let actual,prior,heat;
+function draw(){
+ if(!actual)return;
+ const both=compare();
+ $("cut").hidden=!both||mode!=="wipe";
+ $("modes").hidden=!both;
+ press("wipe",mode==="wipe");press("delta",mode==="delta");
+ if(!both)return ctx.putImageData(actual,0,0);
+ if(mode==="delta")return ctx.putImageData(heat,0,0);
+ const x=Math.round(n*Number($("cut").value)/100);
+ ctx.putImageData(actual,0,0);
+ ctx.putImageData(prior,0,0,0,0,x,n);
+ if(x>0&&x<n){ctx.fillStyle="#efbe7e";ctx.fillRect(x,0,Math.max(1,n/320),n);}
+}
+function measure(){
+ label("stats","");
+ paint(active);actual=ctx.getImageData(0,0,n,n);
+ if(compare()){
+   paint(pin);prior=ctx.getImageData(0,0,n,n);
+   heat=ctx.createImageData(n,n);
+   let changed=0,sum=0,peak=0;
+   for(let k=0;k<actual.data.length;k+=4){
+     let m=0;
+     for(let j=k;j<k+3;j++){
+       const d=Math.abs(actual.data[j]-prior.data[j]);
+       sum+=d;m=Math.max(m,d);heat.data[j]=Math.min(255,4*d);
+     }
+     heat.data[k+3]=255;peak=Math.max(m,peak);if(m>2)changed++;
+   }
+   label("stats","平均差 "+(sum/(n*n*3)).toFixed(2)+" / 255　峰值 "+peak+"　变化 "+(100*changed/(n*n)).toFixed(1)+"%");
+   $("stats").title="整格最终 RGB 的平均绝对差。变化比例按任意通道相差超过 2 色阶计算。";
+ }else if(pin===active) label("stats","已锁定参照，请选择另一块材质。");
+ draw();
+}
+function select(i){
+ active=i;
+ const both=compare(), s=samples[i], curr=s.settings, ref=both?samples[pin].settings:{};
+ cards.forEach((b,k)=>{
+    b.setAttribute("aria-current",String(k===i));b.dataset.pin=String(k===pin);
+    b.firstElementChild.textContent=k===pin?"◆ "+pad(k):pad(k);
+ });
+ label("title",pad(i)+"　"+title(i));
+ label("location",both?"←  "+pad(pin)+"  "+title(pin)+"   /   "+pad(i)+"  "+title(i)+"  →":s.name);
+ $("location").title=s.name;
+ press("pin",pin>=0);label("pin",pin<0?"固定参照":"取消参照");
+ $("copybox").hidden=true;label("copy","复制参数");
+ label("subtitle",both?"左侧参照 · 右侧当前":"材质设置");
+ const rows=$("pairs");rows.replaceChildren();rows.classList.toggle("compare",both);
+ for(const key of new Set([...Object.keys(curr),...Object.keys(ref)])){
+    const field=el("span","k",tags[key]||key);field.title=key;rows.append(field);
+    const dirty=both&&JSON.stringify(curr[key])!==JSON.stringify(ref[key]);
+    if(both)rows.append(el("span","v"+(dirty?" prior":""),val(key,ref[key])));
+    rows.append(el("span","v"+(dirty?" diff":""),val(key,curr[key])));
+ }
+ measure();
+}
+function choose(s){
+ shape=s;press("sphere",s==="sphere");press("tile",s==="tile");
+ gallery.style.setProperty("--image","url("+pictures[s].src+")");
+ select(active);
+}
+$("filter").oninput=search;
+$("sphere").onclick=()=>choose("sphere");
+$("tile").onclick=()=>choose("tile");
+$("wipe").onclick=()=>{mode="wipe";draw()};
+$("delta").onclick=()=>{mode="delta";draw()};
+$("cut").oninput=draw;
+$("pin").onclick=()=>{pin=pin<0?active:-1;select(active)};
+$("copy").onclick=async()=>{
+ const json=JSON.stringify(samples[active].settings,null,2);
+ try{await navigator.clipboard.writeText(json);label("copy","已复制")}
+ catch{const box=$("copybox");box.hidden=false;box.value=json;box.select()}
+};
+document.addEventListener("keydown",e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches("input,textarea"))return;
+ if(e.key==="Escape"){pin=-1;select(active);return}
+ if(e.key.toLowerCase()==="b")return $("pin").click();
+ if(e.key===" "){e.preventDefault();choose(shape==="sphere"?"tile":"sphere");return}
+ if(!visible.length)return;
+ const count=getComputedStyle(gallery).gridTemplateColumns.split(" ").length;
+ const d={ArrowRight:1,ArrowLeft:-1,ArrowDown:count,ArrowUp:-count}[e.key];
+ if(d){e.preventDefault();select(visible[Math.min(visible.length-1,Math.max(0,visible.indexOf(active)+d))]);cards[active].focus({preventScroll:true});cards[active].scrollIntoView({block:"nearest"});}
+});
+for(const s of ["sphere","tile"]){
+ const im=pictures[s]=new Image();
+ im.src="data:image/png;base64,"+data.png[s];
+}
+Promise.all(Object.values(pictures).map(im=>im.decode())).then(()=>{choose("sphere");search()});
+</script>
+</html>
