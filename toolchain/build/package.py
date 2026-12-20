@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import os
 from pathlib import Path
 import shutil
@@ -172,19 +174,86 @@ def _ms(start):
     return round((time.perf_counter() - start) * 1000, 2)
 
 
+_BLOCK = 256 * 1024
+_IN_MEMORY = 8 * 1024 * 1024
+
+
+def _blocks(stream, name, expected):
+    digest = hashlib.sha256()
+    size = 0
+    while block := stream.read(_BLOCK):
+        size += len(block)
+        if size > expected["bytes"]:
+            break
+        digest.update(block)
+        yield block
+    if size != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
+        raise Problem("stale_build", f"File changed while creating the archive: {name}")
+
+
+def _deflate(name, path, expected):
+    # Match ZipFile.open()'s stream, including input block boundaries.
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    data = io.BytesIO()
+    crc = 0
+    with path.open("rb") as stream:
+        for block in _blocks(stream, name, expected):
+            crc = zlib.crc32(block, crc)
+            data.write(compressor.compress(block))
+    data.write(compressor.flush())
+    return data.getvalue(), crc
+
+
+def _compressed_member(release, output, entry, data, crc):
+    # ZipFile has no precompressed input mode. Let it place the bytes, then
+    # update its central-directory record and regenerate the same-size local
+    # header with ZipInfo. Only bounded, non-ZIP64 members take this path.
+    size = entry.file_size
+    release.writestr(entry, data, compress_type=zipfile.ZIP_STORED)
+    info = release.getinfo(entry.filename)
+    info.compress_type, info.file_size, info.CRC = zipfile.ZIP_DEFLATED, size, crc
+    header = info.FileHeader()
+    end = output.tell()
+    if info.header_offset + len(header) + len(data) != end:
+        raise Problem("invalid_archive", f"Unexpected local header for {entry.filename}")
+    output.seek(info.header_offset)
+    output.write(header)
+    output.seek(end)
+
+
 def _archive(source: Path, archive: Path, files: dict, direct: dict) -> dict:
     started = time.perf_counter()
     stored = 0
     stored_bytes = 0
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as release:
+
+    def path_for(name):
+        return direct[name][0] if name in direct else source / name
+
+    work = {
+        name: item["bytes"]
+        for name, item in files.items()
+        if 64 * 1024 <= item["bytes"] <= _IN_MEMORY and path_for(name).suffix.lower() not in _COMPRESSED_MEDIA
+    }
+    if sum(work.values()) - max(work.values(), default=0) < 1024 * 1024:
+        work.clear()
+    # Two workers and a bounded queue. zipfile keeps ownership of ordering,
+    # directory offsets and ZIP64, including streams larger than the RAM budget.
+    with (
+        archive.open("w+b") as output,
+        zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as release,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        pending = pool.map(lambda name: _deflate(name, path_for(name), files[name]), work, buffersize=2)
         for name, expected in files.items():
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.file_size = expected["bytes"]
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
-            path = direct[name][0] if name in direct else source / name
-            digest = hashlib.sha256()
+            if name in work:
+                _compressed_member(release, output, entry, *next(pending))
+                continue
+            path = path_for(name)
             with path.open("rb") as stream:
                 # Avoid spending a full Deflate pass on already compressed
                 # textures and audio. Leave small icons and compressible data alone.
@@ -196,18 +265,22 @@ def _archive(source: Path, archive: Path, files: dict, direct: dict) -> dict:
                         stored_bytes += entry.file_size
                     stream.seek(0)
                 with release.open(entry, "w") as member:
-                    while block := stream.read(256 * 1024):
-                        digest.update(block)
+                    for block in _blocks(stream, name, expected):
                         member.write(block)
-            if entry.file_size != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
-                raise Problem("stale_build", f"File changed while creating the archive: {name}")
     written = _ms(started)
     started = time.perf_counter()
     with zipfile.ZipFile(archive) as release:
         bad = release.testzip()
         if bad is not None:
             raise Problem("invalid_archive", f"CRC check failed for {bad}")
-    return {"zipMs": written, "crcMs": _ms(started), "storedFiles": stored, "storedBytes": stored_bytes}
+    return {
+        "zipMs": written,
+        "crcMs": _ms(started),
+        "storedFiles": stored,
+        "storedBytes": stored_bytes,
+        "parallelFiles": len(work),
+        "parallelBytes": sum(work.values()),
+    }
 
 
 def _payload(project, platform, binary, profile):

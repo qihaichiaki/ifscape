@@ -36,7 +36,7 @@ class DistributionTests(unittest.TestCase):
 
         for name in ("game.js", "game.wasm", "game.data"):
             (self.binary / name).write_bytes(name.encode())
-        self.versions = {"engine": "test"}
+        self.versions = {"engine": "test", "resources": {}}
         stub = patch.object(identity, "identify", return_value=self.versions)
         stub.start()
         self.addCleanup(stub.stop)
@@ -448,6 +448,61 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(archive.getinfo(name).compress_type, zipfile.ZIP_DEFLATED)
         again = publish("images", "windows", self.binary, self.output, "media")
         self.assertEqual(again["sha256"], first["sha256"])
+
+    def test_bounded_deflate_matches_streaming_including_utf8_and_zip64_offsets(self):
+        data = random.Random(25).randbytes(640 * 1024)
+        files = {
+            # Incompressible media stays stored. Force ZIP64 offsets in CI
+            # without building a multi-gigabyte package.
+            "a.png": data * 4,
+            "b.glb": data + b"mesh" * 7000,
+            "c.dat": data[::-1],
+            "街景.glb": data * 3,
+            "镜子.bin": data * 2,
+        }
+        for name, raw in files.items():
+            (self.binary / name).write_bytes(raw)
+
+        def build(dest, limit, *, zip_only=False):
+            with patch("toolchain.build.package._IN_MEMORY", limit), patch("zipfile.ZIP64_LIMIT", 2 * 1024 * 1024):
+                return publish("city", "windows", self.binary, dest, "测试", zip_only=zip_only)
+
+        expected = build(self.output, 0)
+        actual = build(self.temp / "快速", 1536 * 1024, zip_only=True)
+        self.assertEqual(expected["work"]["parallelFiles"], 0)
+        self.assertEqual(actual["work"]["parallelFiles"], 3)
+        self.assertEqual(actual["work"]["parallelBytes"], sum(len(files[n]) for n in ("b.glb", "c.dat", "镜子.bin")))
+        self.assertEqual(actual["sha256"], expected["sha256"])
+        with zipfile.ZipFile(actual["archive"]) as archive:
+            for name, raw in files.items():
+                self.assertEqual(archive.read(name), raw)
+            self.assertGreater(archive.getinfo("镜子.bin").header_offset, 2 * 1024 * 1024)
+
+    def test_a_changed_worker_input_does_not_replace_the_previous_release(self):
+        from toolchain.build.package import _deflate
+
+        data = b"mesh" * (256 * 1024)
+        for name in ("a.glb", "b.glb"):
+            (self.binary / name).write_bytes(data)
+
+        def export():
+            return publish("scene", "windows", self.binary, self.output, "scene", zip_only=True)
+
+        previous = export()
+        old_receipt = Path(previous["manifest"]).read_bytes()
+        for replacement in (b"x" * len(data), data + b"!", data[:-1]):
+
+            def changed(name, path, expected):
+                if name == "b.glb":
+                    path.write_bytes(replacement)
+                return _deflate(name, path, expected)
+
+            (self.binary / "b.glb").write_bytes(data)
+            with patch("toolchain.build.package._deflate", changed), self.assertRaises(Problem) as caught:
+                export()
+            self.assertEqual(caught.exception.code, "stale_build")
+            self.assertEqual(previous["sha256"], sha256(Path(previous["archive"])))
+            self.assertEqual(old_receipt, Path(previous["manifest"]).read_bytes())
 
     def test_change_after_inventory_cannot_replace_a_valid_player(self):
         from toolchain.build.package import _archive
