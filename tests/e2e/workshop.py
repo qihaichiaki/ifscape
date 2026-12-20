@@ -360,6 +360,14 @@ def exercise(kit, work, desktop):
     packages = [check_zip(path, "windows", "release", folder, shaders) for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
     require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
+    require(
+        files[0].with_suffix(".manifest.json").read_bytes() == files[1].with_suffix(".manifest.json").read_bytes(),
+        "ZIP-only delivery changed the manifest",
+    )
+    direct = cli("package", folder, "-p", "windows", "--no-build", "--zip-only", "--dest", work / "cli")
+    require(direct["zipOnly"] and direct["directory"] is None, "Unexpected loose player")
+    require(direct["work"]["copyMs"] == 0 and direct["sha256"] == packages[0]["sha256"], "Different CLI delivery")
+    packages.append(check_zip(Path(direct["archive"]), "windows", "release", folder, shaders))
     from tests.e2e.desktop_hub import launch_window
 
     release = work / "玩家 副本"

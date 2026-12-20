@@ -105,6 +105,9 @@ def parser():
             continue
         if name == "package":
             sub.add_argument("--dest", default=None, help="parent directory for local releases")
+            sub.add_argument(
+                "--zip-only", action="store_true", help="write the ZIP and manifest without an expanded copy"
+            )
             continue
         if name == "timing":
             sub.add_argument("--script", required=True, help="replay to take inputs from, or - for stdin")

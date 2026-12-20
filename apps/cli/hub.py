@@ -52,6 +52,7 @@ def register(command):
     export.add_argument("project", help="trusted game folder, game.json or ID")
     export.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
     export.add_argument("--dest", help="parent directory, defaults to the configured dist folder")
+    export.add_argument("--zip-only", action="store_true", help="write the ZIP and manifest without an expanded copy")
     export.add_argument("--dev", action="store_true", help="enable playtest feedback with session-only saves")
     export.add_argument("--jobs", "-j", type=int)
     export.add_argument("--preview", action="store_true", help="show project and output settings without building")
