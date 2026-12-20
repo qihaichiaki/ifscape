@@ -122,10 +122,14 @@ public:
 #endif
 #endif
     Json stats() const override {
-        Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
-                {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},
-                {"textures",textures_.count()},{"textureBytesEstimate",textures_.bytes()},
-                {"objects",liveObjects},{"glyphs",canvas_.glyphCount()}};
+        Json result = {{"renderer", reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
+                       {"version", reinterpret_cast<const char*>(glGetString(GL_VERSION))},
+                       {"textures", textures_.count()},
+                       {"textureBytesEstimate", textures_.bytes()},
+                       {"textureAliases", textures_.aliases()},
+                       {"textureBytesSaved", textures_.sharedBytes()},
+                       {"objects", liveObjects},
+                       {"glyphs", canvas_.glyphCount()}};
 #ifdef __EMSCRIPTEN__
         result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
 #else
