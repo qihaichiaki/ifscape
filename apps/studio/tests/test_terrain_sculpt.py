@@ -1,0 +1,179 @@
+"""Cross-tile authoring is deterministic, additive, and rooted in this project."""
+
+from unittest import TestCase
+from unittest.mock import patch
+
+from apps.studio.session import Session
+from apps.studio import terrain_tiles
+from apps.studio.tests.environment import studio_home
+from apps.studio.tests.terrain_fixture import fixture, HEIGHT, MAIN, RECIPE
+from toolchain.assets import terrain
+from toolchain.projects.project import Problem, read_object, write_json
+
+
+HILL = dict(tool="raise", amount=1.5, radius=4, points=[[0, 0]])
+SNOW = dict(tool="paint", layer="峰顶", radius=2, points=[[-2, 0], [2, 0]])
+
+
+class TerrainSculpt(TestCase):
+    def setUp(self):
+        self.project = fixture(studio_home(self))
+        self.root = self.project.path
+        self.value = read_object(self.root / RECIPE)
+
+    def load(self, partition=False, legacy=False):
+        if partition:
+            self.value["partition"] = dict(loadDistance=90)
+            write_json(self.root / RECIPE, self.value)
+        plan = terrain.plan(self.project, RECIPE, self.value, scene=MAIN, out="scenes/ridge")
+        terrain.publish(plan)
+        if legacy:
+            (self.root / terrain.origin_file(plan.out)).unlink()
+        self.s = Session(self.project)
+        self.s.open_scene(dict(scene="scenes/ridge/main.json"))
+
+    def op(self, op="sculpt", **args):
+        s = self.s
+        return s.request(
+            dict(v=1, session=s.id, copy=s.project.copy_id, base=s.revision, op="terrain." + op, args=args)
+        )
+
+    def changed(self, **params):
+        with self.assertRaises(Problem) as caught:
+            self.op("derive", **params)
+        self.assertIn(caught.exception.code, ("source_conflict", "stale_preview", "exists"))
+
+    def test_determinism_undo_and_alternative_paths(self):
+        self.load()
+        original = self.op(keep=True, samples=[[0, 0]])
+        draft = original["draft"]
+        grid = self.s.terrain_draft.grid
+        before = [
+            v.copy() for v in (grid.surface.height, grid.surface.normal, grid.surface.weights, grid.surface.paint)
+        ]
+
+        def trial(*rows):
+            return self.op(draft=draft, strokes=list(rows), samples=[[0, 0]])
+
+        initial = original["samples"][0]["position"][1]
+        work = trial(HILL, SNOW)
+        self.assertEqual(len(work["dirty"]), 4)
+        self.assertAlmostEqual(work["samples"][0]["position"][1], initial + 1.5, places=3)
+        self.assertEqual(work["samples"][0]["layers"], [0, 0, 0, 1])
+        paint = grid.surface.paint.copy()
+        trial(HILL, dict(SNOW, points=[[-2, 0], [0, 0], [1, 0], [2, 0]]))
+        self.assertTrue((grid.surface.paint == paint).all())
+        erase = dict(tool="erase", radius=3, points=[[0, 0]])
+        restored = trial(HILL, SNOW, erase)
+        self.assertEqual(restored["samples"], trial(HILL)["samples"])
+        flat = dict(tool="flatten", height=4, radius=2, points=[[0, 0]])
+        self.assertAlmostEqual(trial(flat)["samples"][0]["position"][1], 4, places=3)
+        trial(flat, dict(tool="smooth", radius=4, points=[[0, 0]]), dict(HILL, tool="lower"))
+        self.assertEqual(trial(HILL, SNOW)["ticket"], work["ticket"])
+        for args in (
+            dict(HILL, points=[[65, 0]]),
+            dict(HILL, points=[[0, 0]] * 8193),
+            dict(HILL, layer="岩壁"),
+            dict(SNOW, layer="无"),
+            dict(SNOW, strength=1.2),
+            dict(flat, height=19),
+        ):
+            with self.assertRaises(Problem):
+                trial(args)
+        self.assertEqual(self.s.terrain_draft.ticket, work["ticket"])
+        cleared = trial()
+        self.assertEqual(cleared["authored"], 0)
+        self.assertFalse(cleared["dirty"])
+        for old, new in zip(
+            before, (grid.surface.height, grid.surface.normal, grid.surface.weights, grid.surface.paint)
+        ):
+            self.assertTrue((old == new).all())
+        self.assertFalse(self.op("view", release=True, draft="different")["released"])
+        self.assertTrue(self.op("view", release=True, draft=draft)["released"])
+        with self.assertRaises(Problem):
+            trial(HILL)
+
+    def test_incremental_save_matches_fresh_rebuild(self):
+        self.load(partition=True)
+        first = "scenes/ridge/0_0.json"
+        cell = read_object(self.root / first)
+        cell["entities"].append(dict(id="other", position=[0, 1, 0]))
+        write_json(self.root / first, cell)
+        self.s = Session(self.project)
+        strokes = [HILL, SNOW, dict(tool="smooth", radius=2, points=[[0, 0]])]
+        args = dict(strokes=strokes, scene="scenes/ridge/main.json", out="scenes/path")
+        reply = self.op(**args, keep=True, preview=True)
+        self.assertTrue(reply["image"].startswith("data:image/png;base64,"))
+        self.assertEqual(reply["ticket"], self.op(**args)["ticket"])
+        originals = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        with patch("apps.studio.terrain_tiles.tile_geometry", wraps=terrain_tiles.tile_geometry) as make:
+            saved = self.op("derive", **args, draft=reply["draft"], ticket=reply["ticket"])["terrain"]
+            self.assertEqual(make.call_count, 4)
+        self.assertEqual((saved["rebuilt"], saved["reused"]), (4, 4))
+        self.assertTrue(all(p.read_bytes() == old for p, old in originals.items()))
+        self.assertIn("other", str(read_object(self.root / "scenes/path/0_0.json")))
+        self.assertEqual(read_object(self.root / saved["entry"])["entities"][0]["id"], "marker")
+        value = read_object(self.root / saved["recipe"])
+        self.assertEqual(value["paint"], "paint.png")
+        self.assertTrue(value["layers"][1]["relief"].startswith("art/"))
+        plan = terrain.plan(self.project, saved["recipe"], value, scene=MAIN, out="scenes/reference")
+        for name, raw in plan._files():
+            if name.startswith("assets/terrain/reference/"):
+                self.assertEqual((self.root / name.replace("reference", "path")).read_bytes(), raw, name)
+        self.s = Session(self.project)
+        test = self.op(scene=saved["entry"], strokes=[], samples=[[0, 0]])
+        self.assertEqual(test["samples"][0]["layers"], [0, 0, 0, 1])
+        self.assertEqual(test["recipe"], saved["recipe"])
+        self.assertEqual(test["dirty"], [])
+
+    def test_author_override_persists_when_visually_identical(self):
+        self.load()
+        args = dict(strokes=[dict(tool="paint", layer="河床", points=[[0, 0]], radius=0.2)], out="scenes/fixed")
+        trial = self.op(**args)
+        self.assertEqual(trial["authored"], 4)
+        self.assertEqual(trial["dirty"], [])
+        published = self.op("derive", **args, ticket=trial["ticket"])["terrain"]
+        self.assertEqual(published["rebuilt"], 0)
+        self.assertEqual(read_object(self.root / published["recipe"])["paint"], "paint.png")
+
+    def test_legacy_source_proof_and_write_conflicts(self):
+        self.load(legacy=True)
+        with self.assertRaises(Problem) as error:
+            self.op()
+        self.assertEqual(error.exception.code, "need_recipe")
+        args = dict(strokes=[HILL], recipe=RECIPE, out="scenes/path")
+        check = self.op(**args, keep=True)
+        self.assertFalse(check["indexed"])
+        args.update(ticket=check["ticket"], draft=check["draft"])
+        self.changed(**dict(args, strokes=[SNOW]))
+        self.changed(**dict(args, out="scenes/other"))
+        dest = self.root / "art/terrain/path"
+        dest.mkdir()
+        self.changed(**args)
+        dest.rmdir()
+        (self.root / HEIGHT).write_bytes(b"another artist's update")
+        self.changed(**args)
+        self.assertFalse((self.root / "assets/terrain/path").exists())
+
+    def test_copied_receipt_and_layer_paths_are_not_followed(self):
+        self.load()
+        marker = self.root / terrain.origin_file("scenes/ridge")
+        source = read_object(marker)
+        for path in ["art/../other/game.json", str(marker), "art/project:other.json", "art//recipe.json"]:
+            write_json(marker, dict(source, recipe=path))
+            with self.assertRaises(Problem) as error:
+                self.op()
+            self.assertEqual(error.exception.code, "bad_terrain_path")
+        write_json(marker, source)
+        for path in ("../mask.png", "//invalid/asset.png", "D:/invalid.png", "art/../mask.png"):
+            write_json(self.root / RECIPE, dict(self.value, paint=path))
+            with self.assertRaises(Problem) as error:
+                self.op()
+            self.assertEqual(error.exception.code, "bad_terrain")
+        write_json(self.root / RECIPE, self.value)
+        original = self.root / "assets/terrain/ridge/0_0.glb"
+        original.write_bytes(original.read_bytes() + b"x")
+        self.s = Session(self.project)
+        with self.assertRaises(Problem) as error:
+            self.op(scene="scenes/ridge/main.json")
+        self.assertEqual(error.exception.code, "terrain_mismatch")

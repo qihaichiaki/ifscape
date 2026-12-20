@@ -85,13 +85,36 @@ def _ramp(data, spec, where, lo, hi):
     return a * a * (3 - 2 * a)
 
 
+def overlay(mix, height, slope, i, item, mask):
+    path = f"/layers/{i}"
+    strength = np.ones_like(height)
+    if "slope" in item:
+        strength *= _ramp(slope, item["slope"], path + "/slope", 0, 90)
+    if "elevation" in item:
+        strength *= _ramp(height, item["elevation"], path + "/elevation", -100000, 100000)
+    if mask is not None:
+        strength *= mask
+    mix *= 1 - strength[:, :, None]
+    mix[:, :, i - 1] = strength
+
+
+def painted(mix, rgba):
+    # Straight RGBA doubles as a reversible artist layer. A fully transparent
+    # texel always shows the slope/elevation rules, even after later sculpting.
+    if rgba is not None:
+        alpha = rgba[:, :, 3:4].astype("f") / 255
+        mix *= 1 - alpha
+        mix += rgba[:, :, :3] * (alpha / 255)
+    return mix
+
+
 class Landscape:
-    def __init__(self, project, source, recipe):
+    def __init__(self, project, source, recipe, *, editable=False):
         self.rules = policy()
         self.root = project.path
         self.folder = source.parent
         self.inputs = {}
-        fields(recipe, "", "height size origin id tile atlas heightBlend layers lod partition collision category")
+        fields(recipe, "", "height paint size origin id tile atlas heightBlend layers lod partition collision category")
         self.tile = power(recipe.get("tile", 64), "/tile", 8, 128)
         self.atlas = power(recipe.get("atlas", 512), "/atlas", 64, 2048)
         self.height_blend = scalar(recipe.get("heightBlend", 0.25), "/heightBlend", 0, 1)
@@ -123,6 +146,9 @@ class Landscape:
             fail("/size", "terrain samples must be at least 1 mm apart")
         self.step = [dx, dz]
         self.span = [dx * self.tile, dz * self.tile]
+        if editable:
+            self.samples = np.rint(self.height * 65535).astype("<u2")
+            self.rulesets = []
         self.height *= amplitude
         self.height += self.origin[1]
         x, self.qx = lattice(np.linspace(self.origin[0], self.origin[0] + width, self.cols + 1))
@@ -156,18 +182,24 @@ class Landscape:
                 if any(key in item for key in ("mask", "slope", "elevation")):
                     fail(path, "the first layer must cover the entire terrain")
                 continue
-            strength = np.ones_like(self.height)
-            if "slope" in item:
-                strength *= _ramp(slope, item["slope"], path + "/slope", 0, 90)
-            if "elevation" in item:
-                strength *= _ramp(self.height, item["elevation"], path + "/elevation", -100000, 100000)
+            mask = None
             if "mask" in item:
                 mask, _ = self.gray(item["mask"], path + "/mask")
                 if mask.shape != self.height.shape:
                     fail(path + "/mask", "mask and height dimensions must match")
-                strength *= mask
-            mix *= 1 - strength[:, :, None]
-            mix[:, :, i - 1] = strength
+            overlay(mix, self.height, slope, i, item, mask)
+            if editable:
+                self.rulesets.append((item, mask))
+        rgba = None
+        if "paint" in recipe:
+            rgba = self.load(recipe["paint"], "/paint", paint=True)
+            if rgba.shape[:2] != self.height.shape:
+                fail("/paint", "paint and height dimensions must match")
+            if np.any(rgba[:, :, len(layers) - 1 : 3]) or np.any(rgba[:, :, :3].sum(axis=2, dtype=np.uint16) > 255):
+                fail("/paint", "RGB weights must address existing layers and sum to at most 255")
+            painted(mix, rgba)
+        if editable:
+            self.paint = rgba if rgba is not None else np.zeros((*self.height.shape, 4), np.uint8)
         self.coverage = [float(v) for v in mix.mean(axis=(0, 1), dtype=float)[: len(layers) - 1]]
         self.coverage.insert(0, max(0, 1 - sum(self.coverage)))
         self.weights = np.rint(mix * 255).astype("u1")
@@ -185,7 +217,16 @@ class Landscape:
         if "partition" in recipe:
             fields(self.partition, "/partition", "follow loadDistance keepDistance prepareDistance prefetchMiB")
 
-    def load(self, value, where, *, gray=False):
+    def mix(self, region):
+        """Re-evaluate just the texels affected by an edit, using the compiler's rules."""
+        height = self.height[region]
+        slope = np.degrees(np.arccos(np.clip(self.normal[region][:, :, 1], 0, 1)))
+        mix = np.zeros((*height.shape, 3), np.float32)
+        for i, (item, mask) in enumerate(self.rulesets, 1):
+            overlay(mix, height, slope, i, item, None if mask is None else mask[region])
+        return np.rint(painted(mix, self.paint[region]) * 255).astype("u1")
+
+    def load(self, value, where, *, gray=False, paint=False):
         path = input_path(self.rules, self.root, self.folder, value, where)
         if path.stat().st_size > 128 * 1024 * 1024:
             fail(where, "image exceeds 128 MiB")
@@ -196,8 +237,12 @@ class Landscape:
             if self.inputs.setdefault(name, stamp) != stamp:
                 raise Problem("source_conflict", "Terrain source changed during planning.", file=name)
             with Image.open(BytesIO(raw)) as image:
-                if image.format not in ("PNG", "JPEG") or max(image.size) > (4097 if gray else 8192):
+                if image.format not in ("PNG", "JPEG") or max(image.size) > (4097 if gray or paint else 8192):
                     fail(where, "expected a PNG or JPEG within the supported dimensions")
+                if paint:
+                    if image.format != "PNG" or image.mode != "RGBA" or raw[24] != 8:
+                        fail(where, "expected an 8-bit RGBA PNG")
+                    return np.array(image, dtype=np.uint8)
                 if gray:
                     if image.format != "PNG" or image.mode not in ("L", "I;16", "I", "I;16B"):
                         fail(where, "expected a single-channel 8 or 16 bit PNG")

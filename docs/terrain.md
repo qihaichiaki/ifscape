@@ -32,6 +32,7 @@ python ifscape.py validate ../MyGame
 
 - 打开 `scenes/valley/main.json`。未传 `--scene` 时自动建一个观察相机。也可加 `--scene scenes/main.json`，将地块加入已保存场景的副本，保留相机和持久实体。脚本中的硬编码场景名、出生点与目标高度仍需由工程作者调整。
 - 新模型和图集位于 `assets/terrain/valley/`。生成不会变更 `game.json`、输入场景或原图。制作新版本时换一个输出名。测试完成后再切换入口、整理旧派生资源，避免同时打进发行包。
+- 保留 `art/terrain/valley.origin.json`。这份生成回执记录配方位置、输入摘要和各块模型摘要，便于 Studio 从编译场景继续雕刻，原稿不会进入游戏。旧版地形可指定原配方，首次需要校对全部生成数据。
 - 加 `--preview 新文件.png` 可输出俯视参考图。它用各层平均颜色和地形法线显示分布，省去渲染、运行和读档。`--at X Z` 可重复，返回所在块、世界位置、平滑法线、坡度和按配方顺序排列的控制权重。输入摘要、覆盖率、近远总面数和误差上界在摘要里，加 `--full` 可读每一块的数字。
 - 将可复用的地形与特定场景分开。需要海床、雪线和山间道路时，先在配方中定材质分布，再添加[布景实例](instances.md)、水体和局部灯光。山洞、悬挑岩石、桥梁和隧道用独立网格及其[碰撞形状](mesh3d.md)处理。
 
@@ -56,6 +57,37 @@ python ifscape.py validate ../MyGame
 | `slope`、`elevation` | 依次填下限、上限、向两侧羽化的宽度。坡度用度，海拔用世界米。遮罩、坡度与高度相乘。 |
 
 `atlas` 指每层的方形纹理边长，可用 64 到 2048 的二次幂，默认 512。编译器将三组纹理分别打包到 2×2 共用图集中，每个格子四边各留 1/16 供平铺过滤。高度场的控制权重按格点写入独立 RGB，渲染按像素取样。汇报的覆盖率是微观起伏修正前的全图样点平均值。
+
+顶层可选 `paint` 指向与高度图同尺寸、8 位四通道的 PNG。RGB 按顺序给出第 2、3、4 层的目标权重，三通道之和最多 255，未用通道必须为零，剩下补足第 1 层。A 表示手绘覆盖率。完全透明处始终由配方规则控制。手绘在自动分层后、微观起伏前生效。外部软件请保留线性数据和独立透明度，调换配方图层顺序时也要变换通道。
+
+### 用同一组笔迹试算和另存
+
+在已有 `scenes/valley/main.json` 的工程中，将下列参数保存为工程外的 `stroke.json`。画笔沿世界 XZ 折线平扫一次，平直笔段增加采样点不会叠加笔力。可先只传 `scene` 查看范围和图层名。
+
+```json
+{
+  "scene": "scenes/valley/main.json",
+  "out": "scenes/valley_02",
+  "strokes": [
+    {"tool": "raise", "radius": 3, "amount": 0.8, "points": [[-2,0],[2,0]]},
+    {"tool": "smooth", "radius": 4, "strength": 0.35, "points": [[2,0]]}
+  ],
+  "samples": [[0,0]]
+}
+```
+
+```sh
+python ifscape.py studio project ../MyGame --op terrain.sculpt --args @stroke.json --out map.png --json
+python ifscape.py studio project ../MyGame --op terrain.view --args @stroke.json --out view.png --json
+```
+
+`terrain.sculpt` 仅算地形，返回每笔实际改变的格点数 `changed`、改过源图的块数 `authored`、需重建模型的 `dirty` 块坐标以及 `samples` 指定的地表采样。`terrain.view` 启动独立 Windows 开发播放器，在场景开局用近景模型预览，接受 `camera3d`。在参数里加 `"point":[512,288]` 并去掉 `--out` 可拾取一个设计分辨率像素。命中当前地形时，`hit.position` 为可见面的世界位置，`hit.point` 为可直接用于下一笔的 XZ，`hit.sample` 为近景格点插值。远景简化时两者高度可能不同。`original:true` 可观察原场景。
+
+给相同参数追加上次返回的 `ticket`，以 `studio project ../MyGame --op terrain.derive --args @stroke.json --json` 写出新版本。仅新建 `art/terrain/valley_02/` 中的配方、16 位高度图及所需手绘图，生成回执和配套场景、模型。其余源贴图继续引用工程内原件。未改地块直接复制，改过的块重建近远模型、碰撞来源和分区高度范围。修改笔迹、目录、场景或源图后需重新试算。
+
+每笔必须有正值 `radius`（米）、`points`，可选 `strength`（0～1，默认 1）和 `hardness`（实心半径占比，默认 0.4）。`raise` / `lower` 按 `amount` 米增减并限制在原高度范围内。`flatten` 收向指定世界海拔 `height`，省略时取落笔点的高度。`smooth` 对高度做邻域平均。`paint` 需要填写 `layer` 名称，`erase` 擦去手绘覆盖率。同一草稿最多 512 笔、8192 个路径点，每笔外接区域最多 1024² 格点。分区视口仅显示开局已载入的块，一次最多显示 64 个变动块。超出时可分批另存，或用 `terrain.sculpt` 俯视图检查。
+
+连接工作台时，可用 `studio op` 传 `terrain.sculpt`、`keep:true` 留一份草稿。后续传 `draft` 与完整 `strokes`，相同前缀直接复用，删去末笔即可撤销。`terrain.view` 传 `draft`、`ticket` 复用实时试载，结束时用 `terrain.view` 传 `draft` 与 `release:true` 释放。试算不改变游戏、存档和源场景。角色、树木和手动放置的物件不会自动跟随起伏。
 
 ### 让脚下的材质参与玩法
 

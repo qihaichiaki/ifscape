@@ -75,7 +75,7 @@ def _outputs(project, out):
     if not isinstance(out, str) or out.count("/") != 1 or not out.startswith("scenes/"):
         raise Problem("bad_output", "Choose a new scenes/<name> directory.")
     assets = "assets/terrain/" + out[7:]
-    for name in (assets, out):
+    for name in (assets, out, origin_file(out)):
         if len(name.encode("utf-8", "replace")) > 190:
             raise Problem("bad_output", "Shorten the terrain output directory name.")
         path = _path(project, name)
@@ -86,6 +86,51 @@ def _outputs(project, out):
 
 def _content(data):
     return len(data), sha256(data).hexdigest()
+
+
+def tile_region(surface, x, z):
+    side = surface.tile
+    return slice(z * side, (z + 1) * side + 1), slice(x * side, (x + 1) * side + 1)
+
+
+def origin_file(out):
+    return f"art/terrain/{out[7:]}.origin.json"
+
+
+def receipt(recipe, value, inputs, assets):
+    """Bind an authoring recipe to generated media without shipping source paths."""
+    stable = json.dumps([value, inputs], allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+    return {
+        "format": "ifscape.terrain-source/1",
+        "recipe": recipe,
+        "source": sha256(stable).hexdigest(),
+        "media": assets,
+    }
+
+
+def tile_center(s, x, z, lo, hi):
+    y = round((lo + hi) * 0.5 / s.qy) * s.qy if s.qy else 0.0
+    return [float(s.x[x * s.tile + s.tile // 2]), y, float(s.z[z * s.tile + s.tile // 2])]
+
+
+def tile_models(s, x, z, *, coarse=None):
+    """Shared exact near geometry for one-tile drafts and final publication."""
+    from .terrain_mesh import hierarchy, pack, project
+    from .terrain_surface import encode
+
+    region = tile_region(s, x, z)
+    original = s.height[region]
+    lo, hi = float(original.min()), float(original.max())
+    center = tile_center(s, x, z, lo, hi)
+    axes = s.x[region[1]] - center[0], s.z[region[0]] - center[2]
+    heights = original - center[1]
+    normal = s.normal[region]
+    weights = encode(s.weights[region])
+    material = s.material(x * s.tile, z * s.tile)
+    target = project(heights, normal, coarse) if coarse is not None and s.lod["fade"] > 0 else None
+    near = pack(heights, normal, hierarchy(s.tile)[-1], axes, material, weights, level=target)
+    far = pack(heights, normal, coarse, axes, material, weights) if coarse is not None else None
+    return center, near, far
 
 
 class Plan:
@@ -235,8 +280,7 @@ class Plan:
         s = self.landscape
         for z in range(self.nz):
             for x in range(self.nx):
-                i, j = x * s.tile, z * s.tile
-                yield x, z, f"{s.identifier}_{x}_{z}", (slice(j, j + s.tile + 1), slice(i, i + s.tile + 1))
+                yield x, z, f"{s.identifier}_{x}_{z}", tile_region(s, x, z)
 
     def _coarse(self, height):
         if not self.landscape.lod:
@@ -253,37 +297,29 @@ class Plan:
         return self.landscape.sample(x, z)
 
     def _files(self):
-        from .terrain_mesh import hierarchy, pack, project
-        from .terrain_surface import encode
-
         s = self.landscape
         main = deepcopy(self.main)
         if s.partition is not None:
             main["partition"] = dict(s.partition, cells=[])
+        media = {}
         for name, data in s.textures():
+            media[name] = sha256(data).hexdigest()
             yield self.assets + "/" + name, data
         for (x, z, label, region), record in zip(self._tiles(), self.records):
-            original = s.height[region]
             lo, hi = record["minimum"], record["maximum"]
-            y = round((lo + hi) * 0.5 / s.qy) * s.qy if s.qy else 0.0
-            center = [float(s.x[x * s.tile + s.tile // 2]), y, float(s.z[z * s.tile + s.tile // 2])]
-            axes = s.x[region[1]] - center[0], s.z[region[0]] - center[2]
-            heights = original - y
-            normal = s.normal[region]
-            weights = encode(s.weights[region])
-            material = s.material(x * s.tile, z * s.tile)
             model = self.assets + f"/{x}_{z}.glb"
             mesh = dict(model=model)
-            coarse = target = None
+            coarse = None
             if s.lod and record["lodTriangles"] < record["triangles"]:
-                coarse, _ = self._coarse(original)
-                if s.lod["fade"] > 0:
-                    target = project(heights, normal, coarse)
-            yield model, pack(heights, normal, hierarchy(s.tile)[-1], axes, material, weights, level=target)
-            if coarse is not None:
+                coarse, _ = self._coarse(s.height[region])
+            center, near_data, far_data = tile_models(s, x, z, coarse=coarse)
+            media[f"{x}_{z}.glb"] = sha256(near_data).hexdigest()
+            yield model, near_data
+            if far_data is not None:
                 far = self.assets + f"/{x}_{z}_far.glb"
                 mesh.update(lodModel=far, lodDistance=s.lod["distance"], fadeDistance=s.lod["fade"])
-                yield far, pack(heights, normal, coarse, axes, material, weights)
+                media[f"{x}_{z}_far.glb"] = sha256(far_data).hexdigest()
+                yield far, far_data
             entity = dict(id=label, position=center, mesh=mesh)
             if s.collision:
                 entity["body3d"] = dict(shape="mesh", category=s.category)
@@ -301,6 +337,7 @@ class Plan:
                 )
                 entity["id"] = "surface"
                 yield path, _json(dict(name=label, entities=[entity]))
+        yield origin_file(self.out), _json(receipt(self.recipe, self.value, s.inputs, media))
         yield self.out + "/main.json", _json(main)
 
     def _verify(self, write_recipe):
