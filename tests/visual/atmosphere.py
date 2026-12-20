@@ -98,6 +98,15 @@ def fixture(root):
     ]:
         env = dict(settings, atmosphere=air, direction=[0, sun, np.sqrt(1 - sun * sun)])
         write_json(root / f"scenes/{name}.json", dict(name=name, camera3d=camera, environment=env, entities=panel))
+    for name, far in (("coast", 670), ("ocean", 6000)):
+        camera = dict(eye=[0, 100, 0], target=[0, 100, -1], near=0.2, far=far, fov=48)
+        env = dict(
+            settings, atmosphere=dict(scale=17), intensity=6, direction=[0.76, 0.5, 0.15], ground="#160901", samples=4
+        )
+        sea = dict(waveHeight=0, reflection=1, deep="#0c3950", shallow="#125270")
+        write_json(
+            root / f"scenes/{name}.json", dict(name=name, camera3d=camera, ocean=sea, environment=env, entities=[])
+        )
     return Project.load(str(root))
 
 
@@ -275,6 +284,26 @@ def check_lighting(project, binary, reports):
             require(min(indirect) > 0.02 and dim[1].max() < 0.0001, (indirect, dim))
 
 
+def check_sea(project, binary, reports):
+    # At 100 m over deep water, clipping scenery earlier must not uncover
+    # a strip of planetary ground or introduce specks of shoreline foam.
+    samples = []
+    for name in ("coast", "ocean"):
+        out = reports / name
+        script = dict(
+            scene=f"scenes/{name}.json",
+            windowsRenderer="d3d12",
+            steps=[dict(op="advance", frames=1), dict(op="capture", name=name, gameOnly=True)],
+        )
+        r = execute(project, "windows", binary, script, out, render=True, timeout=90)
+        require(r["ok"], r["errors"])
+        samples.append(np.asarray(Image.open(out / f"{name}.png").convert("RGB"), dtype=float))
+    error = abs(samples[0] - samples[1])
+    print("Sea with different clipping planes", error.mean(), error.max(), flush=True)
+    require(error.mean() < 0.1 and (error.max(axis=2) > 4).sum() < 24, "ocean horizon or stray foam")
+    require(samples[0][250, W // 2, 1] > 119, "missing distant water")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--work", type=Path, required=True)
@@ -289,3 +318,4 @@ if __name__ == "__main__":
     out = args.reports.resolve()
     measure(project, binary, out, reference(project.path))
     check_lighting(project, binary, out)
+    check_sea(project, binary, out)
