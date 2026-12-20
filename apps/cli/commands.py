@@ -108,6 +108,11 @@ def _plan(args, project, programs):
         screenshot, out = out, out.parent
     is_suite = args.command == "test"
     actions, targets = [], [report] if is_suite else []
+    if getattr(args, "timeline", None):
+        view = Path(args.timeline).expanduser().absolute()
+        if view.suffix.lower() != ".html" or view.exists():
+            raise Problem("usage", "--timeline requires a new .html path.", file=str(view))
+        targets.append(view)
     nav_file = None
     if getattr(args, "nav_out", None) is not None:
         nav_file = navigation.destination(project, args.nav_out)
@@ -146,6 +151,14 @@ def _automate(args, project, binary, plan):
         if getattr(args,"until",None) is not None:
             data["prefixOnly"] = True
             data["until"] = args.until
+        if args.command == "benchmark" and args.profile and data["ok"]:
+            from toolchain.inspection import frame_profile
+
+            frame_profile.analyze(data, args.budget_ms)
+            if args.timeline:
+                view = Path(args.timeline).expanduser().absolute()
+                frame_profile.viewer(view, data)
+                data["benchmark"]["timeline"] = str(view)
         write_json(result_path, data)
         case = _summary(data, result_path)
         if not is_suite:
@@ -205,6 +218,13 @@ def dispatch(args, emit):
             raise Problem("usage", "--no-open, --port, --persistent and --serve-seconds are for interactive Web games.")
         if interactive and (args.report or args.out):
             raise Problem("usage", "Provide --frames or --script to run with --report or --out.")
+    if args.command == "benchmark" and (args.profile or args.timeline or args.budget_ms is not None):
+        if args.platform != "windows" or args.headless or args.frames > 12000:
+            raise Problem("usage", "--profile requires Windows rendering and at most 12000 measured frames.")
+        if args.budget_ms is not None and not 0 < args.budget_ms < float("inf"):
+            raise Problem("usage", "--budget-ms requires a finite positive time in milliseconds.")
+        args.profile = True
+        args.render = True
     plan = None
     if args.command == "timing":
         from toolchain.inspection import timing

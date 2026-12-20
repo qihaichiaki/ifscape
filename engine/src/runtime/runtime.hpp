@@ -60,7 +60,7 @@ public:
     void reset();
     void stop();
     void tick();
-    void present(bool finish=false);
+    void present(bool finish = false, FrameSample* sample = nullptr);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
     bool acceptsGamepads() const { return active() && !paused_; }
@@ -141,7 +141,7 @@ private:
     void gameplay(const char* hook);
     void animate();
 #ifndef IFSCAPE_RELEASE
-    Json benchmark(int frames,int warmup,bool render);
+    Json benchmark(int frames, int warmup, bool render, Json* trace);
     friend class PacedReplay;
     std::unique_ptr<StepTrace> beginReplay(const Json& script,Json& report,ReplayMedia media);
     void endReplay(Json& report);

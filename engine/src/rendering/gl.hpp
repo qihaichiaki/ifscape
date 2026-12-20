@@ -8,7 +8,7 @@
 #include <utility>
 
 namespace ifscape::render {
-enum class Kind { Array, Buffer, Texture, Framebuffer, Renderbuffer, Program, Sampler };
+enum class Kind { Array, Buffer, Texture, Framebuffer, Renderbuffer, Program, Sampler, Query };
 inline size_t liveObjects=0;
 void checkGL(std::string_view phase);
 GLuint acquire(Kind kind);

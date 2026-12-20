@@ -496,7 +496,7 @@ void Runtime::submit(bool diagnostics) {
     }
 #endif
 }
-void Runtime::present(bool finish) {
+void Runtime::present(bool finish, FrameSample* sample) {
     if (!live_ || !live_->graphics) throw std::runtime_error("rendering requires an active window or WebGL canvas");
     const auto startTime=Clock::now();
     submit();
@@ -510,7 +510,7 @@ void Runtime::present(bool finish) {
         c.ui.rect({(c.width-width)*.5f,font*1.4f,width,font*2.3f},hex("#0b1727",.93f),font*.55f);
         c.ui.text(playerNotice_,{c.width*.5f,font*1.9f},font,hex("#c1ffef"),Align::Center);
     }
-    live_->graphics->draw(context(),width_,height_,finish);
+    live_->graphics->draw(context(), width_, height_, finish, sample);
 #ifdef IFSCAPE_DEV
     live_->beforeObserver = nullptr;
 #endif

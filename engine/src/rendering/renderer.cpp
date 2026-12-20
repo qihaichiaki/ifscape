@@ -36,7 +36,8 @@ public:
         if (stage_) stage_->clearFrame();
         calls_=0;
     }
-    void draw(const Context& c,int w,int h,bool finish) override {
+    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample) override {
+        timer_.begin(sample != nullptr);
         width_=w; height_=h;
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         glDisable(GL_SCISSOR_TEST);
@@ -46,6 +47,7 @@ public:
         auto v=Viewport::fit(w,h,c.width,c.height);
         v.y=h-v.y-v.height;
         glViewport(v.x,v.y,v.width,v.height);
+        timer_.mark("clear");
         if (needsStage(c)) {
             if (!stage_) stage().prepare(c.world);
             calls_=stage_->draw(c,v);
@@ -54,7 +56,11 @@ public:
             calls_=0;
         }
         calls_+=canvas_.draw(c);
-        if (finish) glFinish();
+        timer_.mark("canvas");
+        if (sample)
+            timer_.finish(*sample);
+        else if (finish)
+            glFinish();
         checkGL("draw frame");
     }
 #ifdef IFSCAPE_DEV
@@ -134,12 +140,14 @@ private:
         });
     }
     Stage& stage() {
-        if (!stage_) stage_=std::make_unique<Stage>(assets_,textures_);
+        if (!stage_)
+            stage_ = std::make_unique<Stage>(assets_, textures_, timer_);
         return *stage_;
     }
     Assets& assets_;
     Textures textures_;
     Canvas canvas_;
+    FrameTimer timer_;
     std::unique_ptr<Stage> stage_;
     int width_{},height_{},calls_{};
 };
