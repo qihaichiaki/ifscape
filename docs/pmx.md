@@ -1,0 +1,80 @@
+# 从 MMD 的 PMX 选择材质并导入角色
+
+当原模型包含多套外观、表情和细密的绑定时，可用 `asset pmx` 先检查索引，再选择要进入游戏的部分。工具读取 PMX 2.0 和 2.1 的 UTF-16LE 或 UTF-8 文件。输出是自包含的 GLB，播放器无需 PMX、外部贴图或 Python。转换端需要 NumPy，转码 BMP、TGA 时还需 Pillow。
+
+先查看原作者条款，确认修改、使用场景、署名和导出范围。同一模型所用的贴图与动作也可能有独立授权。限制外传的源文件及派生物请留在受许可的环境，避开公共仓库和通用发行包。选用贴图时会嵌入整张图集，隐藏材质也可能共用该图集。
+
+## 只读检查
+
+在工作包目录运行以下 PowerShell。使用源码时将 `.\Ifscape.Cli.exe` 换成 `python -B ifscape.py`。示例假定已准备一个名为 `bell.pmx` 的风铃模型。
+
+```powershell
+.\Ifscape.Cli.exe asset pmx "..\MyGame\art\bell.pmx" --json
+.\Ifscape.Cli.exe asset pmx "..\MyGame\art\bell.pmx" --details --json
+```
+
+默认返回源文件 SHA-256、版本、网格及绑定规模、SDEF 和 QDEF 顶点数。加 `--details` 展开材质、贴图、骨骼、形变和刚体清单。所有索引从 0 开始。检查阶段不加载图片，也不生成模型。
+
+## 选择和转换
+
+在 `MyGame/art/bell.json` 保存配方。这里的材质 0 绑定到贴图 0，形变 0 是顶点形变。请按实际清单修改。
+
+```json
+{
+  "schema": "ifscape.pmx/1",
+  "scale": 0.08,
+  "origin": [0, 0, 0],
+  "names": {"0": "Top", "1": "Edge"},
+  "meshes": {
+    "Flag": {
+      "surfaces": {
+        "Fabric": {"source": [0], "texture": 0, "doubleSided": true}
+      },
+      "expressions": {"Blown": 0}
+    }
+  }
+}
+```
+
+```powershell
+.\Ifscape.Cli.exe asset pmx "..\MyGame\art\bell.pmx" --profile "..\MyGame\art\bell.json" --out "..\MyGame\assets\bell.glb" --json
+```
+
+`--profile` 和 `--out` 需成对给出。核对返回的 `output`，保留 `output.sha256`。重导到同一路径时追加 `--replace 旧GLB的SHA256`，只有文件仍匹配时才替换。把配方和素材来源一起保存，改动贴图后也须重新导出。
+
+- `scale` 必填，每个 PMX 单位换算成多少米。模型比例没有统一值。先估算尺度，再在引擎里量门框、鞋底和手持物。`origin` 用 PMX 的原始单位，默认全零。转换先减去原点，再按 `[scale,scale,-scale]` 变换位置，同时翻转法线 Z 和三角形绕序。常见面向 −Z 的 PMX 转换后面向 +Z。
+- `names` 可把骨骼编号映射为挂点名。全部骨骼保留原编号，可直接用 `#0` 一类 [节点引用](model_nodes.md)。只改名字不会重做绑定。
+- 每个 `meshes` 条目生成同名节点和一套蒙皮。每套最多 256 根实际有正权重的骨骼。大型角色可把脸、头发、外套和躯干分开，各用一套紧凑的关节表，共享骨架。
+- 每个 `surfaces` 条目生成一个材质。必填的 `source` 可合并多个 PMX 材质编号，整个配方中同一个编号只能出现一次。仅选中的面进入 GLB。`factor` 默认取第一项的漫反射 RGBA，`doubleSided` 默认取第一项的双面开关。
+- `texture` 显式填写 PMX 贴图编号。省略时使用纯色。贴图路径以 PMX 所在目录为根，拒绝绝对路径、上级引用与逃逸的链接。PNG、JPEG 原样嵌入，BMP、TGA 转成 PNG。
+- 表面另可设置 `roughness`、`metallic`、`alpha`（`OPAQUE`、`MASK` 或 `BLEND`）、遮罩 `cutoff` 和 [若境材质](materials.md) 的 `ifscape` 字段。默认不透明，原贴图中的镂空需要显式选用遮罩或混合。
+- `expressions` 把名字映射到 `kind=1` 的顶点形变。只为实际需要表情的网格开通，避免为其他部件重复分配缓冲。运行时按 [形变目标](morph3d.md) 的方法驱动。
+
+```lua
+c.morph3D("bell", "Flag", "Blown", 0.35)
+```
+
+## 在工程脚本中定制
+
+可从引擎源码调用 `toolchain.assets.pmx.load` 和 `toolchain.assets.pmx_glb.PmxScene`，给指定部件补权重、改顶点色、烘焙动作。下例对上面的风铃做一次小幅摆动。由调用者决定保存路径。
+
+```python
+from toolchain.assets import pmx
+from toolchain.assets.pmx_glb import PmxScene
+
+model = pmx.load("art/bell.pmx")
+scene = PmxScene(model, scale=0.08)
+scene.add_mesh("Flag", {"Fabric": (scene.triangles(0), {"doubleSided": True})})
+scene.clip("Gust", [0, 0.5, 1], {0: [[0, 0, 0, 1], [0.1, 0, 0, 0.995], [0, 0, 0, 1]]})
+blob = scene.bytes()
+```
+
+局部旋转轨道按 XYZW 四元数给出。可选的 `translations` 是相对绑定位置的米制偏移。`duplicate_vertices` 可复制一组点的绑定和材质属性用于衣边，复制点不继承原始形变的位移。在 `add_mesh` 之前改顶点数组，直接传入纹理时使用 PNG 或 JPEG 的字节串。
+
+解析器保留 IK、追加变换、刚体和关节等创作信息。绑定到骨骼的球与胶囊可用 `scene.collider(刚体编号)` 估算为 [spring3D](spring3d.md) 形状，按 YXZ 欧拉角组合。需用模型实际姿态检查轴向与半径。
+
+## 适用范围
+
+GLB 使用最多四影响的线性蒙皮。SDEF 和 QDEF 沿用原权重，特殊的变形算法没有复现。导出保留骨架和选择的顶点形变，MMD 的 IK、追加变换、分组形变、额外 UV、球面贴图和物理解算需按项目需要重建或烘焙。当前不接收有软体条目的 PMX 2.1，也不读取 VMD 动作。已有骨架动作可另走 [重定向](retarget.md)。
+
+格式参考 [PMX 2.0 说明](https://gist.github.com/DeXP/16ccdd09841bdc1961e0) 和 [PMX 2.1 字段说明](https://gist.github.com/Binsk/3bfd792e2dd4aa9cd6bb45dd05c0727e)。最小测试模型与转换断言见 [test_pmx.py](../tests/cli/test_pmx.py)。

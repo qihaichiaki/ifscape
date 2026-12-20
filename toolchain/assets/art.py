@@ -31,6 +31,7 @@ def register(command):
         lod,
         motion_index,
         partition,
+        pmx_command,
         terrain,
         prefab,
         preflight,
@@ -53,6 +54,7 @@ def register(command):
     instances.register(actions)
     motion_index.register(actions)
     partition.register(actions)
+    pmx_command.register(actions)
     terrain.register(actions)
     prefab.register(actions)
     preflight.register(actions)
@@ -234,6 +236,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "pmx":
+        from . import pmx_command
+
+        return pmx_command.dispatch(args)
     if args.action == "swatch":
         from . import swatches
 
