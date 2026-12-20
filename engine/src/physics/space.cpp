@@ -1,4 +1,5 @@
 #include "space.hpp"
+#include "rotation3d.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
 #include <stdexcept>
@@ -234,7 +235,7 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
         const auto& t = item.handle->getTransform();
         if (!e.body3d->lockRotation) {
             const auto& q = t.getOrientation();
-            e.rotation = glm::degrees(glm::eulerAngles(glm::quat(q.w,q.x,q.y,q.z)));
+            e.rotation = physicsRotation({q.w, q.x, q.y, q.z});
         }
         const auto shift=e.body3d->displacement(e.rotation);
         // Subtract after resolving orientation. Respect the authored pivot
