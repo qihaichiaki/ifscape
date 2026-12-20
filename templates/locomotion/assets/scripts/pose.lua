@@ -77,7 +77,10 @@ function pose.step(c, s, dt)
     })
     s.motion, s.fade = frame.state, frame.fadeWeight
     if frame.entered and frame.lastTransition then s.rule = frame.lastTransition.rule end
-    s.phase, s.stride = frame.phase, frame.stride
+    -- The HUD keeps a stable readout across native and Web math libraries.
+    -- Playback retains the graph's full precision and never reads this value.
+    s.phase = math.floor(frame.phase*1000000 + 0.5) / 1000000
+    s.stride = frame.stride
     upperBody(c, s, dt)
     grounding(c, s)
     sound(c, s, frame)
