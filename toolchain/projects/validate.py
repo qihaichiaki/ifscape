@@ -40,25 +40,37 @@ class Check:
         self.acoustic_scenes = []
         self.partitions = []
         self.node_selections = {}
+        self._scene_references = None
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
 
     def reference(self, path: str, name, prefix="assets/"):
+        # Only share a path diagnostic inside this scene. Each bad occurrence
+        # still points to its own property. Reads (models, audio, partitions)
+        # retain their own guard immediately before opening the input.
+        refs = self._scene_references
+        if refs is not None and prefix == "assets/" and isinstance(name, str):
+            if name not in refs:
+                refs[name] = self._reference_problem(name, prefix)
+            problem = refs[name]
+        else:
+            problem = self._reference_problem(name, prefix)
+        if problem:
+            self.issue(path, problem)
+
+    def _reference_problem(self, name, prefix):
         if not isinstance(name, str) or not name.startswith(prefix) or any(c in name for c in "\\:\0"):
-            self.issue(path, f"expected a project-relative {prefix} path")
-            return
+            return f"expected a project-relative {prefix} path"
         if any(part.startswith(".") or part == "__pycache__" for part in name.split("/")):
-            self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
-            return
+            return f"missing, non-canonical or out-of-project path {name!r}"
         try:
             target = self.rules.guard(self.project.path / name).resolve()
         except (OSError, Problem):
-            self.issue(path, "inaccessible or redirected project reference")
-            return
+            return "inaccessible or redirected project reference"
         if (not target.is_relative_to(self.project.path) or not target.is_file()
                 or target.relative_to(self.project.path).as_posix() != name):
-            self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
+            return f"missing, non-canonical or out-of-project path {name!r}"
 
     def inputs(self, folder):
         def blocked():
@@ -266,26 +278,35 @@ class Check:
                     or number(body.get("friction")) and body["friction"] < 0
                     or number(body.get("restitution")) and not 0 <= body["restitution"] <= 1):
                 self.issue(where, "expected density > 0, friction >= 0 and restitution in [0, 1]")
-        sprite = self.obj(path, obj, "sprite")
-        self.fields(path + "/sprite", sprite, vectors={"size": 2, "anchor": 2}, flags="loop flipX flipY",
-                    numbers="fps time flash", colors="color")
-        if number(sprite.get("flash")) and not 0<=sprite["flash"]<=1:
-            self.issue(path + "/sprite/flash", "flash must be in [0, 1]")
-        if sprite.get("texture") != "" and "texture" in sprite:
-            self.reference(path + "/sprite/texture", sprite["texture"])
-        for key in ("first", "frame", "columns", "rows", "frames", "layer"):
-            if key in sprite and (type(sprite[key]) is not int or
-                                  (key != "layer" and sprite[key] < int(key in ("columns", "rows", "frames")))):
-                self.issue(path + "/sprite/" + key, "invalid atlas integer or layer")
-        if all(type(sprite.get(k, 0)) is int for k in ("first", "frames", "rows", "columns")):
-            if sprite.get("first", 0) + sprite.get("frames", 1) > sprite.get("rows", 1) * sprite.get("columns", 1):
-                self.issue(path + "/sprite/frames", "animation exceeds atlas bounds")
-            if type(sprite.get("frame")) is int and sprite["frame"] >= sprite.get("frames", 1):
-                self.issue(path + "/sprite/frame", "frame index exceeds animation length")
-        if vector(sprite.get("size"), 2) and min(sprite["size"]) <= 0:
-            self.issue(path + "/sprite/size", "sprite size must be positive")
-        if number(sprite.get("fps")) and sprite["fps"] < 0:
-            self.issue(path + "/sprite/fps", "fps cannot be negative")
+        if "sprite" in obj:
+            sprite = self.obj(path, obj, "sprite")
+            self.fields(
+                path + "/sprite",
+                sprite,
+                vectors={"size": 2, "anchor": 2},
+                flags="loop flipX flipY",
+                numbers="fps time flash",
+                colors="color",
+            )
+            if number(sprite.get("flash")) and not 0 <= sprite["flash"] <= 1:
+                self.issue(path + "/sprite/flash", "flash must be in [0, 1]")
+            if sprite.get("texture") != "" and "texture" in sprite:
+                self.reference(path + "/sprite/texture", sprite["texture"])
+            for key in ("first", "frame", "columns", "rows", "frames", "layer"):
+                if key in sprite and (
+                    type(sprite[key]) is not int
+                    or (key != "layer" and sprite[key] < int(key in ("columns", "rows", "frames")))
+                ):
+                    self.issue(path + "/sprite/" + key, "invalid atlas integer or layer")
+            if all(type(sprite.get(k, 0)) is int for k in ("first", "frames", "rows", "columns")):
+                if sprite.get("first", 0) + sprite.get("frames", 1) > sprite.get("rows", 1) * sprite.get("columns", 1):
+                    self.issue(path + "/sprite/frames", "animation exceeds atlas bounds")
+                if type(sprite.get("frame")) is int and sprite["frame"] >= sprite.get("frames", 1):
+                    self.issue(path + "/sprite/frame", "frame index exceeds animation length")
+            if vector(sprite.get("size"), 2) and min(sprite["size"]) <= 0:
+                self.issue(path + "/sprite/size", "sprite size must be positive")
+            if number(sprite.get("fps")) and sprite["fps"] < 0:
+                self.issue(path + "/sprite/fps", "fps cannot be negative")
         if "light" in obj:
             light = self.obj(path, obj, "light")
             self.fields(path + "/light", light, numbers="intensity range cone softness scatter",
@@ -456,6 +477,13 @@ class Check:
         return "partition" in read_object(self.project.path / name)
 
     def scene(self, data: dict, *, library: PrefabLibrary | None = None):
+        self._scene_references = {}
+        try:
+            self._scene(data, library)
+        finally:
+            self._scene_references = None
+
+    def _scene(self, data, library):
         if not isinstance(data.get("name"), str) or not data.get("name"):
             self.issue("/name", "expected a scene name")
         self.fields("", data, vectors={"gravity2d": 2, "gravity3d": 3})

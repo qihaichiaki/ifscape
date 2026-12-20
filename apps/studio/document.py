@@ -244,15 +244,10 @@ class Addition:
 
 
 class SceneCheck(Check):
-    """Validate a mounted path once per draft, even if 1,000 rows share it.
-
-    Only verified per-scene summaries survive across edits. Report every bad
-    reference and check the whole project fingerprint again before saving.
-    """
+    """Reuse verified partition summaries across draft edits."""
 
     def __init__(self, project, scene_index=None):
         super().__init__(project)
-        self.references = set()
         self.scene_index = scene_index
 
     def has_partition(self, name):
@@ -261,16 +256,9 @@ class SceneCheck(Check):
         return super().has_partition(name)
 
     def reference(self, path, name, prefix="assets/"):
-        if not isinstance(name, str):
-            return super().reference(path, name, prefix)
-        if prefix == "scenes/" and self.scene_index and name in self.scene_index.cache:
+        if prefix == "scenes/" and self.scene_index and isinstance(name, str) and name in self.scene_index.cache:
             return
-        key = prefix, name
-        if key not in self.references:
-            count = len(self.issues)
-            super().reference(path, name, prefix)
-            if len(self.issues) == count:
-                self.references.add(key)
+        super().reference(path, name, prefix)
 
 
 class Document:
