@@ -501,10 +501,14 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     surfaceShader.set("sky", radiance(Vec3(env.sky)));
     Horizon::bind(surfaceShader, !mirror && horizonActive_ ? &*horizon_ : nullptr, env.ambientOcclusion);
     if (motion)
-        temporal_->attach(target);
+        temporal_->attach(target, pipeline_.coverage);
     renderPass(surfaceShader, motion ? temporal_->sampleMatrix() : vp, mirror ? Pass::Reflection : Pass::Opaque);
-    if (motion)
-        target.unpair();
+    if (motion) {
+        if (pipeline_.coverage.samples() > 1)
+            pipeline_.coverage.drawMotion(false);
+        else
+            target.unpair();
+    }
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");
 }
@@ -515,18 +519,18 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     gather(c,true); lights_.gather(c.world,textures_);
     temporalRequested_ = c.world.environment.temporalAA;
     temporalActive_ = continuous && temporalRequested_ && Temporal::supported();
+    horizonActive_ = Horizon::enabled(c.world.environment);
+    pipeline_.resize(viewport, c.world, temporalActive_, horizonActive_);
     if (temporalActive_) {
         if (!temporal_)
             temporal_.emplace(assets_);
-        temporal_->begin(c, viewport, vp);
+        temporal_->begin(c, viewport, vp, pipeline_.coverage.samples());
     } else if (continuous)
         temporal_.reset();
-    horizonActive_ = Horizon::enabled(c.world.environment);
     if (horizonActive_ && !horizon_)
         horizon_.emplace(assets_);
     else if (!horizonActive_ && continuous)
         horizon_.reset();
-    pipeline_.resize(viewport, c.world, temporalActive_, horizonActive_);
     shadows_.prepare(camera,c.world.environment);
     history_.enable(c.world.environment.shadowCache);
     timer_.mark("gather");
@@ -570,7 +574,7 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     view(c,pipeline_.scene,vp,camera.eye);
     timer_.mark("opaque");
     if (temporalActive_) {
-        temporal_->resolve(pipeline_.scene);
+        temporal_->resolve(pipeline_.scene, pipeline_.coverage);
         ++calls_;
         timer_.mark("temporal");
     }
