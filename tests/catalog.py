@@ -154,6 +154,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "instances", "--reports", reports / "instances", *parallel),
     )
     yield Check(
+        "motion_matching",
+        "tests/regression/motion_matching.py",
+        "windows+art",
+        ("--work", work / "motion_matching", "--reports", reports / "motion_matching", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -476,8 +482,15 @@ AREAS = {
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
     "toolchain/assets/gait": "animation3d cli.gait",
-    "toolchain/assets/motion_index": "cli.motion_index",
-    "toolchain/assets/motion_features": "cli.motion_index",
+    "toolchain/assets/motion_index": "cli.motion_index motion_matching",
+    "toolchain/assets/motion_features": "cli.motion_index motion_matching",
+    "engine/include/ifscape/motion_matching3d.hpp": "core motion_matching",
+    "engine/src/animation/motion_": "core motion_matching",
+    "engine/tests/motion_matching_tests.hpp": "core motion_matching",
+    "tests/fixtures/motion/matching.lua": "motion_matching",
+    "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
+    "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
+    "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
@@ -485,7 +498,7 @@ AREAS = {
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
-        "animation3d animation_residency cli.root_motion cli.gait cli.retarget cli.retarget_plan"
+        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
