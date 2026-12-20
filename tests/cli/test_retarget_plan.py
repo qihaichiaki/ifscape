@@ -449,6 +449,8 @@ class Plan(unittest.TestCase):
                 self.assertGreater(leg["slideBefore"], 0.03)
                 self.assertLess(leg["slideAfter"], 0.002)
                 self.assertLess(leg["penetration"], 0.005)
+                self.assertGreater(leg["minimumBend"], 10)
+                self.assertTrue(0 <= leg["minimumBendPhase"] <= 1)
         for row in rows[3:]:
             self.assertFalse(row["legs"])
             self.assertNotIn("contactTrack", row)
@@ -466,6 +468,13 @@ class Plan(unittest.TestCase):
                     q = pose[j].q
                     turns = np.abs((q[:-1] * q[1:]).sum(axis=1))
                     self.assertLess(np.degrees(2 * np.arccos(turns.min())), 12)
+                # A stance lock can still snap the knee straight one frame
+                # before landing. Inspect the baked FK at playback speed.
+                times = np.linspace(0, rig.length(key), 1 + round(rig.length(key) * 60))
+                pose = body.fk(rig.sample(key, times), len(times))
+                for j in ids[1:]:
+                    accel = np.diff(pose[j].p, n=2, axis=0) / times[1] ** 2
+                    self.assertLess(np.linalg.norm(accel, axis=1).max(), 220)
         cooked = self.folder / "motion.glb"
         self.run_cli("root-motion", self.out, "--root", "root", "--clip", "copy_Walk_Loop", "--yaw", "--out", cooked)
         requested = [v for name in names[:3] for v in ("--clip", "copy_" + name)]

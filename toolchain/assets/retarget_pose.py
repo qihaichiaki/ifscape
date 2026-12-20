@@ -234,9 +234,14 @@ def chain_indices(src, dst, mapped, rule):
     return source, target, span_helpers(dst, mapped.values(), target, "/chain")
 
 
-def span_lengths(model, chain):
+def span_lengths(model, chain, reserve=0.0):
     sizes = [norm(model[b].p - model[a].p)[:, 0] for a, b in zip(chain, chain[1:])]
     valid(all(np.all(s > 1.0e-7) for s in sizes), "/chain", "A two-bone chain has a zero-length segment")
+    if reserve:
+        # Request a little flexion from the pelvis pass. Leave the actual
+        # reach solve free to spend this margin if maxDrop binds.
+        upper, lower = sizes
+        return np.sqrt(upper**2 + lower**2 + 2 * upper * lower * math.cos(math.radians(reserve)))
     return sum(sizes)
 
 
@@ -290,8 +295,9 @@ def smooth(x):
 
 def lock_sole(points, phase, windows, height, travel, loop, motion=None, swing=None):
     """Lock the shoe in world space, then remove the controller's travel again."""
-    # A cyclic lock borrows the source's stance location but should return
-    # to the target's own stride arc between contacts.
+    # A single automatic gait contact has an authored swing on both rigs.
+    # Keep manually positioned contacts and multi-contact clips independent.
+    stride = swing is not None and len(windows) == 1
     fade = 0.055 if swing is None else 0.085
     if swing is None:
         swing = points
@@ -316,11 +322,26 @@ def lock_sole(points, phase, windows, height, travel, loop, motion=None, swing=N
             # A moving pose already includes this cycle's displacement. Add
             # only whole cycles to bring a wrapped stance into one world frame.
             shift += np.rint(delta + centre - phase)[:, None] * motion
-        anchor = np.broadcast_to(np.median((points+shift)[inside], axis=0), points.shape).copy()
+        at = np.median((points + shift)[inside], axis=0)
+        if stride:
+            # Balance source travel against the new body's stance. A wide
+            # boot on a short leg may never reach the scaled source print.
+            at = (at + np.median((swing + shift)[inside], axis=0)) * 0.5
+        anchor = np.broadcast_to(at, points.shape).copy()
         anchor[:, 1] = height
         planted[inside] = (anchor-shift)[inside]
         strength = (1 - smooth((np.abs(delta) - half) / fade))[:, None]
-        correction += strength * (anchor - shift - swing)
+        pull = anchor - shift - swing
+        if stride:
+            first = np.argmin(np.where(inside, delta, np.inf))
+            last = np.argmax(np.where(inside, delta, -np.inf))
+            edge = np.where(delta[:, None] < 0, pull[first], pull[last])
+            # Blend the displacement at contact instead of dragging the
+            # airborne sole to ground. Ease out the extra horizontal pull
+            # with zero slope at either boundary to avoid snapping the knee.
+            pull[:, 1] = np.maximum(pull[:, 1], edge[:, 1])
+            pull[:, [0, 2]] = edge[:, [0, 2]] + strength * (pull[:, [0, 2]] - edge[:, [0, 2]])
+        correction += strength * pull
         total += strength
         contacts.append((inside, shift, anchor))
     eased = swing + correction / np.maximum(1.0, total)
@@ -426,6 +447,20 @@ def between_keys(body, local, count):
         else:
             between[key] = (values[:-1]+values[1:])*.5
     return body.fk(between, count-1)
+
+
+def minimum_bend(model, mids, chain, phase):
+    def measure(space, at):
+        a, b, c = (space[i].p for i in chain)
+        upper, lower = unit(b - a), unit(c - b)
+        angle = np.arctan2(norm(np.cross(upper, lower)), dot(upper, lower))[:, 0]
+        index = int(angle.argmin())
+        return math.degrees(angle[index]), float(at[index])
+
+    result = measure(model, phase)
+    if mids:
+        result = min(result, measure(mids, (phase[:-1] + phase[1:]) * 0.5))
+    return round(result[0], 4), round(result[1], 7)
 
 
 def check_error(report, spec, clip, node, error):
@@ -684,7 +719,7 @@ class Transfer:
             goal = locked - rotate(model[j].q, model[j].scale*np.asarray(sole))
             hip = model[target_chain[0]].p
             # Target base clips can animate an unmapped helper within a span.
-            extent = span_lengths(model, target_chain)
+            extent = span_lengths(model, target_chain, 12.0 if cyclic and len(windows) == 1 else 0.0)
             diff = goal-hip
             depth = np.sqrt(np.maximum(0., extent**2-diff[:, 0]**2-diff[:, 2]**2))
             need = np.maximum(need, -diff[:, 1]-depth)
@@ -750,8 +785,19 @@ class Transfer:
                 penetration = max(0.0, float(np.max(minimum - points[:, 1])))
                 if mids:
                     penetration = max(penetration, float(np.max(heights-mid[:, 1])))
-            report["legs"].append({"node": key, "slideBefore": slide0, "slideAfter": slide,
-                                   "stanceError": contact, "reachError": error, "penetration": round(penetration, 7)})
+            bend, at = minimum_bend(model, mids, chain, phase)
+            report["legs"].append(
+                {
+                    "node": key,
+                    "slideBefore": slide0,
+                    "slideAfter": slide,
+                    "stanceError": contact,
+                    "reachError": error,
+                    "penetration": round(penetration, 7),
+                    "minimumBend": bend,
+                    "minimumBendPhase": at,
+                }
+            )
             if self.leg_helpers[end]:
                 report["legs"][-1]["helpers"] = self.leg_helpers[end]
             if shoe:
