@@ -8,20 +8,20 @@ Model Model::load(Assets& assets, Textures& textures, const std::string& name) {
             return nullptr;
         return ref.encoded.data() ? &textures.embedded(ref.key, ref.encoded) : &textures.get(ref.key, true);
     };
-    decodeModel(
-        assets, name, model,
-        [&](MeshPart&& part, MaterialSource&& src, std::span<const MeshVertex> v, std::span<const uint32_t> indices) {
-            auto& dst = model.geometry.emplace_back();
-            static_cast<MeshPart&>(dst) = std::move(part);
-            auto& mat = dst.material;
-            static_cast<Surface&>(mat) = std::move(src);
-            mat.base = image(src.base);
-            mat.metalRough = image(src.metalRough);
-            mat.glow = image(src.glow);
-            mat.normal = image(src.normal);
-            mat.occlusion = image(src.occlusion);
-            dst.upload(v, indices);
-        });
+    decodeModel(assets, name, model,
+                [&](MeshPart&& part, MaterialSource&& src, std::span<const MeshVertex> v,
+                    std::span<const uint32_t> indices, std::span<const uint8_t>) {
+                    auto& dst = model.geometry.emplace_back();
+                    static_cast<MeshPart&>(dst) = std::move(part);
+                    auto& mat = dst.material;
+                    static_cast<Surface&>(mat) = std::move(src);
+                    mat.base = image(src.base);
+                    mat.metalRough = image(src.metalRough);
+                    mat.glow = image(src.glow);
+                    mat.normal = image(src.normal);
+                    mat.occlusion = image(src.occlusion);
+                    dst.upload(v, indices);
+                });
     return model;
 }
 

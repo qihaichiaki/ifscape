@@ -93,8 +93,8 @@ struct MeshPart {
 
 // A consumer can retain the rig and bounds without keeping a full CPU
 // copy of a model. Vertex, index and image spans expire on return.
-using MeshSink =
-    std::function<void(MeshPart&&, MaterialSource&&, std::span<const MeshVertex>, std::span<const uint32_t>)>;
+using MeshSink = std::function<void(MeshPart&&, MaterialSource&&, std::span<const MeshVertex>,
+                                    std::span<const uint32_t>, std::span<const uint8_t> clusters)>;
 void decodeModel(Assets&, const std::string&, animation::Rig&, const MeshSink&);
 void decodeInlineModel(std::span<const uint8_t>, const std::string&, animation::Rig&, Assets::Names&, const MeshSink&);
 void decodePrimitive(const std::string&, animation::Rig&, const MeshSink&);

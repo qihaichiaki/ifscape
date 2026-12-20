@@ -50,6 +50,14 @@ def _generate(source, staged, args):
     from .lod_reduce import simplify
 
     doc, size = _metadata(source)
+    for mesh in doc["meshes"]:
+        for p in mesh["primitives"]:
+            extras = p.get("extras")
+            require(
+                not isinstance(extras, dict) or "ifscapeClusters" not in extras,
+                "/meshes",
+                "Build a distance LOD from the original GLB before baking cluster data.",
+            )
     streams = Streams(doc, source.read_bytes())
     require(
         streams.start == 28 + struct.unpack_from("<I", streams.data, 12)[0]

@@ -361,6 +361,12 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     packages.mkdir(exist_ok=True)
     (packages / "ifscape.pth").write_text("../../../Engine\n../../../Engine/.local/tools/python\n", encoding="ascii")
     tools = engine / PACKAGE_TOOLS
+    from toolchain.build import cluster_compiler
+
+    geometry = tools / cluster_compiler.PROGRAM
+    geometry.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(cluster_compiler.compiler(engine), geometry)
+    inputs.add(geometry)
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name, {"direct_url.json", "RECORD"}, copied=inputs)
     compile_guide(dest)

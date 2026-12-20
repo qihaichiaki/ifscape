@@ -32,6 +32,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
+    uint clusterStart{}, clusterCount{}, clusterBytes{};
     void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {

@@ -12,8 +12,11 @@ set(dx_dir "${CMAKE_CURRENT_LIST_DIR}")
 set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
 file(MAKE_DIRECTORY "${dx_out}")
 target_include_directories(ifscape_render PRIVATE "${dx_out}")
+target_sources(ifscape_codecs PRIVATE "${third_party}/meshoptimizer/src/indexcodec.cpp")
+target_include_directories(ifscape_render SYSTEM PRIVATE "${third_party}/meshoptimizer/src")
 target_sources(ifscape_render PRIVATE
   "${dx_dir}/../mesh_packet.cpp"
+  "${dx_dir}/../mesh_clusters.cpp"
   "${dx_dir}/device.cpp"
   "${dx_dir}/queue.cpp"
   "${dx_dir}/display.cpp"

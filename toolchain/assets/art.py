@@ -24,6 +24,7 @@ def register(command):
         audit,
         batch,
         blender,
+        clusters,
         fbx_register,
         gait,
         instances,
@@ -44,6 +45,7 @@ def register(command):
     actor.register(actions)
     audit.register(actions)
     batch.register(actions)
+    clusters.register(actions)
     lod.register(actions)
     blender.register(actions)
     fbx_register.register(actions)
@@ -252,6 +254,10 @@ def dispatch(args):
         from . import lod
 
         return lod.dispatch(args)
+    if args.action == "clusters":
+        from . import clusters
+
+        return clusters.dispatch(args)
     if args.action == "instances":
         from . import instances
 
