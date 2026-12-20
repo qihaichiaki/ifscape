@@ -91,6 +91,10 @@ export class Placement{
       target=hit.surface.world.slice();
       site=hit.id;
     }else{
+      if(hit?.cells?.skipped||hit?.cells?.issues?.length){
+        if(this.active)this.active.omitted=true;
+        return;
+      }
       target=intersect(l,point,origin,up);
       if(!target&&camera.ortho){
         target=l.unproject(point,l.depth(camera.target));
@@ -101,13 +105,14 @@ export class Placement{
     if(snap){
       for(const i of [0,2])target[i]=Math.round(target[i]*4)/4;
     }
-    return {target,site,camera,hit:hit?.surface?.kind==='mesh'?hit.id:null};
+    return {target,site,camera,cell:hit?.cell,hit:hit?.surface?.kind==='mesh'?hit.id:null};
   }
   async sample(event){
     const active=this.active,{scene}=this;
+    active.omitted=false;
     const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:!active.spawn&&event.altKey,snap:this.app.state.view.snap||event.ctrlKey});
     if(active.spawn&&!at?.hit)return;
-    if(at&&active===this.active)return this.at(at.target,at.site);
+    if(at&&active===this.active)return this.at(at.target,at.site,active,at.cell);
   }
   captureDrop(event){
     const {scene,app}=this,{state:s,player}=app;
@@ -135,13 +140,13 @@ export class Placement{
         return;
       }
       a.pinned=true;
-      this.current=this.at(at.target,at.site);
+      this.current=this.at(at.target,at.site,a,at.cell);
       this.status();this.scene.render();
     }catch(error){
       if(this.active===a){this.stop();this.app.error(error);}
     }finally{a.locked=false;}
   }
-  at(target,site,a=this.active){
+  at(target,site,a=this.active,cell){
     const {scene}=this;
     const {entry,ratio,heading}=a;
     const item=visual(entry,heading,ratio),id=a.prefix+'-'+a.repeated.length;
@@ -156,7 +161,7 @@ export class Placement{
     if(heading)change.rotation=ghost.rotation;
     if(ratio!==1)change[entry.kind==='collider'?'size':'scale']=ghost.scale;
     const omittedNodes=Math.max(0,(entry.memberCount||0)-(entry.members?.length||0));
-    return {ghost,change,target,box,site,omittedNodes};
+    return {ghost,change,target,box,site,cell,omittedNodes};
   }
   origin(){
     this.active.repeated.push(this.at(origin,'原点'));
@@ -165,6 +170,7 @@ export class Placement{
   status(){
     const {entry,heading,ratio,lift,repeated,dragging,pinned,previousRatio}=this.active,n=repeated.length;
     const site=this.current?.site;
+    const cell=this.current?.cell;
     const model=entry.visual.mesh||entry.members?.some(part=>part.mesh);
     const frame=model&&this.current&&framing(this.current,this.scene.camera(),this.scene.canvas);
     const dimension=frame&&(frame.visible?frame.width>frame.height?`占画宽 ${Math.round(frame.width*100)}%`:
@@ -173,6 +179,8 @@ export class Placement{
       n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
       (model?'　·　F '+(previousRatio?'恢复大小':'适配画面'):'')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
+    if(this.active.omitted)this.hint.textContent='镜头未显示全部分区，请拉近镜头'+(this.active.spawn?'。':'或按住 Alt 明确放到地面。');
+    if(cell&&!this.active.spawn)this.hint.textContent=cell.id+' · 新对象存于宿主，分区来源不变　·　'+(dragging?'松开放置':'单击放置')+' · Esc 取消';
     $('#statusInfo').textContent=[entry.label,entry.opening?.animation,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
       dimension,frame&&`高 ${num(this.current.box.size[1])} m`,
       lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':'',
@@ -226,8 +234,8 @@ export class Placement{
     if(a.pinned)this.updateSize();else this.paint(e);
   }
   updateSize(){
-    const {target,site}=this.current;
-    this.current=this.at(target,site);
+    const {target,site,cell}=this.current;
+    this.current=this.at(target,site,this.active,cell);
     this.status();this.scene.render();
   }
   resize(){
@@ -240,7 +248,7 @@ export class Placement{
         a.previousRatio=a.ratio;a.ratio=size;
       }catch(error){this.app.toast(error.message,true);return false;}
     }
-    this.current=this.at(this.current.target,this.current.site);
+    this.current=this.at(this.current.target,this.current.site,a,this.current.cell);
     return true;
   }
   fit(){

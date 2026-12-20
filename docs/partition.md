@@ -73,6 +73,20 @@ C++ 对应 `c.stream3D({{0,0,5}, {110,0,5}}, {"west"})`、`c.cells3D()`。每次
 
 用 [study](study.md) 的 `--entity west/deck` 追溯实例、场景和外部预制件。源码与构建的摘要不符时省略相应声明。用 [asset audit](asset-audit.md) 的 `--scene` 比较常驻与分区独占的原文件体积。它统计整个关卡可能用到的内容，实际运行时通常只会加载其中一部分。
 
+## 编辑时观察远处的分区
+
+[Windows 工作台](studio-3d.md)的场景视口可临时显示玩家尚未装载的分区。原生开发播放器通过 `session describe` 的 `observe` 列表声明 `cells` 和 `clearFog`。可在暂停后直接请求以下观察。
+
+```json
+{"op":"session","action":"observe","query":{"cells":"camera","camera3d":{"eye":[32,2.24,8],"target":[32,2.24,0],"fov":43},"point":[640,360],"clearFog":true}}
+```
+
+`cells:"camera"` 依据 `origin + center` 和 `size` 与观察视锥的重叠选择分区，按目标点到范围盒的距离排序。零宽的轴两侧以 `loadDistance` 作余量。也能用 `cells:["远","北.1"]` 指定宿主内已有的分区 ID。玩家已加载的分区沿用当前姿态。额外对象从子场景读取，只参加观察画面的绘制和拾取。省略 `point` 返回画面，省略 `cells` 只观察玩家已经加载的对象。`clearFog:true` 临时移除距离雾和体积雾。
+
+结果的 `cells.extra` 按分区 ID 列出 `scene`、`origin` 和实体数。`cells.skipped` 是未补入的候选数量，`cells.issues` 最多列出 4 个失败来源。`pick.cell` 给出本地对象和来源，`preview:true` 表示观察临时加入。观察不会新增玩法对象、碰撞体、音区和加载事件，下一次游戏步进前释放观察专用缓存。
+
+单帧最多补入 64 个分区、4096 个实体。额外场景与模板等文档合计限 16 MiB，直接引用的媒体按路径去重，最多 256 份、128 MiB。`mediaBytes` 为直接引用文件的字节总数，不包括 glTF 旁文件、解码后资源或显卡实际用量。飞览时会分批回收离开取景范围的额外资源。这里的限制独立于玩家的 `prefetchMiB` 设置。
+
 ## 设置原生预取
 
 `prefetchMiB` 可填 0–512 的整数，默认 64。预算分别作用于待用的源文件和解码图像合计、显卡上尚未启用的纹理。设为 64 时二者各可占约 64 MiB。已入场的资源、场景文档、解码器临时空间和驱动的额外分配另计。设为 0 关闭媒体预取，保留场景文档预读。Studio 的分区面板可以修改这项设置。

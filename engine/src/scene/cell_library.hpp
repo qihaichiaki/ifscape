@@ -21,6 +21,15 @@ class CellLibrary {
     void request(const std::vector<std::string>& ordered);
     const World& acquire(const std::string& file);
     Json stats() const;
+#ifdef IFSCAPE_DEV
+    // Immutable preview sources never enter the streamer's request queue or counters.
+    struct Preview {
+        World world;
+        size_t bytes{};
+        std::map<std::string, uintmax_t> media;
+    };
+    std::shared_ptr<const Preview> preview(const std::string& file, size_t& budget) const;
+#endif
 #ifndef __EMSCRIPTEN__
     bool hints(uint64_t& revision, const std::vector<std::string>& order, std::vector<MediaHint>& output) const;
 #endif

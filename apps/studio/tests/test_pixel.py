@@ -153,6 +153,31 @@ class Trial(TestCase):
         self.assertEqual(source["cell"], cell)
         self.assertEqual(source["origin"], "partition")
 
+    def test_scene_preview_reports_inactive_cell_but_never_an_edit_path(self):
+        self.s.native.player = SimpleNamespace(descriptor={"observe": ["cells", "clearFog"]})
+        self.s.runtime["partition"] = {"active": []}
+        self.surface["entity"] = "pier/gate"
+        cell = {"scene": "scenes/side.json", "origin": [-4, 2, 1], "entities": 1}
+
+        def frame(*args, **kwargs):
+            return {**self.draw(*args, **kwargs), "cells": {"extra": {"pier": cell}}}
+
+        self.s.native.observe_pixels = frame
+        result = pixel.sample(self.s, dict(point=[0, 0], view="scene", clearFog=True)).render()
+        source = result["samples"][0]["source"]
+        self.assertNotIn("path", source)
+        self.assertFalse(source["editable"])
+        self.assertTrue(source["cell"]["preview"])
+        self.assertEqual(source["cell"]["entity"], "gate")
+        self.assertEqual(source["cell"]["origin"], cell["origin"])
+        self.assertEqual(self.calls[0][0]["cells"], "camera")
+        self.assertTrue(self.calls[0][0]["clearFog"])
+        self.s.native.observe_pixels = self.draw
+        pixel.sample(self.s, dict(point=[0, 0], view="scene", previewCells=False))
+        self.assertNotIn("cells", self.calls[-1][0])
+        with self.assertRaises(Problem):
+            pixel.sample(self.s, dict(point=[0, 0], view="game", previewCells=True))
+
     def test_fail_closed_before_render(self):
         for args in (
             {},

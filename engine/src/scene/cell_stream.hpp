@@ -15,11 +15,25 @@ class CellStream {
     bool overrideSources(Context& ctx, std::vector<Vec3> points, const std::vector<std::string>& pins);
     Json state() const;
     void inspect(Json& report) const;
+#ifdef IFSCAPE_DEV
+    struct Preview {
+        std::map<std::string, Entity> objects;
+        Json report;
+        bool trim{};
+    };
+    Preview preview(const World& world, float aspect, const Json& cells);
+    Json source(const std::string& id) const;
+    void clearPreview();
+#endif
 
   private:
     using Set = std::set<size_t>;
     scene::CellIndex index_;
     scene::CellLibrary library_;
+#ifdef IFSCAPE_DEV
+    std::map<std::string, std::shared_ptr<const scene::CellLibrary::Preview>> previews_;
+    std::map<std::string, uintmax_t> visited_;
+#endif
     std::vector<Vec3> manual_, sources_;
     Set active_, baseline_, pins_;
     std::vector<std::string> requested_;

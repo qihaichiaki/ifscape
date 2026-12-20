@@ -32,6 +32,7 @@ export class Scene{
     this.bind();
   }
   reset(){
+    this.cells();
     this.overhead?.hide();
     this.guides.clearTarget();
     clearTimeout(this.wheelTimer);
@@ -100,13 +101,58 @@ export class Scene{
     const mode=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
     const level=this.app.state.tool==='moveXZ'&&!this.app.review.active&&!this.app.scenes.foreign;
     $('#sceneLabel').textContent=mode+(level?'　·　等高拖动':'');
+    const fog=$('#clearFog'),env=this.player.last?.environment,clear=this.app.state.view.clearFog;
+    fog.hidden=!this.previewOption('clearFog')||!clear&&!(env?.mistDensity>0||dist(cam.eye,cam.target)>env?.fogStart);
+    fog.classList.toggle('on',clear);
+    fog.textContent=clear?'恢复雾效':'隐藏雾效';
     $('#soloHint').hidden=!solo.length;
     $('#soloHint').textContent='隔离 '+solo.length+' 项　×';
     updateOverhead(this);
   }
+  previewOption(feature){
+    const {player,app}=this;
+    return app.state?.dimension==='3d'&&player.native&&player.host.session?.observe?.includes(feature)&&
+      !player.playing&&!app.review.active&&!app.scenes.foreign;
+  }
+  canPreviewCells(){
+    const s=this.app.state;
+    return this.previewOption('cells')&&!s.view.solo.length&&s.document.files[s.editorScene]?.partition;
+  }
   request(game=false,excluded=[]){
+    const s=this.app.state;
     return game?{op:'observe'}:{op:'observe',['camera'+this.app.state.dimension]:this.camera(),
+      ...(s.view.previewCells&&this.canPreviewCells()?{cells:'camera'}:{}),
+      ...(s.view.clearFog&&this.previewOption('clearFog')?{clearFog:true}:{}),
       hidden:this.hidden(excluded),...(this.preview?.length>1?{previews:this.preview}:{preview:this.preview?.[0]||{}})};
+  }
+  cells(report){
+    const badge=$('#viewCells'),source=$('#viewCellSource');
+    const rows=Object.keys(report?.extra||{}),issue=report?.issues?.[0],skipped=report?.skipped;
+    const disabled=this.canPreviewCells()&&!this.app.state.view.previewCells;
+    badge.hidden=!disabled&&!rows.length&&!skipped&&!issue;
+    if(!badge.hidden){
+      badge.textContent=disabled?'仅玩家分区':'补入 '+rows.length+' 区 · 只读'+(skipped?' · 省略 '+skipped:issue?' · 异常':'');
+      badge.classList.toggle('partial',!!skipped||!!issue);
+      badge.title=[issue?.message,skipped?'拉近镜头以查看遗漏分区。':'',
+        disabled?'按镜头补入可见分区':'点选对象查看来源，点击这里仅显示玩家已加载的分区。',...rows.slice(0,8)].filter(Boolean).join('\n');
+      badge.onclick=()=>this.app.op('view',{previewCells:!!disabled});
+    }
+    const cell=this.cell;
+    if(!cell||!Object.hasOwn(report?.extra||{},cell.id)||report.extra[cell.id].scene!==cell.scene||
+       this.app.state.editorScene!==cell.root){
+      this.cell=null;
+      source.hidden=true;
+      return;
+    }
+    source.hidden=false;
+    source.textContent='打开来源 · '+cell.id+'/'+cell.entity+' ↗';
+    source.title=cell.scene+'　·　'+cell.entity+'　修改来源会影响所有引用此文件的分区';
+    source.onclick=()=>this.app.scenes.open(cell.scene,cell.entity,undefined,cell);
+  }
+  readCell(hit){
+    this.cell={...hit.cell,root:this.app.state.editorScene};
+    this.cells(hit.cells);
+    if(this.app.state.selection)this.app.select('');
   }
   render(force=false){
     if(!this.player.api||!this.player.last||!force&&this.app.state.view.mode==='game')return;
@@ -125,7 +171,7 @@ export class Scene{
     if(!inside(point,this.canvas))return {id:'',surface:null,bounds:null,coverage:[],reason:'outside'};
     const args={...this.request(view==='game',excluded),point};
     if(rect)args.rect=rect;
-    if(this.player.native)return this.player.observe(args).then(result=>result.pick);
+    if(this.player.native)return this.player.observe(args).then(({pick,cells})=>cells?{...pick,cells}:pick);
     const result=this.player.api.control(args);
     if(!result.ok)throw Error(result.errors?.join(' ')||'拾取失败。');
     return result.pick;
@@ -326,6 +372,7 @@ export class Scene{
     const [x,y]=d.start,[a,b]=[clamp(d.p[0],0,width),clamp(d.p[1],0,height)];
     if(!d.changed||Math.abs(x-a)<2||Math.abs(y-b)<2){
       const hit=await this.selectAt(d.start);
+      if(hit.cell?.preview)return this.readCell(hit);
       if(hit.id&&(!d.subtract||this.app.state.selectedIds.includes(hit.id)))this.app.select(hit.id,true);
       return;
     }
@@ -470,6 +517,8 @@ export class Scene{
           if(pending.cancelled||this.app.state.revision!==s.revision)return;
         }
         const doc=s.document.values.entities;
+        if(hit.cell?.preview)return this.readCell(hit);
+        if(this.cell){this.cell=null;$('#viewCellSource').hidden=true;}
         if(s.tool==='moveXZ'&&!l.flat&&!this.app.scenes.foreign&&!this.app.review.active&&
            hit.id&&Object.hasOwn(doc,hit.id)&&(hit.surface?.kind==='mesh'||hit.p||hit.kind==='collider')){
           const group=grips(doc,s.selectedIds,hit.id);

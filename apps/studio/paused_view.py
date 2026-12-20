@@ -15,6 +15,8 @@ FRAME_ARGS = {
     "view",
     "camera3d",
     "hidden",
+    "previewCells",
+    "clearFog",
     "timeOffset",
     "stamp",
     "content",
@@ -111,6 +113,22 @@ def prepare(session, args, *, allow_game_scene=False):
         query["timeOffset"] = offset
     if view == "scene" or "camera3d" in args:
         query["camera3d"] = camera
+    descriptor = getattr(getattr(host, "player", None), "descriptor", None)
+    features = descriptor.get("observe", ()) if isinstance(descriptor, dict) else ()
+    for option, feature in (("previewCells", "cells"), ("clearFog", "clearFog")):
+        if option in args:
+            require(view == "scene" and type(args[option]) is bool, "请在场景视角使用布尔值 previewCells 或 clearFog。")
+            require(not args[option] or feature in features, "播放器未提供该场景观察功能。", "unsupported_host")
+    if view == "scene":
+        if (
+            "cells" in features
+            and world.get("partition")
+            and not session.view["solo"]
+            and args.get("previewCells", session.view.get("previewCells", True))
+        ):
+            query["cells"] = "camera"
+        if "clearFog" in features and args.get("clearFog", session.view.get("clearFog", False)):
+            query["clearFog"] = True
 
     def draw(request, *, pixels=None, game=False):
         if pixels is not None:
@@ -140,6 +158,7 @@ def prepare(session, args, *, allow_game_scene=False):
             camera3d=camera,
             timeOffset=offset,
             hidden=hidden,
+            **({"clearFog": True} if query.get("clearFog") else {}),
         ),
         world.get("environment") or session.doc.current["environment"],
         world.get("cloth3d"),

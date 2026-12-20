@@ -22,6 +22,7 @@ class ViewObjects {
     Table* source_{};
     std::vector<std::pair<Entity*, Transform>> poses_;
     std::vector<Entity*> hidden_;
+    std::vector<std::string> added_;
 
   public:
     explicit ViewObjects(Table& view) : view_(view) {}
@@ -33,7 +34,7 @@ class ViewObjects {
         for (const auto& [key, value] : request.items())
             if (key != "op" && key != "camera2d" && key != "camera3d" && key != "preview" && key != "previews" &&
                 key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats" &&
-                key != "lightingLayout")
+                key != "lightingLayout" && key != "cells" && key != "clearFog")
                 return false;
         for (const auto& edit : edits)
             for (const auto& [key, value] : edit.items())
@@ -62,6 +63,14 @@ class ViewObjects {
             hidden_.push_back(&entity);
         entity.visible = false;
     }
+    void append(Table& cells) {
+        if (source_) {
+            added_.reserve(cells.size());
+            for (const auto& row : cells)
+                added_.push_back(row.first);
+        }
+        view_.merge(cells);
+    }
     ~ViewObjects() {
         if (!source_)
             return;
@@ -69,6 +78,8 @@ class ViewObjects {
             entity->visible = true;
         for (auto it = poses_.rbegin(); it != poses_.rend(); ++it)
             static_cast<Transform&>(*it->first) = it->second;
+        for (const auto& id : added_)
+            view_.erase(id);
         source_->swap(view_);
     }
 };
@@ -373,8 +384,34 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
                 target.probe = e.probe;
         }
     }
+    if (request.value("clearFog", false)) {
+        const auto& camera = world.camera3d;
+        const double half =
+            camera.ortho ? camera.height * .5 : camera.farPlane * std::tan(glm::radians(camera.fov) * .5);
+        const double distance = std::hypot(half * c.width / c.height, half, camera.farPlane);
+        world.environment.fogStart = static_cast<float>(std::min(distance + 1, 1.e30));
+        world.environment.fogEnd = world.environment.fogStart * 2;
+        world.environment.mistDensity = 0;
+    }
+    bool trimCells = false;
+    if (request.contains("cells")) {
+        if (isolated || !live_->cells)
+            throw std::invalid_argument("cell observation needs a partitioned scene");
+        auto preview = live_->cells->preview(world, static_cast<float>(c.width) / c.height, request.at("cells"));
+        if (!preview.objects.empty() && !live_->beforeCells) {
+            const auto assets = live_->assets->stats();
+            auto& keep = live_->beforeCells.emplace();
+            for (const auto& entry : assets.at("files").items())
+                keep.insert(entry.key());
+        }
+        objects.append(preview.objects);
+        trimCells = preview.trim;
+        result["cells"] = std::move(preview.report);
+    }
     if (request.contains("additions"))
         addVisuals(world, request.at("additions"), read, isolated);
+    if (trimCells && live_->beforeCells)
+        trimPreview(&world);
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
             if (auto* e = world.find(key.get<std::string>()))
@@ -404,6 +441,11 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
         const auto& b=hit.bounds;
         result["pick"]={{"id",hit.id},{"surface",hit.surface},{"coverage",hit.coverage},
                         {"bounds",hit.id.empty()?Json(nullptr):Json::array({b.x,b.y,b.w,b.h})}};
+        if (request.contains("cells")) {
+            const auto cell = live_->cells->source(hit.id);
+            if (!cell.is_null())
+                result["pick"]["cell"] = cell;
+        }
         if (!hit.region.is_null()) result["pick"]["region"]=hit.region;
         if (!hit.regionCandidates.empty()) result["pick"]["regions"]=hit.regionCandidates;
     } else {

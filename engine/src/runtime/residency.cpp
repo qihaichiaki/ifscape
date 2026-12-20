@@ -3,10 +3,8 @@
 #include <algorithm>
 
 namespace ifscape {
-void Runtime::trimMedia() {
-    // Retire in a single batch after all game/physics hooks, including a
-    // manual teleport followed by a second transfer in the same tick.
-    auto& s = *live_;
+namespace {
+Assets::Names inUse(Session& s) {
     auto& c = s.ctx;
     Assets::Names keep;
     auto mark = [&](const std::string& key) {
@@ -23,6 +21,37 @@ void Runtime::trimMedia() {
     for (const auto& command : c.ui.commands())
         if (command.kind == UI::Command::Image)
             mark(command.content);
+    return keep;
+}
+} // namespace
+#ifdef IFSCAPE_DEV
+void Runtime::trimPreview(const World* view) {
+    // An editor pan must not retire gameplay preloads, animation state,
+    // physics contacts, or increment the streamer's counters.
+    auto& s = *live_;
+    auto keep = inUse(s);
+    keep.insert(s.beforeCells->begin(), s.beforeCells->end());
+    if (view)
+        scene::mediaIn(*view, [&](const std::string& key, bool) {
+            if (!key.empty())
+                keep.insert(key);
+        });
+    s.assets->expand(keep);
+    s.graphics->trim(keep);
+    s.sockets.trim(keep);
+    s.assets->trimMedia(keep);
+    if (!view) {
+        s.cells->clearPreview();
+        s.beforeCells.reset();
+    }
+}
+#endif
+void Runtime::trimMedia() {
+    // Retire in a single batch after all game/physics hooks, including a
+    // manual teleport followed by a second transfer in the same tick.
+    auto& s = *live_;
+    auto& c = s.ctx;
+    auto keep = inUse(s);
     s.assets->expand(keep);
     if (s.graphics)
         s.graphics->trim(keep);

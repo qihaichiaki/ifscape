@@ -41,6 +41,7 @@ struct Session {
 #ifdef IFSCAPE_DEV
     // Retain the last game draw while the editor uses the same renderer.
     Json beforeObserver;
+    std::optional<Assets::Names> beforeCells;
 #endif
     std::unique_ptr<Game> game;
     std::unique_ptr<Script> script;
@@ -155,6 +156,9 @@ private:
     void gameplay(const char* hook);
     void animate();
     void trimMedia();
+#ifdef IFSCAPE_DEV
+    void trimPreview(const World* view = nullptr);
+#endif
 #ifndef IFSCAPE_RELEASE
     Json benchmark(int frames, int warmup, bool render, Json* trace);
     friend class PacedReplay;

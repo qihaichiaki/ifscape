@@ -12,6 +12,93 @@ from apps.studio.tests.test_partitions import MAIN, PIER, PORT, QUALIFIED, TIMBE
 from toolchain.projects.project import read_object, write_json
 
 
+def observer_isolation(exe):
+    from tests.support.host import native
+
+    camera = dict(eye=[32, 2.24, 8], target=[32, 2.24, 0], fov=43)
+    with native(exe) as player:
+
+        def study(**changes):
+            query = {"camera3d": camera, "point": [640, 360], **changes}
+            return player.command(dict(op="session", action="observe", query=query))
+
+        def hold():
+            return player.command(dict(op="session", action="hold"))["final"]
+
+        before = hold()
+        baseline = study()["pick"]
+        actual = study(cells=["远"])
+        require(actual["pick"]["id"] == "远/arch/lamp" and actual["pick"]["cell"]["preview"], actual)
+        for invalid in (
+            {"cells": ["远", "远"]},
+            {"cells": ["scenes/main.json"]},
+            {"cells": ["远"] * 65},
+            {"cells": "camera", "rect": [0, 0, -4, 1]},
+        ):
+            require(not study(**invalid)["ok"], "Invalid observer input accepted")
+            require(study()["pick"] == baseline, "A failed pick left temporary entities in the player")
+        after = hold()
+        require(
+            all(before[k] == after[k] for k in ("entities", "partition", "state")), "Player changed during inspection"
+        )
+        require(player.send(dict(op="step", frames=1))["ok"], "Cannot advance from a held cell preview")
+        require("远/arch/lamp" not in hold()["entities"], "A preview entered the player after resume")
+
+
+def inactive_pier(page, run, reports):
+    """A distant instance shares every local name with the active piers and the host gate."""
+    before = inspect(run)
+    if before["host"]["connection"] != "process":
+        return
+    require("cells" in before["host"]["session"]["observe"], "Missing cell observation capability")
+    camera = dict(eye=[32, 2.24, 8], target=[32, 2.24, 0], fov=43)
+    command(page, run, "view", dict(mode="scene", camera=camera, grid=False))
+    page.wait_for_selector("#viewCells")
+    hit = run.op("pick", dict(point=[640, 360]))["result"]
+    cell = hit["cell"]
+    require(hit["id"] == "远/arch/lamp" and cell["preview"] and cell["scene"] == PIER, hit)
+    require(hit["cells"]["entities"] == 16 and list(hit["cells"]["extra"]) == ["远"], hit["cells"])
+    page.mouse.click(*point(page, 640, 360))
+    page.wait_for_selector("#viewCellSource")
+    shot(page, reports / "shared-source.png")
+    page.locator("#viewCells").click()
+    page.wait_for_function("()=>document.querySelector('#viewCells').textContent==='仅玩家分区'")
+    only = run.op("pick", dict(point=[640, 360]))["result"]
+    require(only["id"] != hit["id"], "Distant cell leaked into gameplay")
+    page.locator("#viewCells").click()
+    page.wait_for_function("()=>document.querySelector('#viewCells').textContent.includes('补入')")
+    placement = run.op("placeInView", dict(source="@cube", point=[835, 615], image=True))["result"]
+    require(placement["cell"]["id"] == "远" and placement["destination"] == MAIN, placement["hit"])
+    press(page, "asset:@cube")
+    page.fill("#placeName", "crate")
+    press(page, "placeModel")
+    page.mouse.move(*point(page, 835, 615))
+    page.wait_for_function("()=>document.querySelector('#placeHint').textContent.includes('宿主')")
+    page.mouse.click(*point(page, 835, 615))
+    page.wait_for_selector('.node[data-node="crate"]')
+    page.wait_for_selector("#scenePixels[aria-busy=false]")
+    actual = inspect(run)
+    position = actual["runtime"]["entities"]["crate"]["position"]
+    require(
+        abs(position[1] - placement["add"][0]["position"][1]) < 0.001 and abs(position[1] - 0.495) < 0.001,
+        "Wrong deck height",
+    )
+    require(before["runtime"]["partition"] == actual["runtime"]["partition"], "Preview cell activated")
+    shot(page, reports / "distant-pier.png")
+    command(page, run, "undo")
+    require(inspect(run)["content"] == before["content"], "Undo lost prior scene")
+    page.mouse.click(*point(page, 640, 360))
+    page.locator("#viewCellSource").click()
+    page.wait_for_selector('[data-action="cellHost"]')
+    child = inspect(run)
+    require(child["selection"] == "arch/lamp" and child["editorScene"] == PIER, "Wrong source link")
+    press(page, "cellHost")
+    page.wait_for_selector("#cellMap")
+    require(page.locator("#cellId").input_value() == "远", "Wrong bound cell")
+    press(page, "dismiss")
+    command(page, run, "view", dict(camera={}, grid=True))
+
+
 def source_roundtrip(page, run, game, reports):
     # All three lamps have the same local ID, including the one in the host.
     page.mouse.click(*point(page, 338, 302))
@@ -242,6 +329,23 @@ def large_world(page, run, game, reports):
     page.wait_for_selector("#modal", state="hidden", timeout=30000)
     cells[-1]["origin"][1] = 5
     require(read_object(file) == scene, "Writeback changed an unrelated cell")
+    prior = inspect(run)
+    if prior["host"]["connection"] != "process":
+        return
+    camera = dict(eye=[384, 260, 392], target=[384, 0, 392], up=[0, 0, -1], ortho=True, height=240, far=520)
+    command(page, run, "view", dict(camera=camera, mode="scene", grid=False))
+    page.wait_for_function("()=>document.querySelector('#viewCells').textContent.includes('省略')")
+    page.locator("#clearFog").click()
+    page.wait_for_function("()=>document.querySelector('#clearFog').classList.contains('on')")
+    page.wait_for_selector("#scenePixels[aria-busy=false]")
+    shot(page, reports / "coverage.png")
+    hit = run.op("pick", dict(point=[640, 360]))["result"]
+    require(hit["cell"]["id"] == "远桥.976" and hit["cell"]["preview"], hit["id"])
+    require(len(hit["cells"]["extra"]) == 64 and hit["cells"]["skipped"] > 0, "Observer ignored per-view budget")
+    item = {"source": "@cube", "point": [1, 1]}
+    require(run.op("placeInView", item, code=1)["error"]["code"] == "no_surface", "Placement silently fell to y=0")
+    require(not run.op("placeInView", dict(**item, ignore=True))["result"]["hit"], "Explicit ground ignored")
+    require(prior["runtime"]["partition"] == inspect(run)["runtime"]["partition"], "Framing changed the player")
 
 
 def exercise(page, run, game, reports):
@@ -249,6 +353,7 @@ def exercise(page, run, game, reports):
     require(set(runtime["partition"]["active"]) == {"北.1", "南"}, "Expected two active piers")
     original = {name: (game.path / name).read_bytes() for name in (MAIN, PORT, TIMBER)}
     shot(page, reports / "harbour.png")
+    inactive_pier(page, run, reports)
     grade_scene(page, run, game, reports)
     arrays(page, run, reports)
     source_roundtrip(page, run, game, reports)
@@ -273,6 +378,8 @@ def main():
     home = args.work / "home"
     home.mkdir()
     build = build_player(game, args.work, args.target, jobs=args.jobs)
+    if args.target == "windows":
+        observer_isolation(build / "bin" / (game.id + ".exe"))
     with server(game.path, home, use_build=True, build_dir=build, target=args.target) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
