@@ -11,7 +11,7 @@ try {
     $flags = @('/nologo', '/optimize+', '/platform:x64', '/codepage:65001', "/win32icon:$icon")
     & $csc @flags '/target:exe' "/out:$Dest\Ifscape.Cli.exe" $common $assembly
     if ($LASTEXITCODE) { throw 'CLI compilation failed' }
-    & $csc @flags '/target:winexe' "/out:$Dest\Ifscape.exe" "/resource:$PSScriptRoot\Launcher.xaml,Launcher.xaml" '/define:DESKTOP' "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" '/r:System.Xaml.dll' '/r:System.Web.Extensions.dll' '/r:System.Windows.Forms.dll' $common "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\HubViews.cs" $assembly
+    & $csc @flags '/target:winexe' "/out:$Dest\Ifscape.exe" "/resource:$PSScriptRoot\Launcher.xaml,Launcher.xaml" '/define:DESKTOP' "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" '/r:System.Xaml.dll' '/r:System.Web.Extensions.dll' '/r:System.Windows.Forms.dll' $common "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\HubViews.cs" "$PSScriptRoot\PlayerSettings.cs" $assembly
     if ($LASTEXITCODE) { throw 'Launcher compilation failed' }
 } finally {
     Remove-Item -LiteralPath $assembly

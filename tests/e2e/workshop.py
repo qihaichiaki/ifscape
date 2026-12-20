@@ -400,13 +400,19 @@ def exercise(kit, work, desktop):
             work,
         ],
         cwd=cwd,
-        env=dict(env, IFSCAPE_TEST_GAME=game["id"], IFSCAPE_TEST_NATIVE="1" if native else "0"),
+        env=dict(
+            env,
+            IFSCAPE_TEST_GAME=game["id"],
+            IFSCAPE_TEST_PLAYER_COPY=str(folder),
+            IFSCAPE_TEST_NATIVE="1" if native else "0",
+        ),
         capture_output=True,
         timeout=1900,
         encoding="utf-8",
         errors="replace",
     )
     require(result.returncode == 0 and "DONE" in result.stdout, (result.stdout + result.stderr)[-2400:])
+    require("PLAYER_SETTINGS_OK" in result.stdout, "Player settings were not saved and restored")
     require(not native or "NATIVE OK" in result.stdout, "Native play action not exercised")
     files = [Path(line[4:]) for line in result.stdout.splitlines() if line.startswith("ZIP ")]
     require(len(set(files)) == 2 and all(p.is_relative_to(work) for p in files), "Lost an export")

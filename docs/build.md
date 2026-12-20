@@ -36,6 +36,39 @@ if ($LASTEXITCODE -eq 0) { python ifscape.py validate '..\蓝港 试验' --json 
 - 新存档 ID 自动分配，不读取相邻工程或最近列表。显式 `--id` 不能沿用来源 ID，也不能命中当前存档根目录下的已有位置。其他未打开工程仍可能使用你手填的 ID，推荐自动分配。Windows 会在同一卷核对临时副本和源文件内容，再一次性发布到空闲路径。预演后遇到修改、链接、同名目录或存档冲突时，请检查冲突并重新预演。
 - 建立副本不会构建或运行代码。验证通过后，在新工程上运行项目回放。若要搬迁同一个游戏并继续使用旧存档，请保留原 ID，另行迁移工程和个人数据。
 
+## 作品设置
+
+在工作台保存草稿，回到若境中心的「我的工程」，选中工程后点「作品设置」。修改项目名称、设计分辨率、程序图标、封面、快捷键或渲染器。先预览改动，再保存。作品名称独立于工程文件夹和存档 ID。内置游戏与模板请先「从此新建」。
+
+命令行只接受选定的工程目录或 `game.json` 路径。省略修改选项只读现有设置。携带修改选项时默认返回预演，`changes` 给出逐项差异，`files` 列出要写的文件，`--images` 可选返回两幅 PNG 小图。`--expect` 能锁定读到的 `revision`。
+
+```powershell
+python ifscape.py hub player '..\MyGame' --json
+$plan = python ifscape.py hub player '..\MyGame' --title '雾港' --width 1600 --height 900 --fullscreen on --json | ConvertFrom-Json
+if (-not $plan.ok) { throw $plan.error.message }
+$plan.changes
+```
+
+确认差异后，在同一终端重复选项并传 `--apply`。预演后修改过设置、原图或目标文件时，请重新预览。
+
+```powershell
+if ($plan.token) {
+    $saved = python ifscape.py hub player '..\MyGame' --title '雾港' --width 1600 --height 900 --fullscreen on --apply $plan.token --json | ConvertFrom-Json
+    if (-not $saved.ok) { throw $saved.error.message }
+    $saved.backup
+}
+```
+
+可用 `--icon` 和 `--cover` 选择本地 PNG、JPEG 原图，图标另接受 ICO。输入限制为 16 MiB、长边 16384、总计 33,554,432 像素。图标缩放后用透明边缘补齐，在 `assets/icon.ico` 生成 16 至 256 像素的十种尺寸。工程库封面居中裁切为 960 × 540，保存到 `cover.png`，不会打入玩家包。请使用有权分发的素材。
+
+```powershell
+python ifscape.py hub player '..\MyGame' --icon '.\art\mark.png' --cover '.\art\key.jpg' --json
+```
+
+`--fullscreen on` 允许 Windows 玩家按 F11 切换全屏，初始窗口仍会按桌面可用空间缩放。`--screenshots on` 允许按 F10 保存截图。`--pixel-art on` 为 2D 贴图使用像素画采样。`--renderer` 和 `--textures` 对应下文的 Windows 渲染与纹理选项。切换分辨率后请检查 HUD、镜头和回放坐标。已启动的工作台请重新打开，已导出的游戏需重新构建。
+
+每次保存前会在工作台历史目录留存原稿。可点「撤销上次保存」，或用 `hub player '..\MyGame' --undo 保存记录ID` 预览后再加 `--apply` 确认。保存记录 ID 取自 `receipt` 或重新读取时的 `lastReceipt`。撤销仅在三个文件仍匹配时可用。遇到 `rollback_conflict` 请保留现状，将报错 `path` 内的原稿与工程中对应文件核对后再恢复。
+
 ## 改一次内容要做多少工作
 
 想从一个资源追到它的场景和实机使用位置，见[查找引用与核对实机资源](asset-audit.md)。检查同步渲染、逻辑与阶段耗时，见[Windows 原生帧分析](frame-profile.md)。
