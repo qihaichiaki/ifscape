@@ -57,6 +57,7 @@ add_library(ifscape_core STATIC
   src/runtime/menu.cpp
   src/runtime/runtime.cpp
   src/scene/motion3d.cpp
+  src/scene/prefabs.cpp
   src/scene/sequence3d.cpp
   src/scene/world.cpp
   src/scripting/script.cpp

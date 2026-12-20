@@ -723,6 +723,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "audio_streams.hpp"
 #include "audio_rooms.hpp"
 #include "acoustic_scenes.hpp"
+#include "prefabs.hpp"
 #include "soundbank.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
@@ -1804,6 +1805,7 @@ void interactionTests() {
 
 int main() {
     try {
+        prefabTests();
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         collision3DTests();
         mesh3DTests();

@@ -1039,8 +1039,12 @@ struct Script::Impl {
             return 1;
         }
         if (op == "set") set(c.world.get(str(1)), json(2));
-        else if (op == "create") return snapshot(&c.world.create(str(1), str(2, "")));
-        else if (op == "destroy") c.world.destroy(str(1));
+        else if (op == "create") {
+            if (lua_isnoneornil(L, 3))
+                return snapshot(&c.world.create(str(1), str(2, "")));
+            return snapshot(&c.world.create(str(1), str(2), json(3)));
+        } else if (op == "destroy")
+            c.world.destroy(str(1));
         else if (op == "reset") c.reset();
         else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}),optionalData(2));
         else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));

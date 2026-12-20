@@ -181,7 +181,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     s.scene=scene.empty() ? cfg.at("scene").get<std::string>() : std::move(scene);
     try {
         const auto description = s.data->json(s.scene);
-        c.world=World::fromJson(description);
+        c.world = World::fromJson(description, [&](const std::string& name) { return s.data->json(name); });
         c.world.media_ = s.assets;
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
