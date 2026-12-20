@@ -9,6 +9,7 @@ import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {readOverhead} from './overhead-data.js';
+import {aimLight} from './light-aim.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {readMotion} from './motion-replay.js';
@@ -277,6 +278,7 @@ class Workbench{
     if(op==='focus')return readFocus(this,args);
     if(op==='moveInView')return this.player.observer.moveInView(args);
     if(op==='overhead')return readOverhead(this.player.observer,args);
+    if(op==='aimLight')return aimLight(this.player.observer,args);
     if(op==='input.extract')return extractInput(this,args);
     if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
@@ -545,6 +547,7 @@ class Workbench{
     else if(['duplicate','array','scatter','redrawBrush','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
+    else if(action==='fillLight')await showLighting(this,{newLamp:true});
     else if(action==='materials')await showMaterials(this);
     else if(action==='collision')await showCollision(this);
     else if(action==='joints')await showJoints(this);
