@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from itertools import product
 from math import isfinite
 
+from toolchain.assets.materials import resolve
 from toolchain.build.identity import fingerprint
+from toolchain.projects.project import Problem
 from .composition import UNIT_BOX
 from .document import require
 from .transforms import angles, matrix, mul, pose, rotation
@@ -25,7 +27,7 @@ class Picture:
     size: list
 
 
-def picture(entry, files, digests, lighting):
+def picture(entry, files, digests, lighting, *, read_material=None):
     """Return reusable, normalized geometry. No input entity is modified."""
     rows = {}
     media = {}
@@ -62,6 +64,13 @@ def picture(entry, files, digests, lighting):
                 row.update(parentNode=item["parentNode"], parentNodeFrame=item["parentNodeFrame"])
         if item.get("mesh"):
             mesh = dict(item["mesh"])
+            if mesh.get("materials") and read_material:
+                # Flatten only for the isolated draw. This puts every
+                # surviving map (and its hash) in this tile's media set.
+                try:
+                    mesh["materials"] = {name: resolve(slot, read_material) for name, slot in mesh["materials"].items()}
+                except ValueError as error:
+                    raise Problem("invalid_material", str(error)) from error
             require(not mesh.get("instances"), "请单击查看实例组。", "manual_preview")
             # Force the authored near mesh. Screen size in a contact sheet
             # must not select an unrelated LOD or influence another tile.

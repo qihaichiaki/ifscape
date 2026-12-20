@@ -2,6 +2,7 @@
 import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
+import {MaterialLibrary,prepareLibrary} from './material-library.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
@@ -52,14 +53,16 @@ class Materials extends Trial{
   beforeName='原材质';
   aimHint='Alt 单击取材质';
   canFrame=true;
-  tabs=[['surface','表面'],['layers','涂层'],['glow','发光'],['maps','贴图'],['motion','动态']];
+  tabs=[['surface','表面'],['library','共享'],['layers','涂层'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
-  constructor(app,tab){
+  static prepare=prepareLibrary;
+  constructor(app,{tab,library}){
     super(app);
-    this.model=new MaterialEdits(this.s,this.live,this.player.observer.hit);
+    this.model=new MaterialEdits(this.s,this.live,this.player.observer.hit,library);
     const {primary}=this.model;
     this.textures=new TextureDesk(this);
-    if(tab==='maps')this.tab=tab;
+    this.library=new MaterialLibrary(this);
+    if(tab==='maps'||tab==='library')this.tab=tab;
     this.header=`<div class="material-header">
       <div class="material-title">${icon('cube',15)}<strong class="clip" title="${esc(this.id)}">${esc(this.id)}</strong>
         <span id="matFile" class="clip"></span></div>
@@ -124,6 +127,7 @@ class Materials extends Trial{
   }
   close(){
     this.textures.close();
+    this.library.mount(null);
     this.stopFlash();
     super.close();
   }
@@ -159,6 +163,8 @@ class Materials extends Trial{
         '<p class="hint">点击粗糙度或金属度标签恢复自动取值。</p>'+
         (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
           '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
+    }else if(tab==='library'){
+      html='<div id="matLibrary"></div>';
     }else if(tab==='layers'){
       const meta=this.model.meta(),mesh=this.model.primary.mesh;
       const reason=mesh.unlit||meta?.unlit?'此表面不参与光照，无法显示高光。':
@@ -189,6 +195,7 @@ class Materials extends Trial{
     }
     this.panel.innerHTML=html+'<p id="matHint" class="hint"></p>';
     this.textures.mount($('#mapDesk',this.panel));
+    this.library.mount($('#matLibrary',this.panel));
     this.mirror.mount(tab==='surface');
     this.panel.scrollTop=0;
     this.refresh();
@@ -224,7 +231,9 @@ class Materials extends Trial{
     }
     const origin=!edit?.remove&&source.has(key)?'场景覆盖':
       key!=='*'&&m.override(m.primary,'*')?'通配覆盖 *':slot?.ifscape?'模型内置效果':'模型基础值';
-    $('#matSource').textContent=(edit?.remove?'移除后使用':'来源 · ')+origin+
+    const shared=m.raw().source;
+    $('#matSource').title=shared||'';
+    $('#matSource').textContent=shared?'共享 · '+shared.split('/').at(-1):(edit?.remove?'移除后使用':'来源 · ')+origin+
       (slot?.maps?.length?' · 内置 '+slot.maps.map(v=>mapName[v]||v).join('、'):'');
     const hint=$('#matHint'),alerts=[];
     if(this.hidden.includes(this.id)||!this.live.entities[this.id]?.visible)alerts.push('当前视口已隐藏主对象。');
@@ -293,6 +302,7 @@ class Materials extends Trial{
       }
     }
     this.textures.sync();
+    this.library.sync();
     this.schedule();
   }
   input(el){
@@ -314,7 +324,16 @@ class Materials extends Trial{
     m.set({[field]:value});
     this.refresh(el);
   }
+  async draw(){
+    const plan=this.library.plan,result=await super.draw();
+    if(plan&&plan===this.library.plan&&this.desk.isConnected)$('[data-confirm]',this.library.root).disabled=!result;
+    return result;
+  }
   proposal(){
+    if(this.library.plan){
+      const {previews,hint}=this.library.plan;
+      return {changes:[],request:{...this.baseRequest(),previews},hint};
+    }
     const m=this.model,{changes,previews}=m.proposal();
     const scope=previews.length?previews.length+' 个对象 · '+changes.length+' 处覆盖。':'保留原模型。';
     let hint=scope+'应用后从开局重新运行，可整体撤销。';

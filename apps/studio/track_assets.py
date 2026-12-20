@@ -1,4 +1,4 @@
-"""Mounted JSON tracks share one bounded reader, conflict check, archive and atomic publish."""
+"""Mounted JSON assets share one bounded reader, conflict check, archive and atomic publish."""
 
 from pathlib import Path
 import re
@@ -33,6 +33,11 @@ def budget(value, depth=0, kind="sequence"):
 
 
 def name(file, kind):
+    if kind == "material":
+        from toolchain.assets.relocate_paths import asset
+
+        require(asset(file).endswith(".material.json"), "请选择 assets/ 下的 .material.json。", "invalid_material_path")
+        return file[len("assets/") :]
     prefix = PREFIX[kind]
     require(
         isinstance(file, str) and file.startswith(prefix), f"请选择 {prefix} 下的 JSON。", f"invalid_{kind}_path"
@@ -59,7 +64,7 @@ def target(project, file, kind):
         require(not locations.linked(path), "拒绝写入链接。", "protected_path")
         child = path / part
         if path.exists():
-            require(path.is_dir(), "轨道目录已被文件占用。", "protected_path")
+            require(path.is_dir(), "资源目录已被文件占用。", "protected_path")
             matches = [p.name for p in path.iterdir() if folded(p.name) == folded(part)]
             require(
                 matches == ([part] if child.exists() else []),

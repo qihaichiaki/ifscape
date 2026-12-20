@@ -80,10 +80,15 @@ export async function reviewResources(app){
 export async function reloadResources(app,args){
   const p=app.player,s=app.state;
   if(s.revision!==args.revision||s.editorScene!==args.scene)throw Error('工程已变动，请重新检查。');
-  const {sequence,input,instances}=args,track=sequence||input;
+  const {sequence,input,instances,material}=args,track=sequence||input;
   const brush=instances?.local&&app.brushSave?.file===instances.file?app.brushSave:null;
   if(instances?.local&&!brush)throw Error('已中止烘焙。');
-  ready(app,track,brush);
+  function checkMaterial(){
+    if(!material?.local)return;
+    if(!app.trial?.saving||!app.trial.dialog.open||app.trial.pendingFile!==material.file)throw Error('已中止保存材质。');
+  }
+  checkMaterial();
+  ready(app,track||material,brush);
   brush?.check();
   if(track){
     if(p.native&&p.stopped)await p.operate('pause');
@@ -110,6 +115,7 @@ export async function reloadResources(app,args){
     if(p.native){
       await p.call('prepare',{key:args.key,recording:clip});
       brush?.check(true);
+      checkMaterial();
       const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
         op:'resources.accept',args:{key:args.key}});
       await app.install(accepted,'',{lastClip:lastClip||p.lastClip});
@@ -134,6 +140,7 @@ export async function reloadResources(app,args){
     if(instances&&(reply.final.scene!==args.scene||reply.final.entities[instances.id]?.mesh?.instances!==instances.file))
       throw Error('开局未找到散布组，已中止烘焙。');
     brush?.check(true);
+    checkMaterial();
     const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
       op:'resources.accept',args:{key:args.key}});
     await app.install(accepted,'',{frame,endpoint,clip,reply,lastClip:lastClip||p.lastClip});
@@ -158,5 +165,6 @@ function refreshed(app,args,lastClip,clip,track){
     ...(args.assetOperation?{asset:app.state.assetUpdate}:{}),
     ...(args.instances?{id:args.instances.id,file:args.instances.file,recipeFile:args.instances.recipeFile,
       source:args.instances.source,count:args.instances.count}:{}),
+    ...(args.material?{file:args.material.file,source:args.material.source}:{}),
     ...(track?{file:track.file,source:track.source}:{})};
 }

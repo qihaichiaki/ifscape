@@ -3,7 +3,7 @@ import {$,api,errorLabel,esc,icon,num} from './ui.js';
 // Texture reads run separately from scene edits. Keep only the last hit's
 // description so opening its trial doesn't scan the same GLB a second time.
 const last=new WeakMap();
-function request(app,s,op,args){
+export function request(app,s,op,args){
   return api('ui',{v:1,op,session:app.session,copy:s.copy,editorScene:s.editorScene,
     args:{...args,stamp:s.stamp}});
 }
@@ -17,7 +17,7 @@ export function describe(app,s,id,file,slot,nodeIndex,materialIndex){
   }
   return last.get(app).value;
 }
-export const originName={model:'模型',slot:'具名覆盖',wildcard:'通配覆盖',mesh:'网格',extras:'内置效果',
+export const originName={model:'模型',slot:'具名覆盖',wildcard:'通配覆盖',mesh:'网格',extras:'内置效果',shared:'共享材质',
   constant:'无贴图',terrain:'地形权重'};
 export const mapName={albedo:'基色',normal:'法线',orm:'粗糙 / 金属',occlusion:'遮蔽',emissionMap:'发光',
   clearcoatMap:'清漆强度',clearcoatRoughnessMap:'清漆粗糙度',clearcoatNormal:'清漆法线',anisotropyMap:'拉丝方向与强度'};

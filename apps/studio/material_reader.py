@@ -88,6 +88,16 @@ def detail(session, mesh, names, args):
         origin, settings = "extras", extras["ifscape"]
     else:
         origin, settings = "model", {}
+    local = settings
+    if "source" in local:
+        from toolchain.assets.materials import resolve
+        from . import material_library
+
+        settings = resolve(local, lambda name: material_library.load(session, name)["material"])
+
+    def via_slot(field):
+        return origin if field in local else "shared"
+
     pbr = row.get("pbrMetallicRoughness", {})
     ext = row.get("extensions", {})
     strength = ext.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)
@@ -120,7 +130,7 @@ def detail(session, mesh, names, args):
         if ground and field == "occlusion":
             via = "terrain"
         elif settings.get(key):
-            current, via = {"file": settings[key]}, origin
+            current, via = {"file": settings[key]}, via_slot(key)
         elif field == "albedo" and mesh.get("texture"):
             current, via = {"file": mesh["texture"]}, "mesh"
         maps[field] = {
@@ -143,16 +153,17 @@ def detail(session, mesh, names, args):
             value, via = 1, "map"
         if field == "anisotropyRotation":
             if field in settings:
-                value, via = value + settings[field], origin
+                value, via = value + settings[field], via_slot(field)
         elif settings.get(field, -1) >= 0:
-            value, via = settings[field], origin
+            value, via = settings[field], via_slot(field)
         effective[field] = {"value": value, "via": via}
     return {
         **info,
         "file": file,
         "slot": slot,
         "origin": origin,
-        "settings": settings,
+        "settings": local,
+        "resolved": settings,
         "model": base,
         "maps": maps,
         "factors": effective,

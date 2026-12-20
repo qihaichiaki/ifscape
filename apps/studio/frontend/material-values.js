@@ -19,7 +19,7 @@ export function references(entity){
   const m=entity.mesh,extra=[entity.sprite?.texture,entity.light?.cookie,entity.probe?.map];
   if(!m)return extra.filter(Boolean);
   const overrides=Object.values(m.materials||{});
-  return [m.model,m.lodModel,m.instances,m.texture,...extra,...overrides.flatMap(v=>maps.map(key=>v?.[key]))].filter(Boolean);
+  return [m.model,m.lodModel,m.instances,m.texture,...extra,...overrides.flatMap(v=>[v?.source,...maps.map(key=>v?.[key])])].filter(Boolean);
 }
 
 const matches=(a,b)=>a===b||!!a&&!!b&&Object.keys(a).length===Object.keys(b).length&&
@@ -43,7 +43,8 @@ export class MaterialEdits{
   edits=new Map();
   entries=new Map();
   batch=false;
-  constructor(state,live,hit){
+  constructor(state,live,hit,library=new Map()){
+    this.library=library;
     this.id=state.selection;
     const assets=new Map(state.assets.map(f=>[f.path,f]));
     for(const id of state.selectedIds){
@@ -84,19 +85,34 @@ export class MaterialEdits{
     if(!edit)return source;
     if(edit.remove)return null;
     if(edit.replace)return edit.replace;
+    if(edit.slots)return edit.slots.get(entry)??null;
     const base=source||this.fallback(entry,key);
-    if(Object.keys(edit.patch).every(k=>same(base[k]??neutral[k],edit.patch[k])))return source;
-    return {...base,...edit.patch};
+    const effective=this.resolve(base);
+    const patch=Object.fromEntries(Object.entries(edit.patch).filter(([k,v])=>!same(effective[k]??neutral[k],v)));
+    return Object.keys(patch).length?{...base,...patch}:source;
   }
-  effective(){
+  raw(){
     return this.override()||this.fallback(this.primary,this.slot);
   }
+  resolve(settings){
+    if(!settings.source)return settings;
+    const {source,...local}=settings,base=this.library.get(source);
+    if(!base)throw Error('请检查共享材质 '+source);
+    return {...base.material,...local};
+  }
+  effective(){
+    return this.resolve(this.raw());
+  }
+  originalSlot(entry=this.primary){
+    return entry.source.get(this.slot)||this.fallback(entry,this.slot);
+  }
   original(){
-    return this.primary.source.get(this.slot)||this.fallback(this.primary,this.slot);
+    return this.resolve(this.originalSlot());
   }
   set(patch){
     const key=this.slot,edit=this.edits.get(key);
-    if(edit?.replace||edit?.remove)this.replace({...this.effective(),...patch});
+    if(edit?.slots||edit?.remove)this.alter(raw=>({...raw,...patch}));
+    else if(edit?.replace)this.replace({...this.raw(),...patch});
     else this.edits.set(key,{patch:{...edit?.patch,...patch}});
   }
   resetField(key){
@@ -104,11 +120,24 @@ export class MaterialEdits{
     if(edit?.patch){
       delete edit.patch[key];
       if(!Object.keys(edit.patch).length)this.edits.delete(this.slot);
-    }else if(edit?.replace||edit?.remove){
-      const old=this.original(),next={...this.effective()};
-      if(key in old)next[key]=old[key];else delete next[key];
-      this.replace(next);
+    }else if(edit?.replace||edit?.remove||edit?.slots){
+      this.alter((raw,entry)=>{
+        const old=this.originalSlot(entry),next={...raw};
+        if(key in old)next[key]=old[key];else delete next[key];
+        return next;
+      });
     }
+  }
+  alter(transform){
+    // Linking, clearing one local setting, or detaching a batch must
+    // preserve each target's own tint, maps and inherited defaults.
+    const slots=new Map();
+    for(const entry of this.entries.values()){
+      if(!entry.slots.has(this.slot))continue;
+      const local=this.override(entry);
+      slots.set(entry,transform(local||this.fallback(entry,this.slot),entry,local));
+    }
+    this.edits.set(this.slot,{slots});
   }
   replace(settings){
     this.edits.set(this.slot,{replace:structuredClone(settings)});
