@@ -711,6 +711,39 @@ Agent 可用只读 `resources.fbx` 列出来源，支持 `query`、`offset` 和 
 
 Agent 用只读操作 `resources.actor` 与 `{"file":"assets/models/actor.glb"}` 读取骨架与动作，加入 `"fit":{"idle":"Idle_Loop","jump":"Jump_Loop","clip":["Walk","Jog"],"out":"assets/actors/hero"}` 获取对应预演。仅工作台本机界面能确认创建。自动化生成与配置详见 [asset actor](actor.md)。
 
+### 在自己的关卡里试跑角色
+
+Windows 下打开用「3D 基础场景」起步的 Lua 关卡。在「导入与管理」选择制作完成的角色预制件，点「在此场景试跑」。在场景视口指向模型表面，滚轮转动人物和跟随镜头，单击选择出生点。Esc 退出。工作台用当前草稿、同一批模型和第三人称运动控制器启动隔离副本，原场景保留在工作台。副本不运行原入口脚本，不读写正式存档。
+
+1. 核对第 6 步的脚点、地面和相机。角色悬空、穿插后移位过大或站到别的物体上时，先重选落点。悬崖边缘能站稳不代表能安全起跑。
+2. 展开「补充障碍碰撞」勾选墙壁或道具，再点「重新试算」。保留已有碰撞。选中的地面和最多 32 个障碍可以临时补静态碰撞。方块和等比球用基本形状，静止 GLB/glTF 用三角面。未设置碰撞的简单方块和等比球合计不超过 12 个时默认勾选。运动、实例流或复杂代理先在检查器设置碰撞。请点选当前源场景的根对象。
+3. **F5** 进入临时窗口。WASD 移动、Shift 冲刺、空格跳、鼠标拖动转视角，R 重来。**F8** 暂停并取回成片、脚点、速度和碰撞对象。可以继续、重开或重选落点。关闭对话框结束试跑，原工作台的现场不会随之推进。
+4. 确定要保留时点「设为游戏入口…」，核对新旧入口后确认。工作台先试载，再创建独立场景、控制脚本和脚步声，最后更新 `game.json`。旧场景、旧脚本和角色源文件原样保留。新文件通常是 `scenes/player.json`、`assets/scripts/player/` 和 `assets/sound/player.wav`，已占用时改用 `player2` 等名字。保留更改前的配置字节和本地回执。在同一工程副本的「导入与管理」点「恢复原入口…」可恢复原配置，新增文件与后续修改继续保留。更改 `game.json` 或旧入口脚本后，请手动核对并合并。切换入口会重读场景，先核对提示中的撤销历史。
+
+入口切换要求没有未保存草稿、原脚本仍为「3D 基础场景」的空白脚本且没有冲突的控制配置。若场上已有名为 `actor` 的同款普通站位模型，试跑副本会在新落点用可玩角色替换它，保留 ID。若同名对象有自定义组件、缩放或不匹配的预制件，请先处理名称冲突。
+
+**接入自定义逻辑**。自定义入口默认只预览。可从 [第三人称运动模板](../templates/locomotion) 复制 `assets/scripts/` 下的 Lua 模块到自己的入口脚本同目录，先将模板的 `main.lua` 改名为 `controller.lua`，不要覆盖同名文件。所有 require 均相对入口目录。如果放入子目录，统一修改这些模块的 require，例如 `require("player.camera")`。合并模板 `game.json` 的 `config` 与 `preload`，保留角色控制相关参数，去掉 `mantle` 和 `controls.mantle`，复制 `assets/sound/step.wav`。将角色预制件登记为 `prefabs.actor.source`，实体使用 `{"id":"actor","prefab":"actor","position":[0,0,2],"rotation":[0,180,0]}`。地面需有匹配 `motion.mask` 的 `body3d`，角色胶囊由控制器负责。入口在对应回调调用以下函数，仅在含角色的场景执行，避免两次更新同一角色。
+
+```lua
+local movement = require("controller")
+return {
+    start = function(c) movement.start(c) end,
+    update = function(c, dt) movement.update(c, dt) end,
+    afterPhysics = function(c, dt) movement.afterPhysics(c, dt) end,
+    draw = function(c) movement.draw(c) end
+}
+```
+
+控制器使用 `c.state.actor`、`view`、`motion` 等状态，并接管游戏相机与角色姿势。已有逻辑请在自有命名空间保存状态。若关卡在地下，设 `config.resetBelow` 为低于可行走地面的位置。
+
+**Agent 试算**。`actor.run` 的 `action:"plan"` 只检查来源，返回拟写入的文件名、控制参数、碰撞与切换限制。省略 `action` 可在隔离播放器中试跑。`at` 是场景中的脚点坐标，`heading` 以度计，默认 180° 朝向 −Z。`surface` 是支撑物 ID，`solids` 是附加障碍。省略 `steps` 查看出生检查后的第 6 步，显式输入从第 0 步起算。`spawn.ok` 为出生检查结果，`sample` 含最终脚点、着地状态、墙面、速度和镜头。两种操作均不写游戏工程。使用已打开的工作台时传 `studio op --session SESSION`，可直接试当前草稿。
+
+```powershell
+python ifscape.py studio project PATH --op actor.run --args '{"entry":"assets/actors/hero/actor.prefab.json","at":[0,0,3],"surface":"ground","solids":["cube"],"steps":[{"op":"key","key":"W","down":true},{"op":"advance","frames":45}]}' --out run.png --json
+```
+
+### 在第三人称模板中更换角色
+
 **在当前场景试用**。从新建或已有的角色预制件点「换用此角色」，核对前后模型、控制动作和挂点后点「试用到场景草稿」。草稿只替换 `prefabs.actor.source`，保留实体坐标、朝向和原件。F5 试玩，F8 留下反馈，Ctrl+Z 可撤销。保存前可回到原预制件，已创建的角色资源仍留在工程。
 
 适用于单独引用外部预制件的 `actor` 实体和 `ifscape.locomotion/1` 控制器。多对象共用同一声明、实例已有网格或属性覆盖、预制件含子项或自定义组件时，请自行整合控制器。工作台核对动画图入口、移动循环、关键动作和挂点，动作是否自然、是否与当前控制脚本完全匹配仍要试玩。

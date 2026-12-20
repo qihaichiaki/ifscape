@@ -5,6 +5,7 @@ import {destination,moveHistory} from './asset-moves.js';
 import {bindImport,bytes,fileDrop,review} from './asset-import.js';
 import {listFbx,reviewFbx,registerFbx,conversionNotice} from './asset-fbx.js';
 import {actorNotice,makeActor,tryActor} from './asset-actor.js';
+import {trySpawn,entryHistory} from './actor-play.js';
 import {details} from './thumbnails.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
@@ -86,6 +87,7 @@ class Assets{
       <input hidden multiple type="file" id="assetImportFiles">
       ${this.app.player.native?'<button id="assetFbx">FBX 导入与更新…</button>':''}
       <button id="assetHistory">${icon('history')}移动记录</button>
+      <button id="assetRestoreEntry" hidden>恢复原入口…</button>
       <span class="push"></span>`+btn('dismiss','','关闭资源管理','关闭'));
     this.dialog=$('#modal');this.root=$('#assetDesk');
     this.right=$('#assetInfo');this.files=$('#assetFiles');this.search=$('#assetQuery');
@@ -102,6 +104,7 @@ class Assets{
     $('#assetHistory').onclick=()=>moveHistory(this);
     if($('#assetFbx'))$('#assetFbx').onclick=()=>listFbx(this);
     bindImport(this);
+    entryHistory(this);
     $('#assetParent').onclick=()=>this.folder(parent(this.path));
     this.folder(file?parent(file):'assets',file);
   }
@@ -217,6 +220,7 @@ class Assets{
     if(model)showModel(this,file);
     if(playable)$('#assetActor').onclick=()=>makeActor(this,file);
     if($('#actorTry'))$('#actorTry').onclick=()=>tryActor(this,file);
+    if($('#actorRun'))$('#actorRun').onclick=()=>trySpawn(this,file);
     if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe,...(update.imports?{imports:update.imports}:{})});
     if(imported&&$('#fbxRegister'))$('#fbxRegister').onclick=()=>registerFbx(this,update.recipe);
     if(model||media)$('#assetOpenPreview').onclick=()=>{

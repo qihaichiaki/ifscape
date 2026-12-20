@@ -239,7 +239,7 @@ def check_history(doc, removed, *, scene_index=None, graph_changed=False, verifi
 class Pending:
     """The existing player and document remain authoritative until the browser can boot this pack."""
 
-    def __init__(self, session, args, candidate=None, *, preview=None, reset=()):
+    def __init__(self, session, args, candidate=None, *, preview=None, reset=(), open_scene=None):
         self.preserve = continuity.selection(args, session.target)
         self.mismatch = None
         reviewed = reviewed_changes(session, args)
@@ -287,12 +287,18 @@ class Pending:
         require(report["ok"], "更新后的工程未通过校验。", "invalid_resources", issues=report["issues"][:8])
         self.index = SceneIndex(project, versions)
         self.doc = (
-            session.doc
-            if session.doc.scene not in reset and session.doc.sources_match(versions)
-            else Document(project, session.doc.scene, scene_index=self.index)
+            Document(project, open_scene, scene_index=self.index)
+            if open_scene
+            else (
+                session.doc
+                if session.doc.scene not in reset and session.doc.sources_match(versions)
+                else Document(project, session.doc.scene, scene_index=self.index)
+            )
         )
         require(self.doc.sources_match(versions), "装入资源期间场景或预制件已更改，请再次扫描。", "source_conflict")
         self.cache = {k: d for k, d in session.library.cache.items() if k not in reset and d.sources_match(versions)}
+        if open_scene:
+            self.cache.pop(open_scene, None)
         removed = session.versions["resources"].keys() - versions["resources"].keys()
         graph_changed = any(
             self.index.hashes[name] != session.versions["resources"].get(name) for name in self.index.names
@@ -324,6 +330,7 @@ class Pending:
             "revision": self.revision,
             "target": self.target,
             "scene": self.doc.scene,
+            **({"fromScene": session.doc.scene} if open_scene else {}),
             "seed": self.doc.docs["game.json"].get("seed", 1),
             "replay": args.get("replay", False),
             "count": plan["total"],
@@ -412,11 +419,17 @@ class Pending:
         session.failed_preview = session.published = session.candidate = None
         if changed:
             dimension = "3d" if self.doc.three else "2d"
-            if dimension != session.dimension:
+            if "fromScene" in self.command:
+                session.editor_arrival = {}
+                session.dimension = dimension
+                session.visit(self.doc.scene, editing=True)
+            elif dimension != session.dimension:
                 library.views.pop(self.doc.scene, None)
                 session.dimension = dimension
                 session.visit(self.doc.scene, editing=True)
-            if self.candidate and self.candidate.kind == "instances":
+            if "fromScene" in self.command:
+                session.reconcile(["actor"] if "actor" in self.doc.rows else [])
+            elif self.candidate and self.candidate.kind == "instances":
                 session.reconcile([self.candidate.id])
             else:
                 session.reconcile(session.selected_ids)

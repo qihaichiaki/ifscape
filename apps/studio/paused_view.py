@@ -155,6 +155,13 @@ def offline(session, request, args):
     require(isinstance(options, dict), "请传入试算参数。")
     options = dict(options)
     recording = options.pop("recording", None)
+    if request["op"] == "actor.run":
+        require(recording is None, "试跑角色请传 steps 作为输入。", "invalid_script")
+        scene = options.pop("scene", session.doc.scene)
+        if scene != session.doc.scene:
+            session.open_scene({"scene": scene})
+        if options.get("action") in ("plan", "receipt"):
+            return session.request({**request, "args": options})
     if isinstance(recording, dict) and "scene" in recording:
         options.setdefault("scene", recording["scene"])
     if options.get("scene", session.doc.scene) != session.doc.scene:
@@ -176,6 +183,10 @@ def offline(session, request, args):
         session.active_paths = {name: root / name for name in session.active_paths}
         session.native = host
         try:
+            if request["op"] == "actor.run":
+                # The private movement scene is the only entry to run.
+                # Never boot the project's own script as a side effect.
+                return session.request({**request, "args": options})
             reply = host.mount(session, recording=recording, raw=True)
             session.runtime = reply["final"]
             result = session.request({**request, "args": options})
