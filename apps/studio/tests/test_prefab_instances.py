@@ -153,6 +153,53 @@ class PrefabInstances(unittest.TestCase):
         self.assertEqual(doc.preview()[doc.scene], self.raw)
         self.assertEqual(self.scene.read_bytes(), saved[doc.scene])
 
+    def test_native_heartbeat_delays_at_most_one_duplicate_after_a_direct_reply(self):
+        self.s.client = "browser-a"
+
+        def poll(base, **kwargs):
+            return self.s.sync(
+                {
+                    "clientId": self.s.client,
+                    "copy": self.s.project.copy_id,
+                    "epoch": self.s.scene_epoch,
+                    "revision": base,
+                    **kwargs,
+                },
+                native_view=True,
+            )
+
+        def edit(value):
+            req = self.ui_request("edit", path=INTENSITY, value=value)
+            reply = self.s.request(req, "ui", native_view=True)
+            self.assertIn("editPatch", reply)
+            return req["base"]
+
+        base = edit(27)
+        self.assertIsNone(poll(base)["state"])
+        # A lost reply is repaired by the next heartbeat without resubmission.
+        state = poll(base)["state"]
+        self.assertEqual(state["document"]["values"]["entities"][CHILD]["light"]["intensity"], 27)
+        self.assertEqual(len(state["document"]["history"]), 1)
+        req = {**self.ui_request("select", id=CHILD), "navigation": True}
+        self.s.request(req, "ui", native_view=True)
+        self.assertIsNone(poll(req["base"])["state"])
+        self.assertEqual(poll(req["base"])["state"]["selection"], CHILD)
+        base = edit(26)
+        self.assertIsNotNone(poll(base - 1)["state"])
+        base = edit(25)
+        self.s.client = "browser-b"
+        self.assertIsNotNone(poll(base)["state"])
+        base = edit(24)
+        self.assertIsNotNone(poll(base, epoch=-1)["state"])
+        self.op("select", id="west")
+        self.assertEqual(poll(base + 1)["state"]["selection"], "west")
+        base = edit(23)
+        self.s.args = object()
+        self.s.send_command("step", {"frames": 1})
+        result = poll(base)
+        self.assertIsNotNone(result["state"])
+        self.assertEqual(result["commands"][0]["op"], "step")
+
     def test_edit_patch_equals_full_packet_and_follows_moving_parents(self):
         doc = self.s.doc.packet()
         for path, value, local, world in (

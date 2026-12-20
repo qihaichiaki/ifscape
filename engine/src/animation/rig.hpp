@@ -98,6 +98,14 @@ struct LocalPose {
     std::vector<float> morphs;
     void blend(const LocalPose& target, float weight);
 };
+// Caller-owned scratch. No shared mutable state on the rig; in particular
+// simultaneous socket and render queries can use different scratch buffers.
+struct PoseWorkspace {
+    LocalPose base, target, blend;
+    std::vector<uint8_t> resolved;
+    std::vector<size_t> chain;
+};
+enum class PoseOutput { Skin, Sockets };
 struct PoseTransition;
 struct MotionCorrection;
 // The static collider loader can use the same layout without decoding any
@@ -127,8 +135,15 @@ struct Rig : NodeLayout {
     LocalPose sample(const std::string& model, const std::string& name, float time, bool loop) const;
     LocalPose basePose(const Mesh& mesh, bool lod = false) const;
     Pose evaluate(const Mesh& mesh, bool lod = false) const;
+    void evaluate(const Mesh& mesh, bool lod, Pose& out, PoseWorkspace& work, PoseOutput output) const;
+    void resolveJoint(Pose& out, PoseWorkspace& work, size_t node) const;
     void constrain(const Mesh& mesh,Pose& pose,const Hierarchy& order) const;
     static Rig load(Assets& assets,const std::string& file);
+
+  private:
+    void sample(LocalPose& pose, const std::string& model, const std::string& name, float time, bool loop) const;
+    void basePose(PoseWorkspace& work, const Mesh& mesh, bool lod) const;
+    void transform(Pose& pose, const LocalPose& local, size_t node) const;
 };
 
 // Independent of a GPU or rendered frame. Multiple attachment queries in the
@@ -143,19 +158,20 @@ public:
   float morph(Assets& assets, const Mesh& mesh, std::string_view node, std::string_view target);
 
 private:
-    const Pose& pose(const Rig& rig,const Mesh& mesh);
-    struct Sample {
-        const Rig* rig{};
-        std::string clip,blend;
-        float time{},blendTime{},weight{};
-        bool loop{},blendLoop{};
-        std::vector<AnimationLayer3D> layers;
-        std::vector<PoseConstraint3D> constraints;
-        std::vector<MorphWeight3D> morphs;
-        std::shared_ptr<const PoseTransition> transition;
-        std::shared_ptr<const MotionCorrection> correction;
-        Pose pose;
-    };
+  const Pose& pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node = {});
+  struct Sample {
+      const Rig* rig{};
+      std::string clip, blend;
+      float time{}, blendTime{}, weight{};
+      bool loop{}, blendLoop{};
+      std::vector<AnimationLayer3D> layers;
+      std::vector<PoseConstraint3D> constraints;
+      std::vector<MorphWeight3D> morphs;
+      std::shared_ptr<const PoseTransition> transition;
+      std::shared_ptr<const MotionCorrection> correction;
+      Pose pose;
+      PoseWorkspace work;
+  };
     std::map<std::string,Rig> rigs_;
     std::map<std::string, NodeLayout> layouts_;
     Sample last_;

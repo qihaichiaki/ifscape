@@ -39,7 +39,13 @@ void DepthLayers::bind(int unit) const {
     glActiveTexture(GL_TEXTURE0+unit);
     glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
 }
-void DepthLayers::prepare(int size,int count,int unit) {
+void DepthLayers::prepare(int size, int count, int unit, int layout) {
+    if (layout_ != layout) {
+        // A different number of full-size spot layers shifts all packed
+        // cube faces even if the existing allocation is large enough.
+        layout_ = layout;
+        ++revision_;
+    }
     if (layers_ && count<=layers_ && (!count || size==size_)) return;
     // A complete texture is required on WebGL even for inactive samplers.
     size_=count?size:1;
@@ -69,6 +75,24 @@ void DepthLayers::begin(int layer, bool clear) const {
     glViewport(0,0,size_,size_);
     if (clear)
         glClear(GL_DEPTH_BUFFER_BIT);
+}
+
+void ShadowView::begin(bool clear, bool partial) const {
+    if (tile < 0) {
+        target.begin(layer, clear);
+        return;
+    }
+    target.begin(layer, false);
+    glViewport(x(), y(), size(), size());
+    if (!clear)
+        return;
+    if (!partial) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(x(), y(), size(), size());
+    }
+    glClear(GL_DEPTH_BUFFER_BIT);
+    if (!partial)
+        glDisable(GL_SCISSOR_TEST);
 }
 
 void Shadows::prepare(const Camera3D& camera,const Environment& env) {
@@ -126,7 +150,7 @@ void LightGrid::gather(const World& world,Textures& textures) {
         if (a.source->priority!=b.source->priority) return a.source->priority>b.source->priority;
         return a.score>b.score;
     });
-    project(textures);
+    project(textures, world.environment.pointShadowLimit);
 }
 void LightGrid::occlude(Vec3 a,Vec3 b,float radius,float strength) {
     if (radius<=0 || strength<=0) return;

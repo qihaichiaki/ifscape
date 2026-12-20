@@ -312,6 +312,7 @@ class Document:
         # Histories reference immutable initial rows by ID. A newly introduced
         # ID keeps its creation defaults even across deletions, saves and undo.
         self.source_rows = self.index(self.source)
+        self.row_offsets = writeback.RowOffsets(self.first_raw[self.scene]) if len(self.source_rows) >= 256 else None
         self.origins = dict(self.source_rows)
         self.initial_ids = tuple(self.source_rows)
         scene = self.source[self.scene]
@@ -776,8 +777,14 @@ class Document:
             return dict(self.raw)
         if self.docs is self.first:
             return dict(self.first_raw)
-        return {name: writeback.patched(raw, self.first[name], self.docs[name])
-                for name, raw in self.first_raw.items()}
+        return {
+            name: raw
+            if self.first[name] == self.docs[name]
+            else writeback.patched(
+                raw, self.first[name], self.docs[name], offsets=self.row_offsets if name == self.scene else None
+            )
+            for name, raw in self.first_raw.items()
+        }
 
     def save(self, stamp, actor, studio_folder):
         after = self.preview()

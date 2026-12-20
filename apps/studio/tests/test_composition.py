@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from apps.studio.session import Session
 from apps.studio.bounds import model_box
 from apps.studio.tests.environment import studio_home, template
-from apps.studio.writeback import patched
+from apps.studio.writeback import RowOffsets, patched
 from toolchain.build.identity import identify
 from toolchain.projects.project import Problem, Project, read_object, write_json
 
@@ -177,18 +177,51 @@ class Composition(unittest.TestCase):
         snippets = [f'{{ "id" : "e{i}" , "position":[ {i}.00000, -0, 0e9 ] }}' for i in range(6)]
         raw = ('{\r\n  "entities": [\r\n   ' + ", \r\n\t".join(snippets) + '\n ], "other": 1e+0 }\n').encode()
         before = json.loads(raw)
+        offsets = RowOffsets(raw)
         for length in range(7):
             for selected in combinations(range(6), length):
                 rows = [before["entities"][i] for i in selected]
                 for extra in ([], [{"id": "x"}, {"id": "y"}]):
                     after = {**before, "entities": rows + extra}
                     result = patched(raw, before, after)
+                    self.assertEqual(patched(raw, before, after, offsets=offsets), result)
                     self.assertEqual(json.loads(result), after)
                     self.assertIn(b'"other": 1e+0', result)
                     for i in selected:
                         self.assertIn(snippets[i].encode(), result)
                     if length == 6 and not extra:
                         self.assertEqual(result, raw)
+
+    def test_offsets_keep_unicode_and_irregular_numeric_spellings_outside_touched_rows(self):
+        snippets = [
+            f'{{"id":"树🌲{i}","properties":{{"note":"[] , }} "}},"position":[{i}.0000, -0, 1e+2]}}' for i in range(6)
+        ]
+        raw = ('{"name":"树林", "entities": [ \r\n' + " \n,\t ".join(snippets) + '\r\n ], "other": 1e0}').encode()
+        before = json.loads(raw)
+        offsets = RowOffsets(raw)
+        for subset in ((), (0,), (1,), (5,), (1, 3, 4), (0, 5)):
+            rows = [
+                {**row, "position": [-i, 1, 7], "properties": {"label": "新枝"}} if i in subset else row
+                for i, row in enumerate(before["entities"])
+            ]
+            after = {**before, "name": "测试", "entities": rows}
+            actual = patched(raw, before, after, offsets=offsets)
+            self.assertEqual(len(offsets.ends), len(snippets))
+            self.assertEqual(actual, patched(raw, before, after))
+            for i, snippet in enumerate(snippets):
+                if i not in subset:
+                    self.assertIn(snippet.encode(), actual)
+            spaced = b"\r\n " + raw
+            self.assertEqual(patched(spaced, before, after, offsets=offsets), b"\r\n " + actual)
+        replaced = {**before, "entities": [*rows[:2], {"id": "replacement"}, *rows[3:]]}
+        self.assertEqual(patched(raw, before, replaced, offsets=offsets), patched(raw, before, replaced))
+        with self.assertRaises(Problem):
+            patched(raw, before, {**before, "entities": list(reversed(rows))}, offsets=offsets)
+        with (
+            mock.patch("apps.studio.writeback.parse_object", return_value={"mismatch": True}),
+            self.assertRaises(Problem),
+        ):
+            patched(raw, before, after, offsets=offsets)
 
     def test_saved_removals_recovered_in_original_order(self):
         data = read_object(self.scene)

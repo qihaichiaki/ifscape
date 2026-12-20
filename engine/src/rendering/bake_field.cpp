@@ -1,4 +1,5 @@
 #include "stage.hpp"
+#include "cube.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -7,8 +8,6 @@
 
 namespace ifscape::render {
 namespace {
-constexpr Vec3 axes[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-constexpr Vec3 up[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
 
 Vec3 octDirection(int x, int y) {
     Vec3 v((x + .5f) / 8.f - 1.f, (y + .5f) / 8.f - 1.f, 0);
@@ -40,11 +39,11 @@ struct Projector {
         double solid = 0.;
         rays.reserve(6 * size * size);
         for (int face = 0; face < 6; ++face) {
-            const auto right = glm::cross(axes[face], up[face]);
+            const auto right = glm::cross(cubeAxes[face], cubeUp[face]);
             for (int j = 0; j < size; ++j)
                 for (int i = 0; i < size; ++i) {
                     const float u = (i + .5f) * 2 / size - 1, v = (j + .5f) * 2 / size - 1;
-                    const auto dir = glm::normalize(axes[face] + right * u + up[face] * v);
+                    const auto dir = glm::normalize(cubeAxes[face] + right * u + cubeUp[face] * v);
                     const float x = dir.x, y = dir.y, z = dir.z;
                     const double area = std::pow(1. + u * u + v * v, -1.5);
                     solid += area;
@@ -157,8 +156,8 @@ Bytes Stage::bakeField(Context& c, const Json& settings, Json& report) {
         for (size_t i = 0; i < count; ++i) {
             camera.eye = grid.point(i);
             for (int face = 0; face < 6; ++face) {
-                camera.target = camera.eye + axes[face];
-                camera.up = up[face];
+                camera.target = camera.eye + cubeAxes[face];
+                camera.up = cubeUp[face];
                 view(c, pipeline_.scene, camera.matrix(1.f), camera.eye, {}, &bake);
                 pipeline_.scene.bind();
                 glReadPixels(0, 0, n, n, GL_RGBA, GL_FLOAT, pixels.data() + face * n * n);
