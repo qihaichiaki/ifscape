@@ -5,6 +5,10 @@ cbuffer Resolve : register(b1) {
     uint velocityId;
     uint historyId;
     uint signalId;
+#ifdef IFSCAPE_UPSCALE
+    uint rasterId;
+    uint sampleCount;
+#endif
 };
 SamplerState smoothClamp : register(s0);
 // A reversible, luminance-compressed YCoCg space keeps isolated HDR

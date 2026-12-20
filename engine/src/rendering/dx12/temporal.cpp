@@ -123,7 +123,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
     d_.cmd->SetGraphicsRootShaderResourceView(9, d_.put(motion_));
     return true;
 }
-void Temporal::resolve(ID3D12Resource* color, uint hdr) {
+void Temporal::resolve(ID3D12Resource* color, uint hdr, uint raster, uint samples) {
     auto* cmd = d_.cmd.Get();
     auto& motion = buffers_->velocity;
     auto& output = buffers_->history[slot_];
@@ -133,8 +133,9 @@ void Temporal::resolve(ID3D12Resource* color, uint hdr) {
     auto& signal = buffers_->signal[slot_];
     const CpuView target[] = {output.write(d_), signal.write(d_)};
     cmd->OMSetRenderTargets(2, target, false, nullptr);
-    const uint args[] = {hdr, motion.view.id(), previous.view.id(), buffers_->signal[slot_ ^ 1].view.id()};
-    cmd->SetGraphicsRoot32BitConstants(1, 4, args, 0);
+    const uint args[] = {hdr,    motion.view.id(), previous.view.id(), buffers_->signal[slot_ ^ 1].view.id(),
+                         raster, samples};
+    cmd->SetGraphicsRoot32BitConstants(1, 6, args, 0);
     if (scaled_)
         d_.viewport({0, 0, output.width, output.height});
     cmd->SetPipelineState(scaled_ ? upscale_.Get() : filter_.Get());

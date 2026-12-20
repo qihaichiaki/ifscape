@@ -161,7 +161,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     if (temporal) {
         if (multi)
             coverage_.resolve(b, temporal_.writeVelocity());
-        temporal_.resolve(b.color.Get(), b.hdr.id());
+        temporal_.resolve(b.color.Get(), b.hdr.id(), raster.hdr.id(), raster.samples);
         cmd->OMSetRenderTargets(1, &hdr, false, &z);
         if (temporal_.reconstructed()) {
             constexpr float clear[4]{};
