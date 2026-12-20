@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from functools import cache
 import hashlib
 import io
@@ -10,8 +11,9 @@ from pathlib import Path
 import struct
 import sys
 
+from toolchain.build.content import sha256
 from toolchain.projects.project import Problem
-from toolchain.workspace.workspace import guard_project
+from toolchain.workspace import workspace
 from .models import _metadata
 
 
@@ -50,12 +52,12 @@ def recipe() -> str:
     return f"bc7-2-pillow-{PIL.__version__}-numpy-{_checked_numpy_version()}"
 
 
-def _project_file(project, logical: str) -> Path:
+def _project_file(project, logical: str, *, rules=None) -> Path:
     name = Path(logical)
     if not logical.startswith("assets/") or name.as_posix() != logical or ".." in name.parts or ":" in logical:
         raise Problem("cook_source", "Expected a project asset.", source=logical)
     path = project.path / name
-    if guard_project(path) != path:
+    if (rules or workspace.policy()).guard_project(path) != path:
         raise Problem("cook_source", "Texture input must be a regular project file.", source=logical)
     return path
 
@@ -127,6 +129,11 @@ def _eligible(im):
 def plan(project, resources: dict[str, str]) -> dict[str, str]:
     from PIL import Image
 
+    # Retain every path check, but load local ownership and exclusion rules
+    # once for this pass. Never carry them across builds or workspaces.
+    rules = workspace.policy()
+    counts = Counter(resources.values())
+    aliases = {}
     result = {}
     for logical, digest in sorted(resources.items()):
         if not logical.startswith("assets/"):
@@ -134,17 +141,28 @@ def plan(project, resources: dict[str, str]) -> dict[str, str]:
         ext = Path(logical).suffix.lower()
         if ext not in (".jpg", ".jpeg", ".png", ".glb", ".gltf"):
             continue
-        path = _project_file(project, logical)
+        path = _project_file(project, logical, rules=rules)
         try:
-            if ext in (".glb", ".gltf"):
-                for i, data in _images(path):
-                    with Image.open(io.BytesIO(data)) as im:
+            model = ext in (".glb", ".gltf")
+            key = (ext if model else "image", digest)
+            # A caller's matching labels alone cannot establish aliasing.
+            # Check every member, including the first, before sharing its scan.
+            if counts[digest] > 1 and sha256(path) != digest:
+                raise ValueError("Duplicate source changed after planning. Build again.")
+            if key not in aliases:
+                rows = []
+                if model:
+                    for i, data in _images(path):
+                        with Image.open(io.BytesIO(data)) as im:
+                            if _eligible(im):
+                                rows.append((f"#{i}", hashlib.sha256(data).hexdigest()))
+                else:
+                    with Image.open(path) as im:
                         if _eligible(im):
-                            result[f"{logical}#{i}"] = hashlib.sha256(data).hexdigest()
-            else:
-                with Image.open(path) as im:
-                    if _eligible(im):
-                        result[logical] = digest
+                            rows.append(("", digest))
+                aliases[key] = rows
+            for suffix, value in aliases[key]:
+                result[logical + suffix] = value
         except (
             ValueError,
             OSError,

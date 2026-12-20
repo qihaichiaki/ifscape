@@ -170,9 +170,21 @@ def record(
     if platform == "windows":
         receipt["files"] = {"data/" + k: v for k, _, v in files}
         receipt["data"] = fingerprint(receipt["files"])
-    if not path.is_file() or path.read_bytes() != encode(receipt):
-        path.write_bytes(encode(receipt))
-    if not lua_player:
+    raw = encode(receipt)
+    if not path.is_file() or path.read_bytes() != raw:
+        path.write_bytes(raw)
+    if lua_player:
+        # These hashes came straight from staging, with all source inputs
+        # checked again by build_player. Verify the exact receipt and output
+        # bytes without opening all source images a second time. An existing
+        # installation or a later export has no such in-memory inventory.
+        if (
+            path.read_bytes() != raw
+            or receipt["program"] != player_hashes(project, directory, platform)
+            or (platform == "windows" and receipt["files"] != hashes(directory / "bin", ("data",)))
+        ):
+            raise Problem("stale_build", "Player or staged data changed during the build. Build again.")
+    else:
         record_inputs(directory, inputs, key, rebuilt)
 
 
