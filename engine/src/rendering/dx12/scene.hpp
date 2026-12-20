@@ -28,6 +28,9 @@ struct Section : MeshPart {
     uint vertexCount{};
 };
 struct Model : animation::Rig {
+#ifdef IFSCAPE_DEV
+    std::string file;
+#endif
     std::vector<Section> sections;
     std::vector<RawBuffer> pages;
     Model(Device&, Assets&, Images&, const std::string&);
@@ -38,6 +41,12 @@ struct Instances {
     RawBuffer buffer;
     uint count;
 };
+#ifdef IFSCAPE_DEV
+struct SurfaceInfo {
+    std::string_view file, material, node;
+    uint nodeIndex{};
+};
+#endif
 struct Scene {
     Scene(Device&, Assets&, Images&);
     void preload(const std::string&);
@@ -48,6 +57,10 @@ struct Scene {
     SceneData state{};
     std::vector<DrawData> draws;
     std::vector<uint64_t> owners;
+#ifdef IFSCAPE_DEV
+    // Same order as draws, including the sorted transparent tail.
+    std::vector<SurfaceInfo> surfaces;
+#endif
     std::vector<Mat4> bones;
     std::vector<float> shapes;
     std::vector<SceneLight> lights;
@@ -88,6 +101,10 @@ struct Scene {
     struct Alpha {
         DrawData data;
         float distance;
+        uint64_t owner;
+#ifdef IFSCAPE_DEV
+        SurfaceInfo surface;
+#endif
     };
     std::vector<Alpha> alpha_;
     const Model& model(const std::string&);

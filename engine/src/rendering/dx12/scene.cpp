@@ -129,12 +129,21 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             slots += stream->count;
         }
         triangles_ += uint64_t(section.count / 3) * item.range.x;
+#ifdef IFSCAPE_DEV
+        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node)};
+#endif
         if (alpha) {
             const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));
-            alpha_.push_back({item, distance});
+            alpha_.push_back({item, distance, owner_});
+#ifdef IFSCAPE_DEV
+            alpha_.back().surface = surface;
+#endif
         } else {
             draws.push_back(item);
             owners.push_back(owner_);
+#ifdef IFSCAPE_DEV
+            surfaces.push_back(surface);
+#endif
         }
     }
 }
@@ -230,6 +239,9 @@ void Scene::gather(const Context& c, Viewport viewport) {
     time_ = c.worldTime;
     draws.clear();
     owners.clear();
+#ifdef IFSCAPE_DEV
+    surfaces.clear();
+#endif
     bones.clear();
     shapes.clear();
     lights.clear();
@@ -295,8 +307,13 @@ void Scene::gather(const Context& c, Viewport viewport) {
     opaque = uint(draws.size());
     std::stable_sort(alpha_.begin(), alpha_.end(),
                      [](const Alpha& a, const Alpha& b) { return a.distance > b.distance; });
-    for (auto& entry : alpha_)
+    for (auto& entry : alpha_) {
         draws.push_back(entry.data);
+        owners.push_back(entry.owner);
+#ifdef IFSCAPE_DEV
+        surfaces.push_back(entry.surface);
+#endif
+    }
     state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
 }
 Json Scene::stats() const {
