@@ -113,12 +113,7 @@ class Materials extends Trial{
       if(restore)m.resetField(this.field(restore));
       if(look)m.set({...looks[Number(look)][1],refraction:0});
       if(glass)m.set(glassLooks[Number(glass)][2]);
-      if(button.hasAttribute('data-inherit-color'))m.alter((raw,entry,local)=>{
-        if(!('attenuationColor' in raw))return local;
-        const next={...raw};
-        delete next.attenuationColor;
-        return next;
-      });
+      if(button.hasAttribute('data-inherit-color'))m.inherit('attenuationColor');
       if(key)m.set({[key]:-1});
       this.refresh();
     };
