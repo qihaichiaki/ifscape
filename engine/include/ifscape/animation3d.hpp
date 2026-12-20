@@ -10,6 +10,8 @@ struct RootCurve;
 // A zero-length tick seeks without emitting events. rate may be negative.
 struct AnimationTick3D {
     double phase = 0, speed = 0, rate = 1, seconds = 1. / 60;
+    // Optional actual travel. Requires non-negative clip speeds in units per second.
+    std::optional<double> distance = std::nullopt;
 };
 struct AnimationEvent3D {
     std::string name, tag;
@@ -24,6 +26,7 @@ struct AnimationFrame3D {
     bool hasRootMotion = false;
     Vec3 rootDelta{0};
     double yawDelta = 0;
+    double stride = 0; // nominal travel per blended cycle
 };
 
 // Samples one clip or the two adjacent speeds in a synchronized 1D blend.
@@ -40,6 +43,7 @@ class AnimationPlayer3D {
         double speed, duration;
         std::vector<double> sync;
         std::shared_ptr<const animation::RootCurve> root;
+        double strideCorrection = 0;
     };
     struct Marker {
         std::string name, tag;

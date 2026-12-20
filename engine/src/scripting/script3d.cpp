@@ -244,7 +244,7 @@ void animate(Entity& e,const std::string& clip,const Json& options) {
     }
 }
 Json Animations::step(Context& c, const std::string& id, const std::string& path, const Json& options) {
-    fields(options, {"speed", "rate", "phase", "seconds"});
+    fields(options, {"speed", "rate", "phase", "seconds", "distance"});
     for (const auto& [key, value] : options.items())
         if (!value.is_number())
             throw std::invalid_argument("expected a number for " + key);
@@ -253,6 +253,8 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
     tick.rate = options.value("rate", tick.rate);
     tick.phase = options.value("phase", tick.phase);
     tick.seconds = c.frozen ? 0. : options.value("seconds", tick.seconds);
+    if (options.contains("distance"))
+        tick.distance = options.at("distance").get<double>();
     auto& e = c.world.get(id);
     if (!e.mesh)
         throw std::invalid_argument(id + ": animation3D requires a mesh");
@@ -283,6 +285,7 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
             {"rootDelta", vec(frame.rootDelta)},
             {"yawDelta", frame.yawDelta},
             {"duration", frame.duration},
+            {"stride", frame.stride},
             {"weight", mesh.blendWeight},
             {"events", std::move(events)}};
 }
