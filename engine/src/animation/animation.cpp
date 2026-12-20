@@ -157,7 +157,8 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
         pose.matrices[i] = n.local(local[i]);
         if (n.parent>=0) pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
     }
-    if (!mesh.constraints.empty()) constrain(mesh,pose,tree);
+    if (!mesh.constraints.empty() || (mesh.graph && mesh.graph->correction))
+        constrain(mesh, pose, tree);
     for (const auto& skin:skins) {
         auto& palette=pose.palettes.emplace_back();
         palette.reserve(skin.nodes.size());

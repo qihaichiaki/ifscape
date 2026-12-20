@@ -127,6 +127,26 @@ void footing3DTests() {
     solve(f, flat);
     check(fit.locks.empty() && fit.constraints.empty(), "released lock carries no state into the next step");
 
+    band = {};
+    band.nearPlant = 1;
+    f = boot;
+    int nearCasts = 0;
+    const auto nearGround = [&](Vec2) -> std::optional<float> {
+        ++nearCasts;
+        return 0.f;
+    };
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(fit.locks.size() == 1 && nearCasts == 6, "near-floor stance needs no extra ground rays");
+    f.ball.x = .014f;
+    f.ball.y = .018f;
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(near(target(), f.joint - Vec3(.007f, 0, 0)), "the final toe lift releases smoothly after an early marker");
+    f.ball.y = .04f;
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(fit.locks.empty(), "a lifted forefoot releases its inferred stance");
+    band.nearPlant = 1.1f;
+    check(rejected([&] { fit.solve(Mat4(1), std::span(&f, 1), flat, band); }), "reject an out-of-range nearPlant");
+
     f = boot;
     f.plant = 1;
     Footing3D pair;

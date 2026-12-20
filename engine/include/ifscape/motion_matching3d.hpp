@@ -28,6 +28,8 @@ struct MotionQuery3D {
     std::optional<MotionGoal3D> goal;
     // Optional post-IK observation. Order: left, right, hips.
     std::optional<std::array<MotionJoint3D, 3>> pose;
+    // Optional indexed ankle correction. A zero weight discards its history.
+    float contactWeight = 1;
 };
 
 struct MotionCost3D {
@@ -51,6 +53,8 @@ struct MotionMatchFrame3D {
     bool changed = false, searched = false;
     float fadeWeight = 1;
     Vec2 support{0};   // left/right confidence after transition blending
+    float contactWeight = 0;
+    std::array<Vec2, 2> footOffsets{Vec2(0), Vec2(0)}; // proposed model-space XZ shifts before reach limits
     Vec3 rootDelta{0}; // local recommendation, never applied automatically
     double yawDelta = 0;
     MotionDecision3D decision; // last search, also readable on skipped ticks

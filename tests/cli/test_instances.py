@@ -1,12 +1,24 @@
 """Placement file order, reproducibility, corrupt payloads and author diagnostics."""
 
 from argparse import Namespace
+import json
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from toolchain.assets.instances import compile_instances, dispatch, inspect_instances
+from toolchain.assets.instances import (
+    HEADER,
+    MAGIC,
+    MIN_SCALE,
+    RECORD,
+    array_backend,
+    compile_instances,
+    dispatch,
+    inspect_instances,
+)
 from toolchain.projects.project import Project, Problem, scratch_dir, write_json
 from toolchain.projects.validate import validate
 
@@ -73,6 +85,46 @@ class Instances(unittest.TestCase):
         ):
             self.out.write_bytes(damaged)
             with self.assertRaises(ValueError):
+                inspect_instances(self.out)
+
+    def test_large_stream_has_the_same_first_error_and_extrema_without_numpy(self):
+        self.out.parent.mkdir()
+        count = 16387
+        row = RECORD.pack(-0.0, -1e7, 1e7, -1e6, 1e6, 72, MIN_SCALE, 1e4, 1.25, 255, 255, 255, 255)
+        raw = bytearray(HEADER.pack(MAGIC, count, 64) + row * count)
+        last = HEADER.size + (count - 1) * RECORD.size
+        struct.pack_into("<3f", raw, last, 0.0, 82, -57)
+        self.out.write_bytes(raw)
+        with patch.dict(sys.modules, {"numpy": None}):
+            self.assertIsNone(array_backend(1 << 20))
+            fallback = inspect_instances(self.out)
+        self.assertEqual(fallback["minPosition"], [0, -1e7, -57])
+        self.assertEqual(fallback["maxPosition"], [0, 82, 1e7])
+        self.assertIsNone(array_backend(1024))
+        if array_backend(count, cold=1) is None:
+            self.skipTest("NumPy is optional")
+        self.assertEqual(json.dumps(fallback), json.dumps(inspect_instances(self.out)))
+        # Two failures in different blocks. Every vector field rejects
+        # NaN or an out-of-domain value, including one ULP below min scale.
+        scale_min_bits = struct.unpack("<I", struct.pack("<f", MIN_SCALE))[0]
+        for i, bad in enumerate((float("nan"), -1e8, 1e8, 1e7, -1e7, float("inf"), 0, 1e5, -1, None)):
+            index = 16383 if i % 2 else 16385
+            data = raw.copy()
+            data[-1] = 1
+            offset = HEADER.size + index * RECORD.size
+            if bad is None:
+                data[offset + RECORD.size - 1] = 0
+            elif i == 6:
+                struct.pack_into("<I", data, offset + 4 * i, scale_min_bits - 1)
+            else:
+                struct.pack_into("<f", data, offset + 4 * i, bad)
+            self.out.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, f"packed index {index}$"):
+                inspect_instances(self.out)
+            with (
+                patch("toolchain.assets.instances.array_backend", return_value=None),
+                self.assertRaisesRegex(ValueError, f"packed index {index}$"),
+            ):
                 inspect_instances(self.out)
 
     def test_scene(self):

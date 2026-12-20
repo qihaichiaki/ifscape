@@ -17,6 +17,8 @@ Vec3 point(Mat4 m,Vec3 p) { return Vec3(m*Vec4(p,1)); }
 bool finite(auto v) { return std::isfinite(glm::dot(v,v)); }
 
 void validate(const FootingTuning3D& t) {
+    if (!(t.nearPlant >= 0 && t.nearPlant <= 1))
+        throw std::invalid_argument("footing nearPlant must be in 0..1");
     if (!std::isfinite(t.floorOffset) || !(t.slope>=0 && t.slope<90))
         throw std::invalid_argument("invalid footing reference or slope");
     for (const float n : {t.above, t.below, t.maxLift, t.maxDrop, t.dropSpeed, t.maxShift, t.softness, t.lockSpeed})
@@ -115,12 +117,18 @@ Vec2 limited(Vec2 v, float maximum) {
 // Anchor the ball rather than the ankle so authored toe roll still works.
 // Bound both the offset and its speed. When reach is exhausted, the anchor
 // follows the corrected contact instead of storing up a large release snap.
-void plant(Fit& fit, const FootPose3D& f, const FootingTuning3D& t, std::span<const FootLock3D> locks) {
+void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<const FootLock3D> locks) {
+    const auto& t = surface.tuning;
     if (!(f.plant >= 0 && f.plant <= 1))
         throw std::invalid_argument(f.ankle + ": plant must be in 0..1");
-    if ((f.plant == 0 && locks.empty()) || t.maxShift == 0 || t.lockSpeed == 0)
+    if ((!f.plant && !t.nearPlant && locks.empty()) || t.maxShift == 0 || t.lockSpeed == 0)
         return;
-    fit.planted = f.plant > 0;
+    // A blended support marker can decay before the toe rolls off. Use
+    // the uncorrected sole relative to the reference floor so traversing
+    // a slope cannot itself trigger the lock. A missed cast drops it.
+    const float close = t.nearPlant * (1 - glm::smoothstep(.004f, .032f, f.ball.y - surface.floor));
+    const float weight = std::max(f.plant, close);
+    fit.planted = weight > 0;
     const auto prior =
         std::find_if(locks.begin(), locks.end(), [&](const auto& lock) { return lock.ankle == f.ankle; });
     if (prior == locks.end())
@@ -131,7 +139,7 @@ void plant(Fit& fit, const FootPose3D& f, const FootingTuning3D& t, std::span<co
     // of any outstanding correction which still needs a smooth release.
     if (glm::length(target - prior->shift) > std::max(.5f, 3 * t.maxShift))
         return;
-    const auto desired = glm::mix(base, target, f.plant);
+    const auto desired = glm::mix(base, target, weight);
     const auto shift = limited(prior->shift + limited(desired - prior->shift, t.lockSpeed * dt), t.maxShift);
     fit.planted = fit.planted || glm::length(shift - base) > epsilon;
     fit.shift = level(shift);
@@ -186,7 +194,7 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
     Fit fit;
     fit.shift=surface.horizontal(f);
     const auto& t=surface.tuning;
-    plant(fit, f, t, locks);
+    plant(fit, f, surface, locks);
     if (!(f.align >= 0 && f.align <= 1) ||
         (f.align > 0 && (!finite(f.upInAnkle) || glm::length(f.upInAnkle) < epsilon)))
         throw std::invalid_argument(f.ankle + ": expected align in 0..1 and a valid up axis");

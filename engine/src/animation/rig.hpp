@@ -99,6 +99,7 @@ struct LocalPose {
     void blend(const LocalPose& target, float weight);
 };
 struct PoseTransition;
+struct MotionCorrection;
 // The static collider loader can use the same layout without decoding any
 // animation channels, textures, skin matrices or renderable geometry.
 struct NodeLayout {
@@ -152,6 +153,7 @@ private:
         std::vector<PoseConstraint3D> constraints;
         std::vector<MorphWeight3D> morphs;
         std::shared_ptr<const PoseTransition> transition;
+        std::shared_ptr<const MotionCorrection> correction;
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;

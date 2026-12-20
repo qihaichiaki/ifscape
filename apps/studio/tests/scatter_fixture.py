@@ -12,6 +12,7 @@ MAIN = "scenes/main.json"
 TREE = "assets/kits/larch.prefab.json"
 HILL = "assets/valley.gltf"
 GROUP = "assets/林地.instances"
+NURSERY = "scenes/nursery.json"
 
 
 def model(path, colors, faces):
@@ -157,6 +158,29 @@ def fixture(work):
                     "scale": [31.8, 0.2, 23.8],
                     "mesh": {"model": "@cube", "color": "#3e96ab", "roughness": 0.35},
                 },
+            ],
+        },
+    )
+    beds = [
+        {
+            "id": f"苗床_{i}",
+            "mesh": {"model": "@cube", "color": "#997658" if i % 3 else "#7c5c4a"},
+            "position": [(i % 16 - 7.5) * 2, 0.17, (i // 16 - 7.5) * 1.5],
+            "scale": [1.55, 0.32, 1.2],
+        }
+        for i in range(256)
+    ]
+    write_json(
+        path / NURSERY,
+        {
+            "name": "苗圃",
+            "camera3d": {"eye": [8, 13, 20], "target": [0, 1, 0]},
+            "entities": [
+                {"id": "seedling", "mesh": {"model": "assets/larch.gltf"}, "position": [-15, 0.34, -11.25]},
+                {"id": "garden", "mesh": {"model": "@cube", "color": "#789463"}, "scale": [34, 0.1, 26]},
+                *beds,
+                {"id": "小山", "mesh": {"model": HILL}, "position": [14, 0.5, 9], "scale": [0.03] * 3},
+                {"id": "中心", "mesh": {"model": "@cube", "color": "#c69451"}, "scale": [0.4, 1.0, 0.4]},
             ],
         },
     )
