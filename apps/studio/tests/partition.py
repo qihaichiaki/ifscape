@@ -49,7 +49,16 @@ def edit_map(page, run, game, reports):
     require("3 处" in page.locator("#cellUsage").inner_text(), "Missing shared count")
     require(page.locator('[data-distance="keepDistance"]').get_attribute("placeholder") == "15", "Wrong keep")
     require(page.locator('[data-distance="prepareDistance"]').get_attribute("placeholder") == "31", "Wrong prepare")
+    budget = page.locator("#cellBudget")
+    require(not budget.input_value() and budget.get_attribute("placeholder") == "64", "Missing default budget")
+    for bad in ("-1", "3.5", "513"):
+        budget.fill(bad)
+        require(page.locator("#applyCells").is_disabled() and "MiB" in page.locator("#cellIssue").inner_text(), bad)
+    budget.fill("0")
+    require(page.locator("#applyCells").is_enabled(), "Could not disable prefetch")
+    budget.fill("")
     shot(page, reports / "map.png")
+    budget.fill("96")
     page.locator("#cellFrame").click()
     canvas = page.locator("#cellMap").bounding_box()
     x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
@@ -110,7 +119,8 @@ def edit_map(page, run, game, reports):
         saved["cells"][-1] == {"id": "候船厅", "scene": PORT, "center": [0, 18, 0], "size": [0, 0, 4]},
         saved["cells"][-1],
     )
-    require(set(saved) == {"cells", "loadDistance", "follow"}, "Inherited defaults became literals")
+    require(set(saved) == {"cells", "loadDistance", "follow", "prefetchMiB"}, "Inherited defaults became literals")
+    require(saved["prefetchMiB"] == 96, "Wrong saved media budget")
 
 
 def large_world(page, run, game, reports):
@@ -128,6 +138,7 @@ def large_world(page, run, game, reports):
     page.locator("#partitionChooser").click()
     page.wait_for_selector("#cellMap")
     require("4096" in page.locator("#cellStatus").inner_text(), "Outdated streaming graph")
+    require(page.locator("#cellBudget").input_value() == "96", "Hot reload dropped the budget")
     require(page.locator(".cell-row").count() == 50, "List rendered every entry")
     page.locator("#nextCells").click()
     require(page.locator(".cell-row").first.get_attribute("data-cell-index") == "50", "Broken paging")

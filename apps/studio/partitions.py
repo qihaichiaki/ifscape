@@ -19,7 +19,7 @@ def summary(doc):
             raise Problem("invalid_scene", "请检查分区名称和场景路径。")
         use = sources.setdefault(row["scene"], {"first": row["id"], "count": 0})
         use["count"] += 1
-    return {"cells": len(rows), "sources": sources}
+    return {"cells": len(rows), "sources": sources, "prefetchMiB": spec.get("prefetchMiB", 64)}
 
 
 class SceneIndex:

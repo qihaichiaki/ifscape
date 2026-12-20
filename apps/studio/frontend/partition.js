@@ -66,7 +66,10 @@ export async function showPartition(app,id){
     <div class="cell-tools">
       <label>跟随<select id="cellFollow" ${locked}>${option('','游戏相机')+objects.map(k=>option(k)).join('')}</select></label>
       ${Object.entries(distances).map(([k,v])=>`<label>${v}<input type="number" step="any" min="0" value="${spec[k]??''}" data-distance="${k}" ${locked}></label>`).join('')}
-      <small>米 · 留空沿用默认值</small>
+      <small>米</small>
+      <label title="原生媒体预取预算 · 0 关闭 · 留空使用 64 MiB">原生预取
+        <input id="cellBudget" type="number" min="0" max="512" step="1" placeholder="64" value="${spec.prefetchMiB??''}" ${locked}>
+        <small>MiB</small></label>
     </div>
     <div class="cell-layout">
       <div class="cell-items">
@@ -86,7 +89,7 @@ export async function showPartition(app,id){
       </div>
       <div id="cellForm" class="cell-form scroll"></div>
     </div>
-    <div class="cell-help">滚轮缩放，拖空白处平移。点选分区后拖圆点移动，按住 Shift 吸附到整米。世界中心由偏移与局部中心相加，距离按三维边界计算。</div>
+    <div class="cell-help">滚轮缩放，拖空白处平移。拖圆点移动，Shift 吸附到整米。距离按三维边界计算。顶部数值留空沿用默认值，原生预取填 0 可关闭。</div>
     <p class="cell-issue error" role="alert" id="cellIssue"></p></div>`,
     '<span id="cellFoot" class="cell-foot muted"></span>'+btn('dismiss','','关闭且不应用','取消')+
     '<button id="applyCells" class="primary" disabled>应用到草稿</button>');
@@ -134,7 +137,8 @@ export async function showPartition(app,id){
     inputs[0].placeholder='32';inputs[1].placeholder=String(load+8);inputs[2].placeholder=String(keep+16);
     $('#cellFrame').disabled=!current();
     const bad=$('.partition input:invalid');
-    issue.textContent=removed?'':bad?'请输入有效数值，尺寸和距离不能为负。':
+    issue.textContent=removed?'':bad?.id==='cellBudget'?'原生媒体预取预算须为 0 到 512 的整数，单位为 MiB。':
+      bad?'请输入有效数值，尺寸和距离不能为负。':
       load>keep||keep>prepare?'请确保加载距离 ≤ 保留距离 ≤ 预备距离。':'';
     if(current()){
       const {scene:file,id}=current(),box=bounds(current()),{distance,point}=nearest(box,view.points);
@@ -229,8 +233,8 @@ export async function showPartition(app,id){
     removed=false;rows.push(row);view.select(rows.length-1);map.fit(true);$('#cellId').select();
   }
   follow.onchange=()=>{if(follow.value)spec.follow=follow.value;else delete spec.follow;update();};
-  for(const input of $$('[data-distance]'))input.oninput=()=>{
-    const key=input.dataset.distance;
+  for(const input of $$('[data-distance],#cellBudget'))input.oninput=()=>{
+    const key=input.dataset.distance||'prefetchMiB';
     if(input.value)spec[key]=input.valueAsNumber;else delete spec[key];
     update();
   };
