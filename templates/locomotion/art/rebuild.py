@@ -12,6 +12,7 @@ CLIPS = {
     *IN_PLACE,
     "Idle_Loop",
     "Turn90_L",
+    "Turn90_R",
     "Sword_Attack",
     "Jump_Loop",
     "Punch_Jab",
@@ -75,6 +76,8 @@ def trim(raw):
         accessor["bufferView"] = offsets[index]
     doc["bufferViews"] = views
     doc["animations"] += [in_place(doc, clip) for clip in doc["animations"] if clip["name"] in IN_PLACE]
+    # Append the paired turn without shifting existing animation slots.
+    doc["animations"].sort(key=lambda clip: clip["name"] == "Turn90_R")
     binary.extend(bytes(-len(binary) % 4))
     doc["buffers"][0]["byteLength"] = len(binary)
     header = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
