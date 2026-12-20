@@ -25,6 +25,7 @@
       "turn": 152, "drag": 0.21, "radius": 0.215, "recovery": 0.12, "mask": 1
     },
     "footIK": true,
+    "footLocks": true,
     "volume": 0.42
   },
   "preload": ["assets/sound/step.wav"]

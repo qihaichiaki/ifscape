@@ -121,18 +121,24 @@ def verify(project, platform, binary, target, render, cycles):
         require(actual == expected, (frame, actual, expected))
         n = len(owners)
         status = row.get("animationLibraries")
-        expected = dict(indexed=n, live=n, owners=n * (2 if render else 1)) if n else None
-        require(status == expected, (frame, status, expected))
+        # A Web host prepares initial GPU resources even without draw calls.
+        # Later regions load a render model only when a frame is drawn.
+        models = row.get("gpu", {}).get("stage", {}).get("modelCount", 0)
         if render:
-            stage = row["gpu"]["stage"]
-            require(stage["modelCount"] == n, (frame, stage))
+            require(models == n, (frame, models, n))
+        elif platform == "windows":
+            require(models == 0, (frame, models))
+        else:
+            require(models <= n, (frame, models, n))
+        expected = dict(indexed=n, live=n, owners=n + models) if n else None
+        require(status == expected, (frame, status, expected))
     if render:
         frames = [shot["sha256"] for shot in report["captures"]]
         require(len({frames[0], frames[2], frames[4]}) == 3, "forward, reverse and empty views should differ")
         require(all(sha == frames[i % 6] for i, sha in enumerate(frames)), "poses changed after a reload")
         require(frames[0] == frames[5], "first return mismatch")
     require(rows[-1]["partition"]["retiredFiles"] >= cycles * 6, rows[-1]["partition"])
-    print(platform, "render" if render else "headless", rows[-1]["partition"], flush=True)
+    print(platform, "render" if render else "no draw", rows[-1]["partition"], flush=True)
 
 
 def run(work, reports, jobs, platforms):
