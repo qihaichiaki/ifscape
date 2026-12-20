@@ -2,6 +2,7 @@
 #include "pipeline.hpp"
 #include "rendering/ribbons.hpp"
 #include "BillboardVS.dxil.hpp"
+#include "StreamVS.dxil.hpp"
 #include "RibbonVS.dxil.hpp"
 #include "EffectsPS.dxil.hpp"
 #include "EffectsFocusPS.dxil.hpp"
@@ -23,14 +24,16 @@ Vec4 sheetBounds(const Particle& p, const Image& texture, float age) {
     return Vec4(Vec2(index % nx, index / nx) * scale, scale);
 }
 } // namespace
-void Effects::gather(const Context& c) {
+void Effects::gather(const Context& c, bool fields) {
     spans_.clear();
     billboards_.clear();
     additive_ = soft_ = animated_ = 0;
-    if (c.trails.empty() && c.particles.empty())
+    if (c.trails.empty() && c.particles.empty() && !fields) {
+        particles_.gather(c, images_, 0, false);
         return;
+    }
     const auto& camera = c.world.camera3d;
-    const Vec3 forward = glm::normalize(camera.target - camera.eye);
+    const Vec3 forward = forward_ = glm::normalize(camera.target - camera.eye);
     right_ = glm::normalize(glm::cross(forward, camera.up));
     up_ = glm::cross(right_, forward);
     const auto edge = [](const ribbons::Vertex& a, const ribbons::Vertex& b) {
@@ -57,11 +60,12 @@ void Effects::gather(const Context& c) {
         soft_ += p.softDistance > 0;
         animated_ += p.columns > 1 || p.rows > 1;
     }
-    if (billboards_.size() > additive_)
+    particles_.gather(c, images_, uint(billboards_.size()), fields);
+    if (!particles_.active() && billboards_.size() > additive_)
         std::stable_sort(billboards_.begin(), billboards_.end(),
                          [](const auto& a, const auto& b) { return a.metadata.w > b.metadata.w; });
 }
-int Effects::render(CpuView hdr, uint depth, CpuView focus) {
+int Effects::render(CpuView hdr, uint depth, CpuView focus, GpuAddress frame) {
     static_assert(sizeof(Billboard) == 80 && sizeof(Span) == 128);
     auto* cmd = d_.cmd.Get();
     const CpuView targets[]{hdr, focus};
@@ -69,8 +73,8 @@ int Effects::render(CpuView hdr, uint depth, CpuView focus) {
     cmd->OMSetRenderTargets(lens ? 2 : 1, targets, false, nullptr);
     const Vec4 basis[]{Vec4(right_, float(depth)), Vec4(up_, 0)};
     cmd->SetGraphicsRoot32BitConstants(1, 8, basis, 0);
-    const auto draw = [&](auto& shaders, auto shaderVS, const auto& instances) {
-        if (instances.empty())
+    const auto draw = [&](auto& shaders, auto shaderVS, const auto& instances, bool stream = false) {
+        if (!stream && instances.empty())
             return 0;
         auto& pass = shaders[lens];
         if (!pass) {
@@ -82,22 +86,32 @@ int Effects::render(CpuView hdr, uint depth, CpuView focus) {
             }
             pass = desc.build(d_);
         }
-        cmd->SetGraphicsRootShaderResourceView(9, d_.put(instances));
+        const auto address = d_.put(instances);
+        if (stream)
+            particles_.build(frame, address, forward_);
         cmd->SetPipelineState(pass.Get());
-        cmd->DrawInstanced(6, uint(instances.size()), 0, 0);
+        if (stream)
+            particles_.draw();
+        else {
+            cmd->SetGraphicsRootShaderResourceView(9, address);
+            cmd->DrawInstanced(6, uint(instances.size()), 0, 0);
+        }
         return 1;
     };
-    int calls = draw(sprites_, shader(dxil_BillboardVS), billboards_);
+    int calls = particles_.active() ? draw(sorted_, shader(dxil_StreamVS), billboards_, true)
+                                    : draw(sprites_, shader(dxil_BillboardVS), billboards_);
     calls += draw(trails_, shader(dxil_RibbonVS), spans_);
     d_.mark("effects");
     return calls;
 }
 Json Effects::stats() const {
-    return {{"billboards", billboards_.size()},
-            {"additive", additive_},
-            {"soft", soft_},
-            {"sheets", animated_},
-            {"segments", spans_.size()},
-            {"uploadBytes", spans_.size() * sizeof(Span) + billboards_.size() * sizeof(Billboard)}};
+    Json result = {{"billboards", billboards_.size()},
+                   {"additive", additive_},
+                   {"soft", soft_},
+                   {"sheets", animated_},
+                   {"segments", spans_.size()},
+                   {"uploadBytes", spans_.size() * sizeof(Span) + billboards_.size() * sizeof(Billboard)}};
+    particles_.describe(result);
+    return result;
 }
 } // namespace ifscape::render::dx12

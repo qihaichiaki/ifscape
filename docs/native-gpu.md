@@ -181,6 +181,29 @@ D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlus
 
 透明模型、朝向镜头的粒子和拖尾按此顺序分批绘制。软粒子借助不透明深度隐藏穿插，仍可能遮住位于前方的透明玻璃。粒子在时序重建后绘制，极细的亮点可能闪烁。
 
+### 成组烟火和天气
+
+在实体上添加 `particles3d`，按名字组合图层。以下是预先填满一块局部空间的雨，`box` 为米。父级变换作用于整个粒子群。D3D12 根据世界时间和种子直接计算每次出生的位置，跳到同一时刻不需要先模拟过去的图像。图层随实体整体移动，不会把先前的粒子留在原地。需要碰撞事件或独立运动时用 `c.emit`。
+
+```json
+{
+  "id":"storm", "position":[0,7,0],
+  "particles3d":{
+    "rain":{"rate":12000,"life":1,"prewarm":true,"seed":93,
+            "box":[18,2,15],"velocity":[-0.53,-8,0.2],"variation":[0.4,0.3,0.1],
+            "size":0.017,"endSize":0.017,"stretch":0.014,"softDistance":0.12,
+            "color":"#b3e1ff9f","endColor":"#b3e1ff9f"}
+  }
+}
+```
+
+- `c.particles3D("storm","rain",{rate=6000})` 修改一层。省略第三参读取，传 `false` 移除。修改种子或生成速率会重新排布。触发一组火星可设置 `{start=c.worldTime,burst=90,speed=2,life=0.6,acceleration={0,-6,0},glow=3}`。
+- 时间以秒计。`start` 使用世界时钟，`burst` 在开始时生成，`rate` 是每秒连续出生数，`duration` 为持续生成的时间，0 表示无限。`lifeSpread` 为寿命最大随机缩短比例。`seed` 为 0 时按工程种子、实体和图层名派生。
+- `velocity` 加上各轴正负 `variation` 内的随机速度和球形初速度 `speed`。`drag` 为每秒阻力系数。`sway` 是各轴摆幅，`frequency` 是赫兹。`sizeSpread` 是正负直径偏差比例。`fadeIn`、`fadeOut` 是淡入淡出占寿命的比例。`rotation` 用度，`spin` 用度每秒，`randomRotation` 可随机朝向。贴图序列和发光沿用普通粒子字段。
+- 单实体最多 64 层。每帧最多 1,048,576 个候选，优先保留脚本粒子。看 `stage.effects` 的 `fieldCandidates`、`dropped`、`particleBytes` 和最近一次已完成的 `sortedVisible`。大量透明重叠仍会消耗填充带宽。GL43 和 Web 不绘制这些图层。
+
+设计参考 [Niagara 无状态发射器](https://dev.epicgames.com/documentation/unreal-engine/niagara-lightweight-emitters-overview)、[GPU 随机数研究](https://jcgt.org/published/0009/03/02/)和[并行基数排序](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/parallel-sort/)。图层与普通脚本广告牌按深度一起稳定排序，再间接绘制。
+
 ## 大气与日落
 
 在 Windows D3D12 场景里给 `environment` 添加 `atmosphere`。从白色日光开始试，让空气决定清晨和傍晚的色温。调低方向的 Y 分量即可试日落。只放天空也能渲染。

@@ -38,7 +38,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     if (viewport.width != display.width || viewport.height != display.height)
         scene.state.display = {display.width, display.height, float(viewport.width) / display.width,
                                float(viewport.height) / display.height};
-    effects_.gather(c);
+    effects_.gather(c, scene.particleFields);
     reflections_.plan(scene, w, h);
     refractions_.plan(scene, w, h);
     const bool live = field_.plan(c, scene.state, continuous);
@@ -192,7 +192,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const bool readDepth = effects_.active() || post_.lens.active() || scene.state.traceSettings.w > 0;
     if (readDepth)
         d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
-    const auto effects = effects_.active() ? effects_.render(hdr, b.z.id(), focus) : 0;
+    const auto effects = effects_.active() ? effects_.render(hdr, b.z.id(), focus, frame) : 0;
     if (focus.ptr)
         post_.lens.finishGlass();
     cmd->OMSetRenderTargets(1, &target, false, nullptr);

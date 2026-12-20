@@ -49,6 +49,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/ambient.cpp"
   "${dx_dir}/reflections.cpp"
   "${dx_dir}/effects.cpp"
+  "${dx_dir}/particle_field.cpp"
   "${dx_dir}/water.cpp"
   "${dx_dir}/clouds.cpp"
   "${dx_dir}/atmosphere.cpp"
@@ -102,10 +103,15 @@ ifscape_dxil(cells CellsCS cs)
 set(cloud_headers "${dx_dir}/shaders/sky.hlsli" "${dx_dir}/shaders/cloud_trace.hlsli")
 ifscape_dxil(clouds CloudPS ps ${screen_headers} ${cloud_headers})
 ifscape_dxil(clouds ShadowCloudPS ps ${screen_headers} ${cloud_headers})
-ifscape_dxil(effects BillboardVS vs ${scene_headers})
-ifscape_dxil(effects RibbonVS vs ${scene_headers})
-ifscape_dxil(effects EffectsPS ps ${scene_headers})
-ifscape_dxil(effects EffectsFocusPS ps ${scene_headers})
+set(particle_headers ${scene_headers} "${dx_dir}/shaders/particle_data.hlsli")
+foreach(kernel EmitCS RankCS ScanCS ScatterCS)
+  ifscape_dxil(particles ${kernel} cs ${particle_headers})
+endforeach()
+ifscape_dxil(effects BillboardVS vs ${particle_headers})
+ifscape_dxil(effects StreamVS vs ${particle_headers})
+ifscape_dxil(effects RibbonVS vs ${particle_headers})
+ifscape_dxil(effects EffectsPS ps ${particle_headers})
+ifscape_dxil(effects EffectsFocusPS ps ${particle_headers})
 list(APPEND mesh_headers "${dx_dir}/shaders/reflector.hlsli" "${dx_dir}/shaders/flux.hlsli")
 set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/radiance.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
 list(APPEND reflection_headers "${dx_dir}/shaders/sky.hlsli" "${dx_dir}/shaders/path.hlsli")
