@@ -26,12 +26,22 @@ std::shared_ptr<const CapturedPose> capturePose(Sockets& sockets, Assets& assets
     return capture;
 }
 
-AnimationTick3D Graph::State::tick(const Values& values, double seconds) const {
+AnimationTick3D Graph::State::tick(const Values& values, double seconds, std::optional<double> cursor) const {
     AnimationTick3D result;
     result.seconds = seconds;
     result.speed = speed.value(values);
     result.rate = rate.value(values);
-    result.phase = phase.value_or(!loop && result.rate < 0 ? 1. : 0.);
+    // An entry parameter seeds the cursor once. Later input changes must
+    // never seek a playing clip or override a sync/resume bookmark.
+    if (cursor)
+        result.phase = *cursor;
+    else if (phase) {
+        result.phase = phase->value(values);
+        if (result.phase < 0 || result.phase > 1)
+            throw std::invalid_argument("states." + name + ".phase: expected [0,1], got " +
+                                        std::to_string(result.phase));
+    } else
+        result.phase = !loop && result.rate < 0 ? 1. : 0.;
     if (distance)
         result.distance = distance->value(values);
     return result;
@@ -225,11 +235,12 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
 
     const size_t current = selected ? selected->target : playback->current;
     const auto& node = graph.states[current];
-    auto tick = node.tick(values, seconds);
+    std::optional<double> continuedPhase;
     if (!selected || selected->entry == Graph::Rule::Sync)
-        tick.phase = old.phase;
+        continuedPhase = old.phase;
     else if (selected->entry == Graph::Rule::Resume && playback->bookmarks[current] >= 0)
-        tick.phase = playback->bookmarks[current];
+        continuedPhase = playback->bookmarks[current];
+    auto tick = node.tick(values, seconds, continuedPhase);
     if (node.loop && tick.phase == 1)
         tick.phase = 0;
 

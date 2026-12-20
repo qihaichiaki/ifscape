@@ -147,8 +147,9 @@ void Graph::addState(const Context& c, const std::string& key, const Json& data)
     auto player = at(source, [&] { return AnimationPlayer3D(c, model, profile); });
     State node{key, std::move(player), profile.value("loop", true), {}, {1}, {}, {}, {}, {}};
     if (data.contains("phase")) {
-        node.phase = nonnegative(data, "phase", 0);
-        expect(*node.phase <= 1, "phase must be in [0,1]");
+        node.phase = at("phase", [&] { return scalar(data.at("phase")); });
+        const double start = node.phase->value(defaults);
+        expect(start >= 0 && start <= 1, "phase must be in [0,1]");
     }
     if (data.contains("speed"))
         node.speed = at("speed", [&] { return scalar(data.at("speed")); });
