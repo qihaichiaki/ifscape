@@ -200,6 +200,7 @@ class Pending:
             source = self.candidate.stage(root) if self.candidate else None
             stage(self.project, root, session.target, dev=True, receipt=receipt, sequence=source)
             require(receipt["versions"] == self.versions, "打包期间资源有变动，请重新检查。", "stale_resources")
+            self.staged = receipt["files"]
             self.binary = root / "bin"
             for name, digest in session.program.items():
                 target = self.binary / name
@@ -238,5 +239,7 @@ class Pending:
                 session.dimension = dimension
                 session.visit(self.doc.scene, editing=True)
             session.reconcile(session.selected_ids)
-        if previous:
+        # A native player using this very bundle still has the executable
+        # open. NativeHost retires that process and then frees the directory.
+        if previous and previous is not getattr(session.native, "work", None):
             previous.cleanup()
