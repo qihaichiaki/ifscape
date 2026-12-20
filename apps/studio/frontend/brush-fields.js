@@ -1,16 +1,32 @@
 import {$,$$,btn,esc,num} from './ui.js';
-import {pose} from './geometry.js';
+import {pose,rad} from './geometry.js';
+
+const PAGE=96;
+const choices=rows=>rows.map(({id})=>`<option value="${esc(id)}">${esc(id)}</option>`).join('');
 
 export function surfaces(scene,doc,ids){
-  const selected=new Set(ids),items=[];
-  const area=(model,tr)=>{
-    const box=scene.box({mesh:{model}});
-    if(!box)return 0;
-    const extent=box[1].map((v,i)=>v-box[0][i]);
+  const selected=new Set(ids),items=[],sizes=new Map();
+  const area=(model,id,e)=>{
+    if(!sizes.has(model)){
+      const box=scene.box({mesh:{model}});
+      sizes.set(model,box?box[1].map((v,i)=>v-box[0][i]):null);
+    }
+    const extent=sizes.get(model);
+    if(!extent)return 0;
+    // Most dressing in a large scene is an upright, root-level model.
+    // Project its two horizontal axes without composing two full matrices.
+    if(!e.parent&&!e.rotation[0]&&!e.rotation[2]){
+      const x=Math.abs(e.scale[0])*extent[0],z=Math.abs(e.scale[2])*extent[2];
+      if(!e.rotation[1])return x*z;
+      const angle=rad(e.rotation[1]),s=Math.abs(Math.sin(angle)),c=Math.abs(Math.cos(angle));
+      return (x*c+z*s)*(x*s+z*c);
+    }
+    const tr=pose(doc,id);
     const span=i=>tr.axes.reduce((sum,axis,j)=>sum+Math.abs(axis[i])*extent[j],0);
     return span(0)*span(2);
   };
-  for(const [id,e] of Object.entries(doc)){
+  for(const id of Object.keys(doc)){
+    const e=doc[id];
     const model=e.mesh?.model;
     const proxy=e.body3d?.shape==='mesh';
     const visible=!e.mesh?.instances&&(model==='@cube'||/\.(glb|gltf)$/i.test(model||''));
@@ -18,8 +34,8 @@ export function surfaces(scene,doc,ids){
     let root=id;
     while(root&&!selected.has(root))root=doc[root]?.parent;
     if(root||e.body3d?.type&&e.body3d.type!=='static')continue;
-    const score=area(model||e.body3d.model,pose(doc,id));
-    items.push({id,visible,proxy,score});
+    const file=visible?model:e.body3d.model||model;
+    items.push({id,visible,proxy,model:file,score:area(file,id,e)});
   }
   return items.sort((a,b)=>b.score-a.score);
 }
@@ -34,8 +50,10 @@ const span=(name,id,a,b,params,optional=false)=>`<div class="brush-range"><span>
 export function form(items,size,ids){
   const spacing=Math.max(.1,Math.ceil(Math.max(size[0],size[2])*11)/10);
   return `<aside class="array-form brush-form">
+    ${items.length>PAGE?`<label class="brush-search">筛选表面 <small id="brushMatches">显示 ${PAGE} / ${items.length}</small>
+      <input id="brushSearch" type="search" autocomplete="off" placeholder="对象 ID 或模型名 · 回车选择首项"></label>`:''}
     <div class="brush-row"><label>目标表面<select id="brushTarget">
-      ${items.map(({id})=>`<option value="${esc(id)}">${esc(id)}</option>`).join('')}</select></label>
+      ${choices(items.slice(0,PAGE))}</select></label>
       <label>投影依据<select id="brushSurface"><option value="model">模型</option><option value="collider">网格碰撞体</option></select></label></div>
     <div class="array-vec">
       ${field('半径 m','Radius',Math.max(1,num(spacing*2.5)),'min="0.000001"')}
@@ -60,13 +78,34 @@ export function form(items,size,ids){
 
 export function controls(items,changed,spec){
   const element=id=>$('#brush'+id),target=element('Target'),source=element('Surface');
+  const search=element('Search'),matches=element('Matches');
   const read=id=>element(id).valueAsNumber;
   const toggle=id=>element(id).checked;
   const pair=id=>[read(id+'Min'),read(id+'Max')];
+  let first;
+  function filter(current){
+    // Typing only changes the offered choices, never the authored target.
+    const query=search.value.trim().toLowerCase(),shown=[];
+    let total=0,exact;
+    for(const row of items){
+      if(query&&!row.id.toLowerCase().includes(query)&&!row.model?.toLowerCase().includes(query))continue;
+      total++;
+      if(row.id.toLowerCase()===query)exact=row;
+      if(shown.length<PAGE)shown.push(row);
+    }
+    if(exact&&!shown.includes(exact))shown[shown.length-1]=exact;
+    first=exact||shown[0];
+    const pinned=!shown.includes(current);
+    if(pinned)shown.unshift(current);
+    target.innerHTML=choices(shown);
+    target.value=current.id;
+    matches.textContent=total?`显示 ${Math.min(PAGE,total)} / ${total}${pinned?' · 另保留当前项':''}`:'无匹配 · 保留当前项';
+  }
   function select(id){
     const item=items.find(row=>row.id===id);
     if(!item)return false;
     target.value=id;
+    if(search&&target.value!==id)filter(item);
     source.options[0].disabled=!item.visible;
     source.options[1].disabled=!item.proxy;
     source.value=item.visible?'model':'collider';
@@ -86,6 +125,17 @@ export function controls(items,changed,spec){
     element('Strict').checked=!!spec.strict;
     element('Align').checked=!!spec.align;
   }else select(items[0].id);
+  if(search){
+    search.oninput=e=>{
+      e.stopPropagation();
+      filter(items.find(row=>row.id===target.value));
+    };
+    search.onkeydown=e=>{
+      if(e.key!=='Enter'||e.isComposing)return;
+      e.preventDefault();
+      if(first&&first.id!==target.value&&select(first.id))changed(true);
+    };
+  }
   $('.brush-form').oninput=e=>{
     if(e.target===target)select(target.value);
     changed(e.target===source||e.target===target);

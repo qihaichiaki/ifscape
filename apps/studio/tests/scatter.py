@@ -11,7 +11,7 @@ from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press, save
 from fixtures import build_player
 from shell import wait_revision
-from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, TREE
+from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, NURSERY, TREE
 from toolchain.projects.project import read_object
 
 
@@ -147,6 +147,39 @@ def exercise(page, run, game, reports):
     require(json.loads(page.locator("#brushInstances").input_value()) == compiled["source"], "Instance data mismatch")
     shot(page, reports / "draft.png")
     bake(page, run, game, reports, compiled, recipe)
+    nursery(page, run, reports)
+
+
+def nursery(page, run, reports):
+    command(page, run, "scene.open", {"scene": NURSERY, "id": "seedling"})
+    require(inspect(run)["selection"] == "seedling", "Did not mount the nursery")
+    press(page, "scatter")
+    canvas = '#brushView[data-ready="true"]'
+    page.wait_for_selector(canvas)
+    target, search = page.locator("#brushTarget"), page.locator("#brushSearch")
+    require(target.input_value() == "garden", "Default target should be the widest ground")
+    require(target.locator("option").count() == 96, "Created an unbounded surface selector")
+    search.fill("苗床_255")
+    require(target.input_value() == "garden", "Searching changed the authored target")
+    require(target.locator("option").count() == 2, "Current target was not pinned")
+    shot(page, reports / "surfaceFilter.png")
+    page.locator("#brushPick").click()
+    page.wait_for_selector(canvas)
+    page.mouse.click(*point(page, 640, 360, "#brushView"))
+    page.wait_for_function("document.querySelector('#brushTarget').value==='中心'")
+    page.wait_for_selector(canvas)
+    search.press("Enter")
+    page.wait_for_function("document.querySelector('#brushTarget').value==='苗床_255'")
+    page.wait_for_selector(canvas)
+    search.fill("not a model")
+    search.press("Enter")
+    require(target.input_value() == "苗床_255", "Empty search discarded the selected target")
+    search.fill("VALLEY.GLTF")
+    search.press("Enter")
+    page.wait_for_function("document.querySelector('#brushTarget').value==='小山'")
+    page.wait_for_selector(canvas)
+    press(page, "dismiss")
+    require(not inspect(run)["dirty"], "Surface browsing modified the scene")
 
 
 def bake(page, run, game, reports, compiled, recipe):
