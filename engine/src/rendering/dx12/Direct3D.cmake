@@ -26,6 +26,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
+  "${dx_dir}/light_grid.cpp"
   "${dx_dir}/stage.cpp"
 )
 target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
@@ -47,9 +48,10 @@ ifscape_dxil(reduce ReduceCS cs)
 set(scene_headers "${dx_dir}/shaders/scene.hlsli" "${dx_dir}/shaders/objects.hlsli")
 ifscape_dxil(culling PrepareCS cs ${scene_headers})
 ifscape_dxil(culling PlaceCS cs ${scene_headers})
+ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
-list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli")
+list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(world MeshVS vs ${mesh_headers})
