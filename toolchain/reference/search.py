@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 
-from toolchain.projects.project import Project, Problem, VERSION
+from toolchain.projects.project import Problem, VERSION
 from . import catalog
 
 # A small bilingual bridge between a creator's task and public identifiers.
@@ -134,35 +133,6 @@ def rank(items, query, kind):
     return [key for _, key in sorted(scored)]
 
 
-def _project(path, target, players):
-    from toolchain.workspace.workspace import policy
-
-    rules = policy()
-    # Explicit path only. A project lookup must never enumerate a user's library.
-    project = Project.load(str(Path(path).absolute()), rules=rules)
-    game = project.game
-    blocked = []
-
-    def skipped():
-        blocked.append(True)
-
-    native = any(
-        name.lower().endswith(".cpp") for name, _, _ in rules.project_files(project.path / "src", blocked=skipped)
-    )
-    if blocked:
-        raise Problem("protected_path", "无法核对工程源码目录，检查是否含链接或受保护路径。")
-    lua = isinstance(game.get("script"), str)
-    route = "prebuiltLua" if lua and not native and target in players else "compiler"
-    if not lua and not native:
-        route = "missingEntry"
-    output = {"id": project.id, "lua": lua, "cpp": native, "route": route}
-    for key in ("script", "scene"):
-        value = game.get(key)
-        if isinstance(value, str) and len(value.encode()) <= 256:
-            output[key] = value
-    return output
-
-
 def answer(args):
     data, package = catalog.load(args.check)
     items = data["items"]
@@ -176,12 +146,6 @@ def answer(args):
 
     players = package["luaPlayers"] if package else []
     base.update(target=args.target, bundledLua=args.target in players)
-    if args.project:
-        base["project"] = _project(args.project, args.target, players)
-    doctor = args.target
-    if "project" in base and base["project"]["route"] == "compiler":
-        doctor += "-cpp"
-    base["checkTarget"] = f"hub doctor --require {doctor}"
     if args.detail is not None:
         if args.detail not in items:
             choices = rank(items, args.detail.split(":", 1)[-1], None)[:4]
@@ -197,4 +161,12 @@ def answer(args):
             base["hint"] = "Try a shorter identifier or guide --kind lua. Remove --offset to start over."
         else:
             base["hint"] = "guide --detail ID"
+    doctor = args.target
+    if args.project:
+        from .context import describe
+
+        base["project"] = describe(args.project, args.target, players, base.get("item"), bool(package))
+        if base["project"]["route"] == "compiler":
+            doctor += "-cpp"
+    base["checkTarget"] = f"hub doctor --require {doctor}"
     return base

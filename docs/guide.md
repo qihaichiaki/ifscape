@@ -35,6 +35,8 @@ python ifscape.py guide --check --json
 
 `--project` 只接受显式工程路径。`project` 包含落盘的脚本入口、场景入口、是否含 C++ 和该目标所需的构建路径。只含 Lua 的项目可选用工作包内对应的预编译播放器，混合工程仍需编译。`bundledLua` 表示打包清单中声明了当前目标的 Lua 播放器。用返回的 `checkTarget` 命令另查本机依赖。
 
+查询 Lua 方法详情时，`project.directCalls.at` 会列出 `assets/scripts` 中以 `c.` 或 `ctx.` 直接调用该方法的文件与行号。仅作文本定位，不推断别名或运行分支。最多检查 64 个文件、512 KiB 脚本，返回至多四处。遇到链接、不可读文件或达到限额时看 `limited`。查询验证、构建等命令详情时，简单示例会另给 `item.example.argv`，可直接交给进程 API 作为参数数组，无需命令行拼接。查询本身不执行示例。
+
 默认目标为 Windows。`--target web` 筛选可在 Web 目标使用的命令示例，`unsupportedOptions` 标明已知的目标限制。Windows 的 GPU 分阶段测量、时间线和预算门槛不适用于 Web。要比较普通基准，请看[帧分析](frame-profile.md)。要打开 Web 工作台，请显式传 `studio open 工程路径 --target web`。
 
 ## 核对参考版本

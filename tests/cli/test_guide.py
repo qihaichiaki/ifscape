@@ -126,6 +126,26 @@ class GuideTests(unittest.TestCase):
             "windowsTextures", self.query("--target", "web", "--detail", "scene:player")["item"]["ignoredFields"]
         )
 
+    def test_explicit_project_locations_and_literal_argument_vector(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"IFSCAPE_HOME": tmp}):
+            project = Path(tmp) / "工作 & 甲"
+            scripts = project / "assets/scripts"
+            scripts.mkdir(parents=True)
+            (project / "game.json").write_bytes((ROOT / "templates/basic3d/game.json").read_bytes())
+            code = "--[=[\nc.footing3D()\n]=]\nctx.footing3D('private', feet)\n"
+            (scripts / "main.lua").write_text(code, encoding="utf-8")
+            (scripts / "large.lua").write_bytes(b" " * (512 * 1024 + 1))
+            result = self.query("--project", project, "--detail", "lua:footing3D")
+            direct = result["project"]["directCalls"]
+            self.assertTrue(direct["limited"])
+            self.assertEqual(direct["at"], ["assets/scripts/main.lua:4"])
+            self.assertNotIn(b"private", catalog.encode(result["project"]))
+            example = self.query("--project", project, "--detail", "cli:build")["item"]["example"]
+            self.assertIn(str(project), example["argv"])
+            self.assertEqual(app._parse(example["argv"][2:]).directory, str(project))
+            self.assertNotIn("argv", self.query("--project", project, "--detail", "cli:package")["item"]["example"])
+            self.assertEqual(list(Path(tmp).iterdir()), [project])
+
     def test_unknown_usage_has_actionable_errors(self):
         for argv, code in (
             (("--limit", 9), "usage"),
