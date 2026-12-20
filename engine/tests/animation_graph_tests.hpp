@@ -1,4 +1,5 @@
 #pragma once
+#include "foot_lock_tests.hpp"
 
 void graphRootTests(Context& c, Mesh& mesh) {
     const AnimationGraph3D graph(c, mesh.model, Json::parse(R"({
@@ -178,6 +179,7 @@ void animationGraphTests() {
     Runtime app({root}, {}, true);
     app.start();
     auto& c = app.context();
+    footLockReplay(c);
     auto& a = *c.world.get("a").mesh;
     auto& b = *c.world.get("b").mesh;
     const auto data = Json::parse(R"({
