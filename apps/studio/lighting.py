@@ -154,6 +154,7 @@ def listing(session, args):
         "environment": {
             **grade,
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
+            "pointShadowLimit": env["pointShadowLimit"],
         },
     }
     frame = session.runtime
@@ -168,6 +169,11 @@ def listing(session, args):
             "indirectShadows",
             "indirectOverflow",
             "spotShadows",
+            "pointShadowSupported",
+            "pointShadows",
+            "pointShadowLimit",
+            "pointShadowSize",
+            "pointShadowOverflow",
             "projectors",
             "projectorOverflow",
             "volumeLights",

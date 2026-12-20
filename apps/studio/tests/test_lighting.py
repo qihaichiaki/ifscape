@@ -23,6 +23,7 @@ class Lighting(unittest.TestCase):
         self.source = self.root / self.project.game["scene"]
         self.map = "assets/窗.ibl"
         (self.root / self.map).write_bytes(dark_room())
+        shutil.copyfile(ROOT / "templates/2d/assets/pilot.png", self.root / "assets/cookie.png")
         self.scene = {
             "name": "room",
             "prefabs": {"entry": {"light": {"cone": 28}, "probe": {"map": self.map}}},
@@ -132,6 +133,35 @@ class Lighting(unittest.TestCase):
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
 
+    def test_point_shadow_and_scene_budget_share_one_undo(self):
+        self.assertEqual(self.op("lighting")["environment"]["pointShadowLimit"], 4)
+        self.op(
+            "edit",
+            changes=[
+                {"path": "/entities/b/light/shadows", "value": True},
+                {"path": "/entities/b/light/cone", "value": 0},
+                {"path": "/environment/pointShadowLimit", "value": 8},
+            ],
+        )
+        self.save()
+        doc = read_object(self.source)
+        self.assertEqual(doc["entities"][1]["light"], {"shadows": True, "cone": 0})
+        self.assertEqual(doc["environment"], {"pointShadowLimit": 8})
+        self.assertEqual(self.op("lighting")["environment"]["pointShadowLimit"], 8)
+        for value in (-1, 2.5, 9, True):
+            with self.subTest(limit=value), self.assertRaises(Problem):
+                self.op("edit", path="/environment/pointShadowLimit", value=value)
+        for key, value in (("range", 0.009), ("cone", 0.05)):
+            with self.subTest(key=key), self.assertRaises(Problem):
+                self.op("edit", path="/entities/b/light/" + key, value=value)
+        with self.assertRaises(Problem):
+            self.op("edit", path="/entities/b/light/cookie", value="assets/cookie.png")
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+        self.op("edit", path="/entities/b/light/cookie", value="assets/cookie.png")
+        self.assertEqual(self.op("lighting", query="cookie")["total"], 1)
+
     def test_reject_invalid_and_unmounted_lighting(self):
         for key, value in [
             ("probe/map", "../house/assets/窗.ibl"),
@@ -148,14 +178,6 @@ class Lighting(unittest.TestCase):
         ]:
             with self.subTest(key=key, value=value), self.assertRaises(Problem):
                 self.op("edit", path="/entities/b/" + key, value=value)
-        with self.assertRaises(Problem):
-            self.op(
-                "edit",
-                changes=[
-                    {"path": "/entities/b/light/shadows", "value": True},
-                    {"path": "/entities/b/light/cone", "value": 0},
-                ],
-            )
         with self.assertRaises(Problem):
             self.op("lighting", limit=1000)
         (self.root / "assets/bad.ibl").write_bytes(b"broken")

@@ -52,6 +52,7 @@ ENVIRONMENT = {
     "shadowCache": True,
     "shadowCascades": 1,
     "shadowSoftness": 0,
+    "pointShadowLimit": 4,
     "exposure": 0,
     "filmic": False,
     "warmth": 0,
