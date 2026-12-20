@@ -24,6 +24,8 @@ struct HitSurface {
     float metal, rough, occlusion;
     float3 dx,dy;
     uint flags;
+    Finish finish;
+    float coatWeight;
 };
 float2 chartGradient(float3 step, float3 e, float3 f, float3 inv, float2 s, float2 t) {
     return dot(cross(step,f),inv)*s + dot(cross(e,step),inv)*t;
@@ -78,16 +80,20 @@ HitSurface readHit(uint id, uint instance, uint primitive, float2 bary, float3 v
         float signUV = sign(s.x*t.y-s.y*t.x);
         tangent = float4((e*t.y-f*s.y)*signUV, signUV*sign(dot(n,face)));
     }
+    float3 smoothN = n;
     n = applyNormal(n,tangent.xyz,tangent.w,bump,item.maps.z ? item.pbr.z : 0);
     HitSurface hit;
     hit.face = dot(v,face) < 0 ? -face : face;
     hit.n = dot(v,n) < 0 ? -n : n;
+    hit.finish = finishAt(item.finish,uv,du,dv,smoothN,tangent,hit.n,dot(smoothN,v)>=0);
+    hit.coatWeight = topWeight(hit.finish,v);
     hit.p = world;
     hit.dx = dx;
     hit.dy = dy;
     hit.base = albedo*color*item.factor.rgb*tint.rgb;
     hit.emission = (item.emission.rgb + tint.rgb*item.emission.w) *
                    linearColor(reflectedMap(item.maps.w,uv,du,dv).rgb);
+    hit.emission *= 1-hit.coatWeight;
     hit.metal = saturate(item.pbr.x*orm.b);
     hit.rough = clamp(item.pbr.y*orm.g,.075,1.0);
     hit.occlusion = lerp(1,orm.r,item.pbr.w);

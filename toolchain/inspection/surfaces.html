@@ -198,7 +198,8 @@ function rows(id,items){
   }
   $(id).replaceChildren(...list);
 }
-const mapNames={albedo:"底色",metalRough:"金属 / 粗糙",normal:"法线",occlusion:"遮蔽",emission:"发光",layerWeights:"层权重"};
+const mapNames={albedo:"底色",metalRough:"金属 / 粗糙",normal:"法线",occlusion:"遮蔽",emission:"发光",layerWeights:"层权重",
+                clearcoat:"清漆强度",clearcoatRoughness:"清漆粗糙度",clearcoatNormal:"清漆法线",anisotropy:"拉丝方向 / 强度"};
 function show(p){
   current=p;
   $("details").hidden=!p.hit;
@@ -225,6 +226,13 @@ function show(p){
                 ["日光 / 云",pct(p.sunVisibility)+" / "+pct(p.cloudVisibility)]]);
   const info=[["模型",s.model],["绘制段","#"+s.id+"  ·  "+s.triangles.toLocaleString()+" 三角形"],["可见",s.pixels.toLocaleString()+" px"]];
   if (s.instances) info.push(["实例文件",s.instances]);
+  if (s.finish){
+    const f=s.finish;
+    info.push(["折射率",f.ior===0?"完全反射":fmt(f.ior)]);
+    if (f.clearcoat>0) info.push(["清漆系数",fmt(f.clearcoat)],["清漆粗糙系数",fmt(f.clearcoatRoughness)],
+                                 ["清漆法线缩放",fmt(f.clearcoatNormalScale)]);
+    if (f.anisotropy>0) info.push(["拉丝系数",fmt(f.anisotropy)],["拉丝旋转",fmt(f.anisotropyRotation*180/Math.PI)+"°"]);
+  }
   for(const [k,v] of Object.entries(s.maps))info.push([mapNames[k]||k,v]);
   rows("sources",info);
 }

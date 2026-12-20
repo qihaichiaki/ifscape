@@ -12,6 +12,7 @@ from toolchain.projects.project import Problem, read_object
 from toolchain.workspace.workspace import guard
 
 from .models import _metadata
+from .materials import EXTENSIONS, extension_problems
 from .preflight_data import Streams, objects, ref, require
 
 
@@ -141,6 +142,7 @@ class Audit:
         self.warnings = []
         self.used_materials = set()
         self.missing_uv = set()
+        self.missing_tangent = set()
         self.morphs = {}
 
     def issue(self, path, message, *, warning=False, **detail):
@@ -277,6 +279,8 @@ class Audit:
             ref(self.materials, obj["material"], path + "/material")
             if "TEXCOORD_0" not in attrs:
                 self.missing_uv.add(obj["material"])
+            if "TANGENT" not in attrs:
+                self.missing_tangent.add(obj["material"])
         fields = {"POSITION": "VEC3", "NORMAL": "VEC3", "TANGENT": "VEC4",
                   "TEXCOORD_0": "VEC2", "COLOR_0": ("VEC3", "VEC4"),
                   "WEIGHTS_0": "VEC4", "JOINTS_0": "VEC4"}
@@ -353,6 +357,27 @@ class Audit:
                 slots.append(slot)
             pbr = item.get("pbrMetallicRoughness", {})
             require(isinstance(pbr, dict), path, "Invalid PBR settings")
+            for sub, message in extension_problems(item, len(textures)):
+                self.issue(path + sub, message)
+            if isinstance(item.get("extensions"), dict):
+                for extension, (_, fields) in EXTENSIONS.items():
+                    group = item["extensions"].get(extension)
+                    if not isinstance(group, dict):
+                        continue
+                    brush = extension == "KHR_materials_anisotropy" and group.get("anisotropyStrength", 0)
+                    needs_frame = brush or "clearcoatNormalTexture" in group
+                    if needs_frame and i in self.missing_tangent:
+                        self.issue(
+                            path + "/extensions/" + extension,
+                            "Export TANGENT for a stable brush or coat normal direction",
+                            warning=True,
+                        )
+                    if i in self.missing_uv and (
+                        any(f in group for f in fields) or (needs_frame and i in self.missing_tangent)
+                    ):
+                        self.issue(
+                            path + "/extensions/" + extension, "A textured primitive has no TEXCOORD_0", warning=True
+                        )
             for group, keys in ((pbr, ("baseColorTexture", "metallicRoughnessTexture")),
                                 (item, ("normalTexture", "occlusionTexture", "emissiveTexture"))):
                 for key in keys:
@@ -478,7 +503,9 @@ class Audit:
         for group in (required, used):
             require(isinstance(group, list) and all(isinstance(s, str) for s in group),
                     "/extensionsUsed", "Expected an extension list")
-        for ext in sorted(set(required + used) - {"KHR_materials_unlit", "KHR_materials_emissive_strength"}):
+        for ext in sorted(
+            set(required + used) - {"KHR_materials_unlit", "KHR_materials_emissive_strength", *EXTENSIONS}
+        ):
             critical = ext in required or ext in ("EXT_mesh_gpu_instancing", "EXT_meshopt_compression")
             self.issue("/extensionsUsed", "Unsupported glTF extension", warning=not critical, extension=ext)
         active = self.graph()

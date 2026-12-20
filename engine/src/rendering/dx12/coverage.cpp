@@ -8,6 +8,10 @@
 #include "MotionPS.dxil.hpp"
 #include "RayMeshPS.dxil.hpp"
 #include "RayMotionPS.dxil.hpp"
+#include "BasicMeshPS.dxil.hpp"
+#include "BasicMotionPS.dxil.hpp"
+#include "BasicRayMeshPS.dxil.hpp"
+#include "BasicRayMotionPS.dxil.hpp"
 #include "DepthPS.dxil.hpp"
 #include "AveragePS.dxil.hpp"
 #include "AverageMotionPS.dxil.hpp"
@@ -16,6 +20,13 @@
 
 namespace ifscape::render::dx12 {
 namespace {
+D3D12_SHADER_BYTECODE surfaceShader(bool temporal, bool traced, bool layered) {
+    if (layered)
+        return temporal ? (traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS))
+                        : (traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS));
+    return temporal ? (traced ? shader(dxil_BasicRayMotionPS) : shader(dxil_BasicMotionPS))
+                    : (traced ? shader(dxil_BasicRayMeshPS) : shader(dxil_BasicMeshPS));
+}
 void support(Device& d, DXGI_FORMAT format, uint samples) {
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{format, samples, D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,
                                                          0};
@@ -86,12 +97,11 @@ ID3D12PipelineState* Coverage::depth(uint n, bool temporal) {
     }
     return p.Get();
 }
-ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced) {
-    auto& p = passes_[n / 2].opaque[temporal][traced];
+ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced, bool layered) {
+    auto& p = passes_[n / 2].opaque[temporal][traced][layered];
     if (!p) {
         const auto vs = temporal ? shader(dxil_MotionVS) : shader(dxil_MeshVS);
-        const auto ps = temporal ? (traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS))
-                                 : (traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS));
+        const auto ps = surfaceShader(temporal, traced, layered);
         Pass desc{vs, ps, hdrFormat, Blend::Opaque, traced ? Depth::Equal : Depth::ReverseWrite};
         desc.samples = n;
         if (temporal)
@@ -109,10 +119,10 @@ ID3D12PipelineState* Coverage::sky(uint n) {
     }
     return p.Get();
 }
-void Coverage::alpha(bool traced) {
-    auto& pipeline = passes_[samples() / 2].alpha[traced];
+void Coverage::alpha(bool traced, bool layered) {
+    auto& pipeline = passes_[samples() / 2].alpha[traced][layered];
     if (!pipeline) {
-        Pass desc{shader(dxil_MeshVS), traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS), hdrFormat, Blend::Alpha,
+        Pass desc{shader(dxil_MeshVS), surfaceShader(false, traced, layered), hdrFormat, Blend::Alpha,
                   Depth::ReverseRead};
         desc.samples = samples();
         pipeline = desc.build(d_);

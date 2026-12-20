@@ -19,7 +19,7 @@ struct Targets {
 
 class Coverage {
     struct Pipelines {
-        Pipeline depth[2], opaque[2][2], sky, alpha[2];
+        Pipeline depth[2], opaque[2][2][2], sky, alpha[2][2];
     };
     Device& d_;
     Pipelines passes_[3];
@@ -30,9 +30,9 @@ class Coverage {
     explicit Coverage(Device& d) : d_(d) {}
     Targets& plan(Targets& output, uint samples, bool temporal);
     ID3D12PipelineState* depth(uint samples, bool temporal);
-    ID3D12PipelineState* opaque(uint samples, bool temporal, bool traced);
+    ID3D12PipelineState* opaque(uint samples, bool temporal, bool traced, bool layered);
     ID3D12PipelineState* sky(uint samples);
-    void alpha(bool traced);
+    void alpha(bool traced, bool layered);
     void composite(Targets& output);
     void resolve(Targets& output, CpuView velocity);
     size_t bytes() const { return multi_ ? multi_->bytes() : 0; }

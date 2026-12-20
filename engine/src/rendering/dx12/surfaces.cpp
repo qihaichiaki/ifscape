@@ -70,6 +70,15 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
                 row["instances"] = mesh->instances;
         }
         row["maps"] = surface.maps(mesh);
+        if (item.finish) {
+            const auto& f = scene.finishes.at(item.finish - 1);
+            row["finish"] = {{"ior", f.brush.w},
+                             {"clearcoat", f.coat.x},
+                             {"clearcoatRoughness", f.coat.y},
+                             {"clearcoatNormalScale", f.coat.z},
+                             {"anisotropy", f.brush.x},
+                             {"anisotropyRotation", std::atan2(f.brush.z, f.brush.y)}};
+        }
         result.push_back(std::move(row));
     }
     return result;

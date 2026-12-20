@@ -176,6 +176,16 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || v.flash!=0) a("flash",v.flash);
     } else if constexpr (std::is_same_v<Type,Material3D>) {
         a("albedo",v.albedo); a("normal",v.normal); a("orm",v.orm); a("emissionMap",v.emissionMap);
+        a("clearcoatMap", v.clearcoatMap);
+        a("clearcoatRoughnessMap", v.clearcoatRoughnessMap);
+        a("clearcoatNormal", v.clearcoatNormal);
+        a("anisotropyMap", v.anisotropyMap);
+        a("clearcoat", v.clearcoat);
+        a("clearcoatRoughness", v.clearcoatRoughness);
+        a("clearcoatNormalScale", v.clearcoatNormalScale);
+        a("anisotropy", v.anisotropy);
+        a("anisotropyRotation", v.anisotropyRotation);
+        a("ior", v.ior);
         a("color",v.color); a("emission",v.emission);
         a("uvScale",v.uvScale); a("uvOffset",v.uvOffset); a("scroll",v.scroll);
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
@@ -655,6 +665,12 @@ void validateComponent(const Material3D& m) {
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
     require(unit(m.mirror),"mirror strength must be in [0,1]");
+    require(
+        factor(m.clearcoat) && factor(m.clearcoatRoughness) &&
+            (m.clearcoatNormalScale == -1 || (m.clearcoatNormalScale >= 0 && std::isfinite(m.clearcoatNormalScale))),
+        "invalid clearcoat factor");
+    require(factor(m.anisotropy) && std::isfinite(m.anisotropyRotation), "invalid anisotropy");
+    require(m.ior == -1 || (m.ior >= 1 && std::isfinite(m.ior)), "expected an index of refraction >= 1");
 }
 bool probePath(std::string_view path) { return assetPath(path) && path.ends_with(".ibl"); }
 void validateComponent(const Emitter3D& e) {

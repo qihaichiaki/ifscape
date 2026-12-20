@@ -3,7 +3,7 @@
 // and reflection probes never feed back into the diffuse solution.
 float3 diffuseExit(HitSurface hit) {
     if (hit.flags & Unlit) return hit.base + hit.emission;
-    float3 matte = saturate(hit.base) * (1-hit.metal) * .96;
+    float3 matte = saturate(hit.base) * (1-hit.metal) * (1-hit.finish.dielectric) * (1-hit.coatWeight);
     bool receive = (hit.flags & ReceiveShadow) != 0;
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;

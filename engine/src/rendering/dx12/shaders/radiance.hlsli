@@ -3,10 +3,11 @@ float3 reflectedLight(HitSurface hit, float3 v) {
     bool receive = (hit.flags & ReceiveShadow) != 0;
     float3 n = hit.n;
     float3 diffuse = hit.base * (1 - hit.metal);
-    float3 f0 = lerp(.04,hit.base,hit.metal);
+    float3 f0 = lerp(hit.finish.dielectric,hit.base,hit.metal);
+    float top = hit.coatWeight;
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
-    float3 direct = frame.sunLight.rgb * lighting(n,v,sun,diffuse,f0,hit.rough) * cloudShadow(hit.p);
+    float3 direct = frame.sunLight.rgb * layeredLight(hit.finish,top,n,v,sun,diffuse,f0,hit.rough) * cloudShadow(hit.p);
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
         direct *= visibility(origin,sun,frame.traceSettings.y);
     uint3 cells = reflectedCells(hit.p);
@@ -19,15 +20,16 @@ float3 reflectedLight(HitSurface hit, float3 v) {
             mask &= mask-1;
             float3 l;
             float3 energy = localRadiance(lights[k],hit.p,l);
-            if (dot(n,l)<=0 || !any(energy>0)) continue;
+            if ((dot(n,l)<=0 && (top<=0 || dot(hit.finish.coatN,l)<=0)) || !any(energy>0)) continue;
             energy *= cookieFilter(lights[k],hit.p,hit.dx,hit.dy);
             if (receive && lights[k].volume.x>0 && any(energy>0))
                 energy *= visibility(origin,l,distance(origin,lights[k].origin.xyz));
-            direct += lighting(n,v,l,diffuse,f0,hit.rough)*energy;
+            direct += layeredLight(hit.finish,top,n,v,l,diffuse,f0,hit.rough)*energy;
         }
     }
     float3 specular,gain;
-    float3 indirect = environmentLight(hit.p,n,hit.face,v,diffuse,f0,hit.rough,specular,gain);
+    float tracedRough;
+    float3 indirect = layeredEnvironment(hit.finish,top,hit.p,n,hit.face,v,diffuse,f0,hit.rough,specular,gain,tracedRough);
     return hit.emission + indirect*hit.occlusion + direct;
 }
 float4 traceScene(float3 start, float3 dir, float width, float cone, float limit) {

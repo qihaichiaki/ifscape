@@ -1,7 +1,24 @@
 """The same Material3D vocabulary for GLB extras and named mesh overrides."""
 import re
 
-MAPS = ("albedo", "normal", "orm", "emissionMap")
+MAPS = (
+    "albedo",
+    "normal",
+    "orm",
+    "emissionMap",
+    "clearcoatMap",
+    "clearcoatRoughnessMap",
+    "clearcoatNormal",
+    "anisotropyMap",
+)
+EXTENSIONS = {
+    "KHR_materials_clearcoat": (
+        ("clearcoatFactor", "clearcoatRoughnessFactor"),
+        ("clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture"),
+    ),
+    "KHR_materials_anisotropy": (("anisotropyStrength", "anisotropyRotation"), ("anisotropyTexture",)),
+    "KHR_materials_ior": (("ior",), ()),
+}
 
 
 def _number(value):
@@ -31,13 +48,70 @@ def problems(value, *, embedded=False):
                 yield key, "expected RGBA color channels in [0,1]"
             elif key == "emission" and min(data) < 0:
                 yield key, "expected nonnegative linear radiance"
-        elif key in ("metallic", "roughness", "occlusion", "transmission", "normalScale", "sway", "mirror"):
+        elif key == "ior":
+            if not _number(data) or data != -1 and data < 1:
+                yield key, "expected an index of refraction >= 1"
+        elif key == "anisotropyRotation":
+            if not _number(data):
+                yield key, "expected a finite angle in radians"
+        elif key in (
+            "metallic",
+            "roughness",
+            "occlusion",
+            "transmission",
+            "normalScale",
+            "sway",
+            "mirror",
+            "clearcoat",
+            "clearcoatRoughness",
+            "clearcoatNormalScale",
+            "anisotropy",
+        ):
             if data == -1 and key not in ("transmission", "sway", "mirror"):
                 continue
-            if not _number(data) or data < 0 or (key not in ("normalScale", "sway") and data > 1):
+            if (
+                not _number(data)
+                or data < 0
+                or (key not in ("normalScale", "clearcoatNormalScale", "sway") and data > 1)
+            ):
                 yield key, "invalid material factor"
         elif key == "pin":
             if not isinstance(data, bool):
                 yield key, "expected a boolean"
         else:
             yield key, "unknown material field"
+
+
+def extension_problems(item, texture_count):
+    extensions = item.get("extensions", {})
+    if not isinstance(extensions, dict):
+        yield "/extensions", "expected a glTF extension object"
+        return
+    for name, (factors, slots) in EXTENSIONS.items():
+        path = "/extensions/" + name
+        if name not in extensions:
+            continue
+        group = extensions[name]
+        if not isinstance(group, dict):
+            yield path, "expected material parameters"
+            continue
+        for field in factors:
+            if field not in group:
+                continue
+            x = group[field]
+            if not _number(x) or not (
+                field == "anisotropyRotation" or ((x == 0 or x >= 1) if field == "ior" else 0 <= x <= 1)
+            ):
+                yield path + "/" + field, "invalid glTF surface factor"
+        for field in slots:
+            if field not in group:
+                continue
+            binding = group[field]
+            index = binding.get("index") if isinstance(binding, dict) else None
+            if type(index) is not int or not 0 <= index < texture_count:
+                yield path + "/" + field, "expected a glTF texture index"
+                continue
+            if binding.get("texCoord", 0) != 0:
+                yield path + "/" + field + "/texCoord", "use TEXCOORD_0"
+            if field == "clearcoatNormalTexture" and not _number(binding.get("scale", 1)):
+                yield path + "/" + field + "/scale", "expected a finite normal scale"
