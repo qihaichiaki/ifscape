@@ -129,7 +129,7 @@ python ifscape.py inspect $p -p windows --no-build --render --renderer gl43 --se
 python ifscape.py package $p -p windows --dest ..\ship --zip-only --json
 ```
 
-GL43 的可重复采样 3D 材质可使用压缩纹理。GL33、2D 与字体继续使用原图。Studio 和 `--dev` 共创版及 Web 构建均跳过预处理。用 `--render` 实绘后检查实际命中，不能从包中存在 DDS 推断显存节省。
+D3D12 和 GL43 的 3D 材质可使用压缩纹理。GL43 只对可重复采样的材质启用压缩。2D 与字体继续使用原图。Studio 和 `--dev` 共创版及 Web 构建均跳过预处理。用 `--render` 实绘后检查 `resources.gpu.cookedTextures` 的实际命中，不能从包中存在 DDS 推断显存节省。
 
 `build --json` 的 `work.resources.textures` 记录以下信息。
 
@@ -194,6 +194,7 @@ python ifscape.py hub export $p --expect $plan.expected --dest ..\trials --json
 | `copyMs`、`inventoryMs` | 生成展开副本、整理许可说明和核对文件清单。只生成 ZIP 时 `copyMs` 为零 |
 | `zipMs`、`crcMs`、`installMs` | 写入 ZIP、重读核对 CRC、计算归档摘要并放入最终位置 |
 | `sourceBytes`、`storedFiles`、`storedBytes` | 全部展开文件字节数、跳过二次压缩的媒体文件数及其字节数 |
+| `parallelFiles`、`parallelBytes` | 分给两个压缩线程的文件数与原始字节数。中等大小的文件足够多时自动启用，单件大于 8 MiB 时仍逐块读写 |
 
 体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
 
