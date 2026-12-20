@@ -27,9 +27,22 @@ def media_tag(digest):
     return digest[:16]
 
 
-def files(project, versions):
+def files(project, versions, *, previous=None):
     """Only list mounted assets. Hidden and linked inputs must not leak into the palette."""
     mounted = {**versions["resources"], **versions["scripts"]}
+    models = {}
+    if previous:
+        # The palette reads only the model header. A new script or external
+        # texture cannot change it. Keep only this session's accepted rows.
+        old = previous.versions["resources"]
+        models = {
+            row["path"]: row
+            for row in previous.files
+            if row["type"] in ("glb", "gltf")
+            and "clips" in row
+            and row["path"] in old
+            and old[row["path"]] == mounted.get(row["path"])
+        }
     rules = policy()
     paths = [
         (name, item, info.st_size)
@@ -43,6 +56,9 @@ def files(project, versions):
             if not name.startswith("assets/"):
                 continue
         elif suffix not in (".glb", ".gltf", *lighting.FORMATS, ".json", ".lua", ".cpp", ".hpp", ".h"):
+            continue
+        if name in models and models[name]["bytes"] == size:
+            yield models[name]
             continue
         # These formats need a content read after sorting. Recheck
         # their location before opening an external model or lighting file.
@@ -192,7 +208,7 @@ class Pending:
             }
             self.files = [updated[k] for k in sorted(updated)]
         else:
-            self.files = list(files(project, versions))
+            self.files = list(files(project, versions, previous=session))
         self.catalog = composition.catalog(self.doc, self.files) if self.doc.three else {}
         self.key = secrets.token_hex(16)
         self.command = {

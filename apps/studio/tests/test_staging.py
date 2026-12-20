@@ -1,5 +1,6 @@
 """Offline staging, inherited defaults, recovery and lossless writeback."""
 
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -10,6 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from apps.studio import resources
 from apps.studio.session import Session
 from apps.studio.tests.environment import studio_home, template
 from toolchain.build.identity import identify
@@ -35,6 +37,35 @@ class Staging(unittest.TestCase):
         )
         write_json(self.file, scene)
         self.source = self.file.read_bytes()
+
+    def test_script_reload_keeps_only_unchanged_mounted_model_headers(self):
+        model = self.root / "assets/plain.gltf"
+        other = self.root / "assets/other.gltf"
+        data = {"asset": {"version": "2.0"}, "animations": [{"name": "idle"}], "meshes": []}
+        for file in (model, other):
+            write_json(file, data)
+        session = Session(self.project)
+        script = self.root / self.project.game["script"]
+        script.write_bytes(script.read_bytes() + b"\n-- edit\n")
+        scan = resources.scan(session, {})
+        with mock.patch.object(resources, "model_info", wraps=resources.model_info) as header:
+            change = resources.Pending(session, {"target": scan["target"]})
+            header.assert_not_called()
+        self.assertEqual(change.files, list(resources.files(self.project, change.versions)))
+
+        stamp = model.stat()
+        data["animations"][0]["name"] = "walk"
+        write_json(model, data)
+        os.utime(model, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        versions = identify(self.project)
+        with mock.patch.object(resources, "model_info", wraps=resources.model_info) as header:
+            rows = list(resources.files(self.project, versions, previous=session))
+            header.assert_called_once_with(model)
+        self.assertEqual(next(row["clips"] for row in rows if row["path"] == "assets/plain.gltf"), ["walk"])
+        self.assertEqual(next(row["clips"] for row in session.files if row["path"] == "assets/plain.gltf"), ["idle"])
+        os.link(other, self.home / "outside.gltf")
+        rows = list(resources.files(self.project, versions, previous=session))
+        self.assertNotIn("assets/other.gltf", {row["path"] for row in rows})
 
     def test_sparse_light_save_undo_and_resave(self):
         session = Session(self.project)
