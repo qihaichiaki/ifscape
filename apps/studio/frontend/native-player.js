@@ -4,7 +4,7 @@ import {api,errorLabel} from './ui.js';
 import {Player} from './player.js';
 import {prefix} from './timeline.js';
 
-export async function paint(canvas,source,crop){
+export async function paint(canvas,source,crop,current){
   if(!source)return;
   const ctx=canvas.getContext('2d',{alpha:false});
   if(source instanceof ImageData){
@@ -13,13 +13,14 @@ export async function paint(canvas,source,crop){
       return;
     }
     const bitmap=await createImageBitmap(source);
-    try{ctx.drawImage(bitmap,...(crop||[0,0,canvas.width,canvas.height]));}
+    try{if(!current||current())ctx.drawImage(bitmap,...(crop||[0,0,canvas.width,canvas.height]));}
     finally{bitmap.close();}
     return;
   }
   const frame=new Image();
   frame.src=source;
   await frame.decode();
+  if(current&&!current())return;
   ctx.drawImage(frame,...(crop||[0,0,canvas.width,canvas.height]));
 }
 
@@ -182,7 +183,9 @@ export class NativePlayer extends Player {
     // A slow readback must not queue a full render for every pointer event.
     // Keep the projected guides on the frame actually shown, even when
     // the cursor advances several gestures before the readback returns.
-    this.latestView={query,guides:this.observer.guides.snapshot()};
+    const scene=this.observer,gesture=scene.gesture();
+    this.latestView={query,guides:scene.guides.snapshot(),gesture};
+    if(gesture)scene.guides.trackTarget();
     if(!this.drawing)this.scene.setAttribute('aria-busy','true');
     if(!this.drawing)this.drawing=(async()=>{
       while(this.latestView&&!this.stopped){
@@ -192,16 +195,22 @@ export class NativePlayer extends Player {
         const next=this.latestView;
         this.latestView=null;
         const {content,stamp}=this.app.state;
-        if(!next||content!==this.content||this.stopped||this.failure)continue;
+        // An older sample of this gesture can still show useful progress.
+        // An interrupted gesture must never replace the settled frame.
+        const current=()=>!this.stopped&&content===this.app.state.content&&stamp===this.app.state.stamp&&
+          (!next.gesture||next.gesture===scene.gesture());
+        if(!next||content!==this.content||this.failure||!current())continue;
         let result;
         try{result=await this.call('observe',{query:next.query,...this.frameOptions()});}
         catch(error){
-          if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
+          if(!current())continue;
           throw error;
         }
-        if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
-        await paint(this.scene,result.image);
-        this.observer.guides.draw(next.guides);this.observer.labels();
+        if(!current())continue;
+        await paint(this.scene,result.image,null,current);
+        if(!current())continue;
+        scene.guides.draw(next.guides);scene.labels();
+        if(next.guides.preview===scene.preview)scene.guides.clearTarget();
       }
     })().catch(e=>{if(!this.app.closed&&!this.stopped)this.app.error(e);}).finally(()=>{
       this.drawing=null;this.scene.setAttribute('aria-busy','false');
