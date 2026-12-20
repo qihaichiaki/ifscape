@@ -15,7 +15,6 @@ from toolchain.projects.project import ROOT, VERSION, read_object, scratch_dir, 
 
 
 REVISION = "a" * 40
-DEVELOPMENT = export.PREFIX + "-Playtest"
 SOURCE_FILES = (
     "ifscape.py",
     "AGENTS.md",
@@ -32,6 +31,8 @@ SOURCE_FILES = (
     "templates/2d/game.json",
     "templates/3d/game.json",
     "templates/platformer/game.json",
+    "examples/minnow/game.json",
+    "examples/skyway/game.json",
     "tests/fixtures/motion/game.json",
     "tests/e2e/release_batch.py",
 )
@@ -46,9 +47,10 @@ class EvidenceTests(unittest.TestCase):
         self.dest = self.root / "release"
         self.dest.mkdir()
         self.reports.mkdir()
-        self.kit = self.root / "older-kit.zip"
+        self.kit = self.root / "offline-kit.zip"
         self.args = SimpleNamespace(ref="HEAD", source_only=False, reports=self.reports,
-                                    extra=[DEVELOPMENT], kit=self.kit)
+                                    kit=self.kit)
+        self.component = {}
         self.png = (ROOT / "templates/2d/assets/pilot.png").read_bytes()
 
     def test_review_rejects_absolute_machine_paths_in_diagnostics(self):
@@ -71,6 +73,9 @@ class EvidenceTests(unittest.TestCase):
     def fake_git(self, command, *args):
         tracked = [
             *SOURCE_FILES,
+            *self.component,
+            "examples/private-prototype/game.json",
+            "games/user/game.json",
             "reports/v0.1.1/legacy",
             "reports/v0.2.0/local",
             "reviews/test",
@@ -87,254 +92,140 @@ class EvidenceTests(unittest.TestCase):
             return "2026-12-12T12:00:00+00:00"
         self.assertIn("archive", args)
         selected = args[args.index("--")+1:]
-        source = {export.PREFIX + "/" + p: b"source" for p in tracked if p.split("/")[0] in selected}
+        source = {export.PREFIX + "/" + p: self.component.get(p, b"source") for p in tracked
+                  if any(p == root or p.startswith(root + "/") for root in selected)}
         target = Path(next(s.removeprefix("--output=") for s in args if s.startswith("--output=")))
         self.zip(target, source, REVISION.encode("ascii"))
         return ""
 
-    def data(self, name, **values):
-        write_json(self.reports / (name + ".json"), {"version": VERSION, "ok": True, **values})
-
-    def player(self, stem, entries):
-        info = self.zip(self.dest / (stem + ".zip"), entries)
+    def player(self, stem="motion_probe-web"):
         game, host = stem.rsplit("-", 1)
-        write_json(self.dest / (stem + ".manifest.json"),
-                   {**info, "project": "ifscape" if game == export.PREFIX else game, "platform": host.lower()})
-        return info
-
-    def source(self):
-        work = self.root / "source"
-        work.mkdir()
-        self.args.source_only = True
-        with patch.object(export, "git", side_effect=self.fake_git), redirect_stdout(StringIO()):
-            export.export(self.args, work, self.dest, studio=False)
-        self.args.source_only = False
-        return sha256(self.dest / (export.SOURCE + ".zip"))
-
-    def legacy(self, players):
-        packages, previous, traces = {}, {}, {}
-        for name, info in players.items():
-            game, host = name.rsplit("-", 1)
-            packages[name] = {"sha256": info["sha256"], "ordinary": {
-                "project": game, "platform": host, "version": VERSION, "playtest": False,
-                "developmentMetadata": False, "released": {"sessionActive": False, "liveFiles": 0}}}
-            manifest = self.dest / (name + ".manifest.json")
-            if manifest.is_file():
-                packages[name]["manifestSha256"] = sha256(manifest)
-        comparison = {"ok": True, "compared": 1, "changed": 0, "maxAbsoluteDelta": 0, "tolerance": 0}
-        for name, (archive, digest, ticks) in evidence.LEGACY_011.items():
-            previous[name] = {"sha256": archive}
-            game, source = name.rsplit("-", 1)
-            targets = {}
-            for host in evidence.PLATFORMS:
-                stem = f"{game}-{host}"
-                target = targets[host] = {"sameHostAsRecording": source == host, "comparison": comparison}
-                for key, version, sha in (("previous", "0.1.1", evidence.LEGACY_011[stem][0]),
-                                          ("current", VERSION, players[stem]["sha256"])):
-                    target[key] = {"version": version, "frame": ticks, "packageSha256": sha,
-                                   "released": {"sessionActive": False, "gpuObjects": 0}}
-            traces[name] = {"scriptSha256": digest, "ticks": ticks, "targets": targets,
-                            "crossPlatform": {k: {**comparison, "tolerance": .0001} for k in ("previous", "current")}}
-        self.data("legacy", previous="0.1.1", previousPackages=previous, packages=packages, traces=traces,
-                  counts={"ordinaryPlayers": len(packages), "recordings": 4, "replays": 16, "upgrades": 8,
-                          "crossPlatform": 8, "changed": 0, "compared": 16, "maxAbsoluteDelta": 0})
-
-    def batch(self):
-        source = self.source()
-        kit = self.zip(self.kit, {"sdk": b"locked"})
-        self.locked = {"sdk": kit["files"]["sdk"]["sha256"]}
-        self.data("devkit", devkit={"bytes": kit["bytes"], "sha256": kit["sha256"], "ok": True, "verified": 1},
-                  source={"sourceSha256": source})
-        builds, games, legacy, external, releases, covers = [], {}, {}, {}, [], {}
-        for host in evidence.PLATFORMS:
-            collection = {}
-            for game in ("tide", "vale"):
-                stem = game + "-" + host
-                payload = stem.encode()
-                collection[game + "/main"] = payload
-                digest = self.player(stem, {"main": payload})["sha256"]
-                builds.append({"project": game, "platform": host, "sha256": digest})
-                games[stem] = {"sha256": digest, "captures": {}}
-                legacy[stem] = {"packageSha256": digest, "assertions": 1, "released": {"bytes": 0}}
-            external["lumenrelay-" + host] = {
-                "sha256": self.player("lumenrelay-" + host, {"main": b"lumen"})["sha256"],
-                "legacyRecording": {"ok": True, "released": {"bytes": 0}}, "captures": {}}
-            stem = export.PREFIX + "-" + host.capitalize()
-            if host == "windows":
-                collection["Ifscape.exe"] = b"launcher"
-            bundle = self.player(stem, collection)
-            if host == "windows":
-                launcher = bundle["files"]["Ifscape.exe"]
-            releases.append({"platform": host, "archive": stem + ".zip", "sha256": bundle["sha256"]})
-            path = self.reports / "screenshots" / host / "frame.png"
-            path.parent.mkdir(parents=True)
-            path.write_bytes(self.png)
-            covers[host] = {"sha256": bundle["sha256"], "screenshot": {
-                "file": path.relative_to(self.reports).as_posix(), "sha256": sha256(path)}}
-        self.data("build", revision=REVISION, builds=builds, launcher=launcher)
-        self.data("games", packages=games)
-        self.data("benchmark", players={**games, **external})
-        traces = {}
-        for name in games:
-            path = self.reports / "traces" / (name + ".json")
-            write_json(path, {"recordedWith": VERSION, "recordedTicks": 1})
-            traces[name] = {"script": path.name, "bytes": path.stat().st_size, "ticks": 1, "scriptSha256": sha256(path)}
-        self.data("recording", packages=games, results=traces)
-        self.data("realtime", packages=games)
-        self.legacy({**games, **external})
-        self.data("compatibility", revision=REVISION, sourceUnchanged=True, parity={"ok": True},
-                  builds={p: external["lumenrelay-" + p] for p in evidence.PLATFORMS}, packages=external, legacy=legacy)
-        self.data("bundles", releases=releases)
-        self.data("showcase", **covers)
-        self.data("input-edges", packages={p: games["tide-" + p] for p in evidence.PLATFORMS},
-                  glide={"packages": {"vale-" + p: games["vale-" + p] for p in evidence.PLATFORMS}})
-        extra = self.player(DEVELOPMENT, {"demo": b"test"})
-        path = self.reports / "dev.png"
-        path.write_bytes(self.png)
-        self.data("development", revision=REVISION, packages={DEVELOPMENT: extra}, images={"dev.png": sha256(path)})
-        # Isolate the generic archive checks from the real eight-player suite.
-        self.cocreation = patch("scripts.cocreation.collect", return_value=read_object(self.reports / "development.json"))
-        self.development = self.cocreation.start()
-        self.addCleanup(self.cocreation.stop)
-        self.gallery = {"version": VERSION, "links": {"development.json": "开发版"}, "repeat": None, "devkit": True,
-                        "frames": [{"directory": "screenshots", "id": "frame"}]}
-        (self.reports / "index.html").write_text(
-            '<a href="games.json">Games</a><script id="evidence" type="application/json">' +
-            json.dumps(self.gallery) + '</script>', encoding="utf-8")
-        (self.reports / "summary.md").write_bytes(b"[Comparison](dev.png)\r\n")
-        return source
+        info = self.zip(self.dest / (stem + ".zip"), {"index.html": b"ordinary player"})
+        path = self.dest / (stem + ".manifest.json")
+        metadata = {"project": game, "platform": host, "profile": "release", "identity": "b" * 64}
+        write_json(path, {"version": VERSION, **metadata, **info})
+        return {stem: {**metadata, "manifestSha256": sha256(path), "bytes": info["bytes"], "sha256": info["sha256"]}}
 
     def test_round_trip_without_original_reports_or_git(self):
-        self.batch()
-        with patch("scripts.review.collect", return_value=self.gallery), patch.object(export, "git", self.fake_git), \
-                patch.dict("sys.modules", {"scripts.devkit": SimpleNamespace(inputs=lambda: self.locked),
-                                           "toolchain.build.toolchain": SimpleNamespace(SDK_VERSION="test")}), redirect_stdout(StringIO()):
+        # Use the actual Studio pair and the current archive/checksum APIs. The
+        # render suite is separately verified, without inventing any old games.
+        from apps.studio.build import sources
+
+        self.component = sources()
+        del self.component["Studio.cmd"]
+        for name in ("scripts/Studio.cmd", "scripts/requirements.txt"):
+            self.component[name] = (ROOT / name).read_bytes()
+        kit = self.zip(self.kit, {"sdk/tool": b"locked"})
+        locked = {"sdk/tool": kit["files"]["sdk/tool"]["sha256"]}
+        tested = {"bytes": kit["bytes"], "sha256": kit["sha256"], "verified": 1}
+        package = self.player()
+        (self.reports / "index.html").write_bytes(b"offline review\r\n")
+        with (
+            patch.object(export, "git", side_effect=self.fake_git),
+            patch.object(export, "packages", return_value=(package, tested, 0)),
+            patch("scripts.devkit.inputs", return_value=locked),
+            patch("scripts.devkit.notices", return_value={}),
+            redirect_stdout(StringIO()),
+        ):
             for i in range(2):
                 work = self.root / f"export{i}"
                 work.mkdir()
-                export.export(self.args, work, self.dest, studio=False)
-            source = read_object(self.dest / (export.SOURCE + ".manifest.json"))
-            self.assertEqual(set(source["files"]), {export.PREFIX + "/" + path for path in SOURCE_FILES})
-            archive = self.dest / (export.REVIEW + ".zip")
-            with zipfile.ZipFile(archive) as z:
-                self.assertEqual(z.read(export.REVIEW + "/summary.md"), b"[Comparison](dev.png)\r\n")
+                export.export(self.args, work, self.dest)
+            with zipfile.ZipFile(self.dest / (export.REVIEW + ".zip")) as archive:
+                self.assertEqual(archive.read(export.REVIEW + "/index.html"), b"offline review\r\n")
+                record = json.loads(archive.read(export.REVIEW + "/EVIDENCE.json"))
+                for stem in (export.SOURCE, export.STUDIO):
+                    actual = sha256(self.dest / (stem + ".zip"))
+                    self.assertEqual(record["sourceSha256"] if stem == export.SOURCE else record["studio"][stem + ".zip"],
+                                     actual)
             self.assertFalse((self.dest / self.kit.name).exists())
             self.args.reports = None
             self.reports.rename(self.root / "unavailable")
             with patch.object(export, "git", side_effect=AssertionError):
-                export.verify(self.args, self.root / "check", self.dest, studio=False)
+                export.verify(self.args, self.root / "check", self.dest)
                 (self.dest / "SHA256SUMS.txt").write_bytes(b"wrong\n")
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
-                    export.verify(self.args, self.root / "tampered", self.dest, studio=False)
+                    export.verify(self.args, self.root / "tampered", self.dest)
 
-    def test_mixed_revision_or_untested_source(self):
-        source = self.batch()
-        evidence.packages(self.reports, source)
-        with self.assertRaisesRegex(ValueError, "exact Source"):
-            evidence.packages(self.reports, "b" * 64)
-        with self.assertRaisesRegex(ValueError, "package list"):
-            evidence.packages(self.reports, source, ["another"])
-        self.data("development", revision="b" * 40)
-        with self.assertRaisesRegex(ValueError, "Different build revisions"):
-            evidence.packages(self.reports, source)
+    def test_player_identity_and_exact_manifest(self):
+        tested = self.player()
+        self.assertEqual(len(export.player_checksums(self.dest, tested)), 2)
+        row = tested["motion_probe-web"]
+        with self.assertRaisesRegex(ValueError, "Manifest differs"):
+            export.player_checksums(self.dest, {"motion_probe-web": dict(row, identity="d" * 64)})
+        (self.dest / "motion_probe-web.manifest.json").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed manifest"):
+            export.player_checksums(self.dest, tested)
 
-    def test_replaced_image_and_changed_links(self):
-        self.batch()
-        files = evidence.report_files(self.reports)
-        self.assertEqual(evidence.check_media(self.reports, files), 3)
-        evidence.check_links(self.reports, files)
-        (self.reports / "dev.png").write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "Screenshot changed"):
-            evidence.check_media(self.reports, evidence.report_files(self.reports))
-        (self.reports / "more.png").write_bytes(self.png)
-        with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
-            evidence.check_media(self.reports, evidence.report_files(self.reports))
-        for link in ("Dev.png", "../dev.png", "file:///cover", "https://example.invalid/image"):
-            (self.reports / "summary.md").write_text(f"[Bad]({link})", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Broken offline"):
-                evidence.check_links(self.reports, files)
+    def test_player_folder_or_zip_replaced_after_testing(self):
+        tested = self.player()
+        folder = self.dest / "motion_probe-web"
+        folder.mkdir()
+        (folder / "index.html").write_bytes(b"private change")
+        with self.assertRaisesRegex(ValueError, "Local player changed"):
+            export.player_checksums(self.dest, tested)
+        (self.dest / "motion_probe-web.zip").write_bytes(b"not tested")
+        with self.assertRaisesRegex(ValueError, "differs from tested bytes"):
+            export.player_checksums(self.dest, tested)
 
-    def test_recomputed_development_inventory_is_required(self):
-        source = self.batch()
-        self.development.return_value["packages"][DEVELOPMENT]["sha256"] = "a" * 64
-        with self.assertRaisesRegex(ValueError, "Co-creation report changed"):
-            evidence.packages(self.reports, source)
-
-    def test_changed_recording_and_manifest(self):
-        source = self.batch()
-        _, hashes, _ = evidence.packages(self.reports, source)
-        trace = self.reports / "traces/tide-web.json"
-        trace.write_bytes(trace.read_bytes().replace(b"  ", b"\t ", 1))
-        with self.assertRaisesRegex(ValueError, "Changed recording"):
-            evidence.packages(self.reports, source)
-        manifest = self.dest / "tide-web.manifest.json"
-        manifest.write_bytes(manifest.read_bytes() + b"\n")
-        with self.assertRaisesRegex(ValueError, "Manifest changed since testing"):
-            export.player_checksums(self.dest, hashes, self.reports)
-        write_json(manifest, {**read_object(manifest), "project": "wrong"})
-        with self.assertRaisesRegex(ValueError, "Player identity mismatch"):
-            export.player_checksums(self.dest, hashes, self.reports)
-
-    def test_untested_recording_or_realtime_archives(self):
-        source = self.batch()
-        for report in ("recording", "realtime"):
-            path = self.reports / (report + ".json")
-            original = read_object(path)
-            for packages in ({}, {**original["packages"], "tide-web": {"sha256": "b" * 64}}):
-                with self.subTest(report=report, empty=not packages):
-                    write_json(path, {**original, "packages": packages})
-                    with self.assertRaisesRegex(ValueError, report + " must use"):
-                        evidence.packages(self.reports, source)
-            write_json(path, original)
-        path = self.reports / "recording.json"
-        report = read_object(path)
-        del report["results"]["tide-web"]["scriptSha256"]
-        write_json(path, report)
-        with self.assertRaisesRegex(ValueError, "Changed recording"):
-            evidence.packages(self.reports, source)
-
-    def test_mixed_legacy_recordings_and_replays(self):
-        source = self.batch()
-        path = self.reports / "legacy.json"
-        original = path.read_bytes()
-        for key, changed in (
-            ("previous", "0.1.0"),
-            ("previousPackages.vale-web.sha256", "a" * 64),
-            ("packages.lumenrelay-web.sha256", "a" * 64),
-            ("packages.tide-windows.ordinary.playtest", True),
-            ("traces.tide-web.scriptSha256", "c" * 64),
-            ("traces.tide-web.targets.windows.previous.packageSha256", "d" * 64),
-            ("traces.vale-windows.targets.web.current.version", "0.1.1"),
-            ("traces.vale-windows.targets.windows.current.packageSha256", "d" * 64),
-            ("traces.vale-web.targets.windows.previous.released.gpuObjects", 1),
-            ("traces.vale-web.targets.web.comparison.tolerance", .001),
-            ("traces.tide-windows.crossPlatform.current.changed", 1),
-            ("counts.replays", 15),
+    def test_profiles_share_inputs_but_not_archives(self):
+        from scripts.release import players
+        info = {
+            stem: {"project": game, "platform": host, "profile": profile, "identity": "c" * 64,
+                   "sha256": f"{i:064x}", "manifestSha256": "a" * 64, "bytes": 1, "buildSeconds": 1}
+            for i, (stem, game, host, profile) in enumerate(players())
+        }
+        evidence.check_players(info)
+        row = info["motion_probe-web"]
+        for change, error in (
+            ({"identity": "e" * 64}, "Different inputs"),
+            ({"profile": "dev"}, "Wrong player"),
+            ({"sha256": info["motion_probe-windows"]["sha256"]}, "Reused player"),
         ):
-            with self.subTest(field=key):
-                report = json.loads(original)
-                obj = report
-                *parents, field = key.split(".")
-                for part in parents:
-                    obj = obj[part]
-                self.assertIn(field, obj)
-                obj[field] = changed
-                write_json(path, report)
-                with self.assertRaises(ValueError):
-                    evidence.packages(self.reports, source)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                evidence.check_players({**info, "motion_probe-web": {**row, **change}})
+        del info["motion_probe-web"]
+        with self.assertRaisesRegex(ValueError, "Incomplete release"):
+            evidence.check_players(info)
 
-    def test_ordinary_examples_in_legacy_report(self):
-        players = {name: {"sha256": "a" * 64} for name in evidence.PLAYERS | evidence.EXTERNAL}
-        players.update({f"tidal-{host}": {"sha256": "b" * 64} for host in evidence.PLATFORMS})
-        self.legacy(players)
-        report = read_object(self.reports / "legacy.json")
-        hashes = {k: v["sha256"] for k, v in players.items()}
-        evidence.check_legacy(report, {**hashes, "skyway-dev-web": "c" * 64})
-        with self.assertRaisesRegex(ValueError, "Ordinary player mismatch"):
-            evidence.check_legacy(report, {**hashes, "tidal-windows": "d" * 64})
-        del hashes["tidal-web"]
-        with self.assertRaisesRegex(ValueError, "Incomplete legacy"):
-            evidence.check_legacy(report, hashes)
+    def test_review_requires_every_step_and_registered_bytes(self):
+        rows = [{"id": step, "exitCode": 0, "seconds": 1, "logSha256": "a" * 64, "files": {}}
+                for step in evidence.STEPS]
+        files = {"frame.png": {"bytes": 10, "sha256": "b" * 64}}
+        rows[0]["files"] = files
+        evidence.check_steps({"steps": rows}, files)
+        with self.assertRaisesRegex(ValueError, "release steps"):
+            evidence.check_steps({"steps": rows[:-1]}, files)
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            evidence.check_steps({"steps": rows}, {**files, "untested.png": files["frame.png"]})
+        rows[1]["files"] = files
+        with self.assertRaisesRegex(ValueError, "Overwritten"):
+            evidence.check_steps({"steps": rows}, files)
+
+    def test_unpaired_replay_and_incomplete_assertions(self):
+        case = {"assertions": 2, "checkpoints": 1, "values": 4}
+        data = {"version": VERSION, "project": "demo", "ok": True, "pairs": 1,
+                "cases": {"route.json": case}, "changed": 0, "tolerance": 0, "maxAbsoluteDelta": 0, **case}
+        evidence.parity(data, "demo", {"route.json"})
+        with self.assertRaisesRegex(ValueError, "Unpaired"):
+            evidence.parity(data, "demo", {"route.json", "missed.json"})
+        with self.assertRaisesRegex(ValueError, "Incomplete assertions"):
+            evidence.parity(dict(data, assertions=1), "demo", {"route.json"})
+
+    def test_offline_requires_the_exact_tested_export(self):
+        for revision, hashed in ((REVISION, "b" * 64), ("e" * 40, "a" * 64)):
+            offline = {"version": VERSION, "ok": True,
+                       "source": {"empty": True, "revision": revision, "sourceSha256": hashed}}
+            with self.assertRaisesRegex(ValueError, "Untested source"):
+                evidence.check_offline(self.reports, offline, {}, {}, "a" * 64, "f" * 64, REVISION)
+
+    def test_review_rejects_last_minute_media_change(self):
+        frame = self.reports / "frame.png"
+        frame.write_bytes(self.png)
+        files = evidence.report_files(self.reports)
+        frame.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Local files changed"):
+            export.review_archive(self.dest, self.reports, {"files": files})
 
     def test_conflicts_never_replace_existing_delivery(self):
         (self.reports / "add").write_bytes(b"x")

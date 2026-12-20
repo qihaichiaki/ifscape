@@ -104,6 +104,7 @@ def check_source(info):
             "templates/2d/game.json",
             "templates/3d/game.json",
             "templates/platformer/game.json",
+            *(f"examples/{sample}/game.json" for sample in BUNDLED_EXAMPLES),
             "tests/fixtures/motion/game.json",
             "tests/e2e/release_batch.py",
         }
