@@ -177,6 +177,20 @@ class Partitions(unittest.TestCase):
         self.assertEqual(exc.exception.code, "source_conflict")
         self.assertEqual((self.root / MAIN).read_bytes(), self.before[MAIN])
 
+    def test_media_budget_is_integer_and_preserves_inheritance(self):
+        self.assertEqual(self.op("scenes", partitions=True)["partitions"][MAIN]["prefetchMiB"], 64)
+        for value in (-1, 0.125, True, 513):
+            with self.assertRaises(Problem):
+                self.edit(dict(self.spec, prefetchMiB=value))
+        for value in (0, 512):
+            self.edit(dict(self.spec, prefetchMiB=value))
+            self.save()
+            self.assertEqual(read_object(self.root / MAIN)["partition"]["prefetchMiB"], value)
+            self.assertEqual(self.op("scenes", partitions=True)["partitions"][MAIN]["prefetchMiB"], value)
+        self.edit(self.spec)
+        self.save()
+        self.assertEqual((self.root / MAIN).read_bytes(), self.before[MAIN])
+
     def test_reject_invalid_before_mutation(self):
         cell = self.spec["cells"][0]
         for value in (
