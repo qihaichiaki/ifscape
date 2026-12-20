@@ -32,6 +32,7 @@ add_library(ifscape_core STATIC
   src/animation/animation3d.cpp
   src/animation/animation_graph3d.cpp
   src/animation/graph.cpp
+  src/animation/linear_keys.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp

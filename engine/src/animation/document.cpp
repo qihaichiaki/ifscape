@@ -130,6 +130,8 @@ void loadRig(Rig& model,const cgltf_data& data) {
             clip.duration=std::max(clip.duration,track.times.back());
         }
     }
+    for (auto& [name, clip] : model.clips)
+        clip.pack();
 }
 Rig Rig::load(Assets& assets,const std::string& file) {
     Rig result;

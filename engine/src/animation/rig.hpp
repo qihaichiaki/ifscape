@@ -6,13 +6,17 @@
 namespace ifscape::animation {
 // One std140 mat4 per joint fits in the 16 KiB ES 3.0 uniform block minimum.
 inline constexpr size_t maxSkinJoints = 256;
-struct Node {
+// Only TRS varies per sampled pose. Parent indices and baked matrices
+// remain on the immutable rig even for interrupted transitions.
+struct Joint {
+    Vec3 translation{0}, scale{1};
+    glm::quat rotation{1, 0, 0, 0};
+};
+struct Node : Joint {
     int parent=-1;
     Mat4 matrix{1};
     bool baked=false;
-    Vec3 translation{0}, scale{1};
-    glm::quat rotation{1,0,0,0};
-    Mat4 local() const;
+    Mat4 local(const Joint& pose) const;
 };
 struct Skin {
     std::vector<size_t> nodes;
@@ -26,8 +30,8 @@ struct Track {
     std::vector<Vec4> values;
     Vec4 sample(float time) const;
 };
-// Only mesh nodes with morph targets have slots. Packing weights into
-// one array keeps the common skeletal Node and its per-pose copy unchanged.
+// Only mesh nodes with morph targets have slots. Their packed weights
+// stay separate from per-joint TRS.
 struct MorphSlot {
     size_t node{}, offset{};
     std::string name;
@@ -40,11 +44,42 @@ struct MorphTrack {
     void sample(float time,std::span<float> out) const;
 };
 struct RootCurve;
+// When all linear TRS tracks share one time axis, store consecutive
+// frames in one block per channel type. Missing channels stay unkeyed.
+template <class T> struct KeyRows {
+    std::vector<size_t> nodes;
+    std::vector<T> values;
+};
+struct LinearKeys {
+    std::vector<float> times;
+    KeyRows<Vec3> translations, scales;
+    KeyRows<glm::quat> rotations;
+    void sample(float time, std::vector<Joint>& local) const;
+};
 struct Clip {
     std::vector<Track> tracks;
     float duration{};
     std::vector<MorphTrack> morphs;
     std::shared_ptr<const RootCurve> root;
+    std::shared_ptr<const LinearKeys> linear;
+    void pack();
+    size_t trackCount() const {
+        return linear ? linear->translations.nodes.size() + linear->scales.nodes.size() + linear->rotations.nodes.size()
+                      : tracks.size();
+    }
+    template <class F> void eachChannel(F apply) const {
+        if (linear) {
+            for (auto i : linear->translations.nodes)
+                apply(i, Track::Translation);
+            for (auto i : linear->scales.nodes)
+                apply(i, Track::Scale);
+            for (auto i : linear->rotations.nodes)
+                apply(i, Track::Rotation);
+        } else {
+            for (const auto& track : tracks)
+                apply(track.node, track.channel);
+        }
+    }
 };
 struct Pose {
     std::vector<Mat4> matrices;
@@ -52,7 +87,7 @@ struct Pose {
     std::vector<float> morphs;
 };
 struct LocalPose {
-    std::vector<Node> nodes;
+    std::vector<Joint> nodes;
     std::vector<float> morphs;
     void blend(const LocalPose& target, float weight);
 };

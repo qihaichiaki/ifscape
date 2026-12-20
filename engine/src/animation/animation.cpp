@@ -10,9 +10,9 @@ namespace ifscape::animation {
 namespace {
 glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
 } // namespace
-Mat4 Node::local() const {
+Mat4 Node::local(const Joint& pose) const {
     if (baked) return matrix;
-    return glm::translate(Mat4(1),translation)*glm::mat4_cast(rotation)*glm::scale(Mat4(1),scale);
+    return glm::translate(Mat4(1), pose.translation) * glm::mat4_cast(pose.rotation) * glm::scale(Mat4(1), pose.scale);
 }
 Vec4 Track::sample(float time) const {
     const auto stride=curve==Cubic?3u:1u;
@@ -35,7 +35,7 @@ Vec4 Track::sample(float time) const {
     return {q.x,q.y,q.z,q.w};
 }
 LocalPose Rig::sample(const std::string& model, const std::string& name, float at, bool loop) const {
-    LocalPose pose{nodes, morphDefaults};
+    LocalPose pose{{nodes.begin(), nodes.end()}, morphDefaults};
     if (name.empty())
         return pose;
     const auto found = clips.find(name);
@@ -48,8 +48,10 @@ LocalPose Rig::sample(const std::string& model, const std::string& name, float a
         if (time < 0)
             time += clip.duration;
     }
+    if (clip.linear)
+        clip.linear->sample(time, pose.nodes);
     for (const Track& track : clip.tracks) {
-        Node& n = pose.nodes.at(track.node);
+        Joint& n = pose.nodes.at(track.node);
         const auto v = track.sample(time);
         switch (track.channel) {
         case Track::Translation:
@@ -121,7 +123,7 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
         LocalPose reference;
         if (!layer.reference.empty())
             reference = sample(mesh.model, layer.reference, layer.referenceTime, false);
-        layers::apply(*this, local, layer, mask, target.nodes, layer.reference.empty() ? nodes : reference.nodes);
+        layers::apply(*this, local, layer, mask, target.nodes, reference.nodes);
         if (!pose.morphs.empty()) {
             const auto& base = layer.reference.empty() ? morphDefaults : reference.morphs;
             for (const auto& track:clips.at(layer.animation).morphs) {
@@ -146,8 +148,8 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
         if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
     for (const auto i:tree.order) {
-        const auto& n=local[i];
-        pose.matrices[i]=n.local();
+        const auto& n = nodes[i];
+        pose.matrices[i] = n.local(local[i]);
         if (n.parent>=0) pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
     }
     if (!mesh.constraints.empty()) constrain(mesh,pose,tree);
