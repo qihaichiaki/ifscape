@@ -20,6 +20,7 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 from .hosts import for_target
+from .thumbnails import Sheet
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
@@ -295,7 +296,9 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
-                if "pending" in result:
+                if isinstance(result, Sheet):
+                    result = result.render()
+                elif "pending" in result:
                     result = session.wait(result["pending"])
             if viewport:
                 if path in ("bootstrap", "ui"):

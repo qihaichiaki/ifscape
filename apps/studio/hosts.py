@@ -8,6 +8,8 @@ from toolchain.sessions.runner import _native
 
 
 class WindowsProcess:
+    isolated_media = True
+
     @staticmethod
     def programs(project):
         return (project.id + ".exe",)
