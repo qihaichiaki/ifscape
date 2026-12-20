@@ -11,6 +11,7 @@ import unittest
 from tests.cli.test_root_motion import MODEL, variant
 from toolchain.assets import art
 from toolchain.assets.gltf import BinaryScene
+from toolchain.assets.lod_error import _distance, _nearest, _tree
 from toolchain.assets.lod_glb import geometry
 from toolchain.assets.models import _metadata
 from toolchain.assets.preflight_data import Streams
@@ -130,6 +131,27 @@ class Levels(unittest.TestCase):
 
             self.assertEqual(edges(original, source), edges(triangles, target))
             self.assertEqual(prev.get("material"), item.get("material"))
+
+    def test_sample_distances_match_exhaustive_surface(self):
+        # The collapsed representative is not necessarily next to the closest
+        # triangle. Include degenerate faces, odd tree levels and many cells.
+        rng = np.random.default_rng(2816)
+        for total in (1, 2, 17, 109):
+            points = rng.normal(size=(3 * total, 3))
+            faces = np.arange(3 * total).reshape(-1, 3)
+            points[0] = points[1]
+            tree = _tree(points, faces)
+            queries = rng.normal(size=(366, 3))
+            anchors = rng.integers(len(points), size=(len(queries), 1))
+            measured = _nearest(queries, anchors, points, tree)
+            exact = np.minimum.reduce(
+                [_distance(queries, *[np.broadcast_to(points[i], queries.shape) for i in face]) for face in faces]
+            )
+            np.testing.assert_allclose(measured, exact, rtol=1.0e-12, atol=1.0e-13)
+        points = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=float)
+        tree = _tree(points, np.array([[0, 1, 2], [1, 3, 2]]))
+        actual = _nearest(np.array([[0.9, 0.9, 0.2]]), np.array([[0]]), points, tree)
+        self.assertAlmostEqual(float(actual[0]), 0.04)
 
     def test_actor(self):
         digest = sha256(MODEL)
