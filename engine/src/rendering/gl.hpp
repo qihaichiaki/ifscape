@@ -66,7 +66,11 @@ private:
 // The same entity can have several primitives and a sprite.
 struct PickPalette {
     struct MeshKey {
-        using Surface = std::pair<std::string_view, std::string_view>;
+        struct Surface {
+            std::string_view file, material, node;
+            int nodeIndex = -1;
+            bool operator==(const Surface&) const = default;
+        };
         Vec3 id;
         mutable std::vector<Surface> surfaces;
         explicit MeshKey(Vec3 rgb) : id(rgb) {}

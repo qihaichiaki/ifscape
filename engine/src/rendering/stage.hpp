@@ -65,6 +65,7 @@ private:
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;
+    std::vector<uint8_t> visibleNodes_; // scratch reused for every filtered submission
     MorphStreams morphs_;
     std::vector<Item> items_;
     std::vector<Mesh> fragments_;

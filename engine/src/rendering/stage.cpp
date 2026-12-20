@@ -66,6 +66,7 @@ void Stage::prepare(const World& world) {
         }
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
+            model.select(mesh.nodes, visibleNodes_, *file);
             if (file==&mesh.lodModel && model.clips.empty()) continue;
             if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty())
                 model.evaluate(mesh, file == &mesh.lodModel);
@@ -93,6 +94,10 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
                     uint64_t owner) {
     const auto& file=far?mesh.lodModel:mesh.model;
     const auto& model=asset(file);
+    model.select(mesh.nodes, visibleNodes_, file);
+    const auto visible = [&](const Primitive& part) { return visibleNodes_.empty() || visibleNodes_[part.node]; };
+    if (!visibleNodes_.empty() && std::none_of(model.geometry.begin(), model.geometry.end(), visible))
+        return;
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
                         !mesh.constraints.empty() || !mesh.morphs.empty();
@@ -109,12 +114,18 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
             return Vec3(matrix*p);
         };
         const float scale=std::max({glm::length(Vec3(matrix[0])),glm::length(Vec3(matrix[1])),glm::length(Vec3(matrix[2]))});
+        const auto attached = [&](const std::string& node) {
+            return visibleNodes_.empty() || node.empty() || visibleNodes_[model.resolve(node, file)];
+        };
         for (const auto& v:mesh.occluders)
-            lights_.occlude(point(v.a,v.nodeA),point(v.b,v.nodeB),scale*v.radius,
-                            v.strength*transition*mesh.color.a);
+            if (attached(v.nodeA) && attached(v.nodeB))
+                lights_.occlude(point(v.a, v.nodeA), point(v.b, v.nodeB), scale * v.radius,
+                                v.strength * transition * mesh.color.a);
     }
     const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
     for (const auto& p:model.geometry) {
+        if (!visible(p))
+            continue;
         const bool skinned=p.skin>=0;
         const auto world=skinned?matrix:matrix*pose->matrices[p.node];
         const auto& s=settings(p.material,mesh);
@@ -326,7 +337,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
         if (picking) {
-            program.set("entityId", ids->meshes.at(&m).encode({*item.modelFile, mat.name}));
+            program.set("entityId", ids->meshes.at(&m).encode({*item.modelFile, mat.name, p.nodeSelector, p.node}));
             program.set("blendMode",int(item.transparent));
         } else
 #endif

@@ -361,11 +361,13 @@ void motionTests() {
 #include "linear_keys.hpp"
 #include "pose_tests.hpp"
 #include "animation_graph_tests.hpp"
+#include "model_nodes.hpp"
 #include "morph_tests.hpp"
 #include "animation3d.hpp"
 void socketTests() {
     animation3DTests();
     animationGraphTests();
+    modelNodesTests();
     linearKeyTests();
     layerTests();
     constraintTests();

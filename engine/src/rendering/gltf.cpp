@@ -154,12 +154,19 @@ Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
         model.bindPose=model.evaluate({});
         for (size_t i=0;i<data->nodes_count;++i) {
             const auto& node=data->nodes[i];
-            if (!node.mesh || !animation::selected(*data, node))
+            if (!node.mesh || model.parents[i] == -2)
                 continue;
             for (size_t j=0;j<node.mesh->primitives_count;++j) {
                 const auto& p=node.mesh->primitives[j];
                 auto& dst=model.geometry.emplace_back();
                 dst.node=int(i);
+#ifdef IFSCAPE_DEV
+                if (node.name && *node.name && *node.name != '#' && std::string_view(node.name) != "*" &&
+                    !model.ambiguous.contains(model.nodeNames.at(node.name)))
+                    dst.nodeSelector = node.name;
+                else
+                    dst.nodeSelector = "#" + std::to_string(i);
+#endif
                 if (node.skin) dst.skin=int(cgltf_skin_index(data.get(),node.skin));
                 dst.material=material(textures,*data,p.material,name);
                 loadGeometry(dst,p,node.skin?node.skin->joints_count:0);

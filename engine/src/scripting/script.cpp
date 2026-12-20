@@ -594,6 +594,8 @@ struct Script::Impl {
             const auto& m = *e->mesh;
             j["texture"] = m.texture;
             j["model"] = m.model;
+            if (!m.nodes.empty())
+                j["nodes"] = m.nodes.values();
             j["emissive"] = m.emissive;
             j["animation"] = m.animation;
             j["time"] = m.time;
@@ -774,6 +776,20 @@ struct Script::Impl {
             const auto id=str(1);
             const auto p=xyz(json(2),false);
             return result(vector(op=="worldPoint"?c.world.worldPoint(id,p):c.world.localPoint(id,p)));
+        }
+        if (op == "nodeVisible3D")
+            return boolean(c.nodeVisible3D(str(1), str(2)));
+        if (op == "nodes3D") {
+            const auto id = str(1);
+            const auto& actor = c.world.get(id);
+            check(actor.mesh && !actor.mesh->model.starts_with("@"), "nodes3D requires a glTF mesh");
+            if (lua_isnoneornil(L, 2))
+                return result(actor.mesh->nodes.values());
+            check(!drawing, "node selection writes are unavailable in draw");
+            const auto rules = json(2);
+            check(rules.is_object(), "nodes3D expects a table of node names and booleans");
+            c.nodes3D(id, NodeRules3D(rules.get<NodeRules3D::Values>()));
+            return 0;
         }
         if (op=="morph3D") {
             const auto id=str(1), node=str(2), target=str(3);
@@ -1130,6 +1146,7 @@ struct Script::Impl {
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
+                  "nodes3D", "nodeVisible3D",
                   "animationGraph3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",

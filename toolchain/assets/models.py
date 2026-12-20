@@ -80,7 +80,7 @@ def local_model_path(file: Path, assets: Path, uri: str) -> Path:
     return ref
 
 
-def check_model(file: Path, assets: Path, issue, *, collision=False):
+def check_model(file: Path, assets: Path, issue, *, collision=False, selections=None):
     data, binary = _metadata(file)
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
         issue("/asset/version", "expected glTF 2.0")
@@ -172,11 +172,27 @@ def check_model(file: Path, assets: Path, issue, *, collision=False):
                     issue(where + "/indices", "invalid index accessor")
             if isinstance(primitive.get("extensions"), dict) and "KHR_draco_mesh_compression" in primitive["extensions"]:
                 issue(where + "/extensions", "export an uncompressed triangle mesh")
-    if collision:
-        _collision(data, issue)
+    if collision or selections:
+        from .model_nodes import Layout
+
+        try:
+            layout = Layout(data)
+        except Problem as exc:
+            issue("/nodes", str(exc))
+            return
+        if collision:
+            _collision(data, issue, layout.active)
+        for (items, collider), where in (selections or {}).items():
+            try:
+                selected = layout.select(dict(items))
+            except Problem as exc:
+                issue("/nodes", f"{where}: {exc}")
+                continue
+            if collider:
+                _collision(data, lambda path, message: issue(path, f"{where}: {message}"), selected)
 
 
-def _collision(data, issue):
+def _collision(data, issue, selected):
     """Check the same active scene and triangle budget as the CPU collision loader."""
 
     def item(array, index):
@@ -192,24 +208,6 @@ def _collision(data, issue):
     nodes, meshes = data.get("nodes", []), data.get("meshes", [])
     if not isinstance(nodes, list):
         return
-    scenes = data.get("scenes", [])
-    if scenes:
-        roots = item(scenes, data.get("scene", 0)).get("nodes")
-        if not isinstance(roots, list):
-            issue("/scenes", "invalid default scene for mesh collider")
-            return
-        queue, selected = list(roots), set()
-        while queue:
-            index = queue.pop()
-            if type(index) is not int or not 0 <= index < len(nodes) or index in selected:
-                issue("/nodes", "expected a tree of nodes in the collision scene")
-                return
-            selected.add(index)
-            children = item(nodes, index).get("children")
-            if isinstance(children, list):
-                queue.extend(children)
-    else:
-        selected = range(len(nodes))
     vertices = triangles = 0
     accessors = data.get("accessors")
     for i in sorted(selected):
