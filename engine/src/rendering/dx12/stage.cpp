@@ -164,13 +164,12 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     if (temporal) {
         if (multi)
             coverage_.resolve(b, temporal_.writeVelocity());
-        temporal_.resolve(b.color.Get(), b.hdr.id(), raster.hdr.id(), raster.samples);
+        temporal_.resolve(b, raster.hdr.id(), raster.samples, frame);
         cmd->OMSetRenderTargets(1, &hdr, false, &z);
         if (temporal_.reconstructed()) {
             constexpr float clear[4]{};
             cmd->ClearRenderTargetView(hdr, clear, 0, nullptr);
         }
-        d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
         coverage_.alpha(tracing_, scene.layeredAlpha || refractions_.active());
@@ -206,7 +205,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         coverage_.anticipate(temporal, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water + int(temporal) + post +
+    return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water +
+           int(temporal && (env.temporalAA || temporal_.reconstructed())) + int(temporal_.shutter().active()) + post +
            effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_) +
            int(refractions_.active() && tracing_);
 }
@@ -220,6 +220,7 @@ Json Stage::stats() const {
     result["materialPipelines"] = coverage_.materials();
     result["sampleBytes"] = coverage_.bytes();
     result["temporal"] = temporal_.stats();
+    result["shutter"] = temporal_.shutter().stats();
     result["post"] = post_.stats();
     result["effects"] = effects_.stats();
     result["ocean"] = water_.stats();
@@ -243,8 +244,8 @@ Json Stage::stats() const {
         result["dxr"] = rays_->stats();
     if (buffers_)
         result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + clouds_.bytes() + water_.bytes() +
-                                temporal_.bytes() + post_.bytes() + ambient_.bytes() + reflections_.bytes() +
-                                refractions_.bytes() + caustics_.bytes();
+                                temporal_.bytes() + temporal_.shutter().bytes() + post_.bytes() + ambient_.bytes() +
+                                reflections_.bytes() + refractions_.bytes() + caustics_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

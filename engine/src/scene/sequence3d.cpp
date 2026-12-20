@@ -36,6 +36,7 @@ Camera3D blend(const Camera3D& a,const Camera3D& b,float t) {
     r.farPlane=glm::mix(a.farPlane,b.farPlane,t);
     r.focus=a.focus==0 && b.focus==0?0.f:glm::mix(a.focusDistance(),b.focusDistance(),t);
     r.aperture=glm::mix(a.aperture,b.aperture,t);
+    r.shutter = glm::mix(a.shutter, b.shutter, t);
     return r;
 }
 
@@ -81,6 +82,7 @@ Camera3D rail(const Key& prev,const Key& start,const Key& end,const Key& next,fl
     out.farPlane=out.nearPlane+curve([](auto& c){return c.farPlane-c.nearPlane;});
     out.focus=a.focus==0 && b.focus==0?0.f:curve([](auto& c){return c.focusDistance();});
     out.aperture=curve([](auto& c){return c.aperture;});
+    out.shutter = std::clamp(curve([](auto& c) { return c.shutter; }), 0.f, 360.f);
     const auto focus=curve([](auto& c){return glm::distance(c.eye,c.target);});
     // Spherical cubic Bezier. Control rotations are a third of the body
     // angular displacement. Interpolating Euler angles would unwind a roll.

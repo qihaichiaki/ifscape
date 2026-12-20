@@ -28,6 +28,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
+  "${dx_dir}/shutter.cpp"
   "${dx_dir}/coverage.cpp"
   "${dx_dir}/light_grid.cpp"
   "${dx_dir}/ambient.cpp"
@@ -134,6 +135,8 @@ ifscape_dxil(motion MotionPS ps BASIC ${mesh_headers})
 ifscape_dxil(rayWorld RayMeshPS ps BASIC ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(rayMotion RayMotionPS ps BASIC ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
+ifscape_dxil(shutter TileVelocityCS cs ${screen_headers})
+ifscape_dxil(shutter ShutterPS ps ${screen_headers})
 ifscape_dxil(upscale UpscalePS ps ${screen_headers} "${dx_dir}/shaders/temporal.hlsl")
 ifscape_dxil(coverage AveragePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(coverage AverageMotionPS ps "${dx_dir}/shaders/fullscreen.hlsli")
