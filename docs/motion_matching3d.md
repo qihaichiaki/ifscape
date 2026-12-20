@@ -163,7 +163,7 @@ ifscape asset motion-index assets/models/ual1.glb --profile art/ual1.motion-inde
 
 在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 6 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。`native.json` 额外测量正反向跑步，以每秒 5 米每隔 61 帧瞬时反向一次，检查六次换向是否从第一拍就用了对应的正向播放片段，并统计全程的小腿角度变化与滑动。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
 
-`handoff.json` 用五种速度各测一次起跳和落地，包括只有一帧的腾空。每条路径的 `foot`、`hand` 是交接首帧双脚、双手最大局部位移，`land` 单独统计落地首帧的脚，`peak` 检查随后十帧，单位均为毫米。第四条路径先进入落地准备，再接地面锁脚，`low` 为期间十帧鞋底测点相对地面的最低高度。图像保存在 `handoff/approach.png`。
+`handoff.json` 用五种速度各测一次起跳和落地，包括只有一帧的腾空。每条路径的 `foot`、`hand` 是交接首帧双脚、双手最大局部位移，`land` 单独统计落地首帧的脚，`peak` 检查随后十帧，单位均为毫米。第四条路径先进入落地准备，再接地面锁脚，`low` 为期间十帧鞋底测点相对地面的最低高度。图像保存在 `handoff/approach.png`。 同目录的 `handoff/transitions.json` 通过[关节跟踪](pose_trace.md)核对第一帧、起跳和接回地面的过渡时长。
 
 ```powershell
 python -B tests/regression/motion_matching.py --work $work --reports $reports --jobs 2
