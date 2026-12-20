@@ -475,8 +475,13 @@ class Document:
             row.pop("body3d", None)
 
     def materialize(self, patch, *, scene_index=None):
-        docs = deepcopy(self.first)
-        rows = self.index(docs)
+        # Unchanged authored rows are immutable. Preserve key order in the
+        # surrounding documents and detach the owner of each edited leaf,
+        # including an override nested inside a prefab instance.
+        header = {k: [] if k == "entities" else v for k, v in self.first[self.scene].items()}
+        docs = deepcopy({**self.first, self.scene: header})
+        rows = self.index(self.first)
+        writable = set()
         leaves = []
         insertions = {}
         # Construct the complete row set before touching a single field. A
@@ -488,7 +493,7 @@ class Document:
                 if value is None:
                     definitions.pop(fields[1])
                 else:
-                    definitions[fields[1]] = value
+                    definitions[fields[1]] = deepcopy(value)
             elif len(fields) == 2 and fields[0] == "entities":
                 key = fields[1]
                 if value is None:
@@ -499,6 +504,11 @@ class Document:
                         insertions.setdefault(value.before_id, []).append(key)
             else:
                 leaves.append((path, fields, value))
+                if len(fields) > 2 and fields[0] == "entities":
+                    writable.add(self.instances.owner(fields[1]))
+        for key in writable:
+            if key in rows:
+                rows[key] = deepcopy(rows[key])
         if insertions:
             ordered = {}
             for key in self.initial_ids:
