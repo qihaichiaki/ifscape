@@ -19,27 +19,38 @@ void Physics::step(World& world,std::vector<Contact>& contacts) {
     sync(world);
     contacts.clear();
     if (plane_) plane_->simulate(world,contacts);
-    if (space_) {
-        for (const auto& [name, load] : world.loads_) {
-            const auto it = space_->items.find(name);
-            if (it == space_->items.end() || it->second.instance != load.instance ||
-                it->second.definition.type != "dynamic")
-                continue;
-            auto* body = it->second.handle;
-            body->applyWorldForceAtCenterOfMass({load.force.x, load.force.y, load.force.z});
-            body->applyWorldTorque({load.torque.x, load.torque.y, load.torque.z});
-        }
-        world.loads_.clear();
+    if (space_)
         space_->simulate(world, contacts);
-    }
     for (auto& c : contacts)
         if (c.b < c.a) {
             c.a.swap(c.b);
             c.normal = -c.normal;
         }
-    std::sort(contacts.begin(),contacts.end(),[](const auto& a,const auto& b){
-        return std::tie(a.a,a.b)<std::tie(b.a,b.b);
-    });
+    const auto order = [](const auto& a, const auto& b) {
+        return std::tie(a.a, a.b, a.spatial) < std::tie(b.a, b.b, b.spatial);
+    };
+    if (world.solver3d.substeps == 1 || !space_) {
+        std::sort(contacts.begin(), contacts.end(), order);
+        return;
+    }
+    // Report even a short-lived impact. Keep one coherent sample per 3D
+    // pair, including its point, normal and pre-solve surface velocities.
+    std::stable_sort(contacts.begin(), contacts.end(), order);
+    size_t written = 0;
+    for (auto& hit : contacts) {
+        if (written && hit.spatial && !order(contacts[written - 1], hit)) {
+            auto& best = contacts[written - 1];
+            const bool began = best.began || hit.began;
+            if (std::tie(hit.closingSpeed, hit.depth) > std::tie(best.closingSpeed, best.depth))
+                best = std::move(hit);
+            best.began = began;
+        } else {
+            if (&contacts[written] != &hit)
+                contacts[written] = std::move(hit);
+            ++written;
+        }
+    }
+    contacts.resize(written);
 }
 std::optional<Hit> Physics::raycast(Vec3 origin,Vec3 direction,float distance,const std::string& ignore,uint16_t mask) const {
     return space_ ? space_->raycast(origin,direction,distance,ignore,mask) : std::nullopt;

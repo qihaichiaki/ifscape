@@ -53,7 +53,7 @@ struct Physics::Space : rp::EventListener {
     };
     std::map<std::string, Constraint> constraints;
     void attach(const World& world);
-    void measure(World& world);
+    void measure(World& world, float seconds);
     size_t sensorCount{};
     rp::PhysicsCommon common;
     rp::PhysicsWorld* backend;
