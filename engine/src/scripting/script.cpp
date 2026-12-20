@@ -1,6 +1,7 @@
 #include "script.hpp"
 #include "script2d.hpp"
 #include "script3d.hpp"
+#include "controls.hpp"
 #include "script_audio.hpp"
 #include "navigation.hpp"
 #include <ifscape/sequence3d.hpp>
@@ -364,12 +365,7 @@ struct Script::Impl {
         auto ptr = lua_topointer(L, table);
         check(std::find(path.begin(), path.end(), ptr) == path.end(), "cyclic JSON table");
         path.push_back(ptr);
-        bool array = false, object = false;
-        if (lua_getmetatable(L, table)) {
-            luaL_getmetatable(L, arrayType);
-            array = lua_rawequal(L, -1, -2) != 0;
-            lua_pop(L, 2);
-        }
+        bool array = taggedArray(table), object = false;
         // Do not trust #t on sparse tables or a native hash iteration order.
         int count = 0;
         lua_Integer largest = 0;
@@ -414,6 +410,138 @@ struct Script::Impl {
     Json json(int i) {
         Ancestors path;
         return json(i, path);
+    }
+
+    // Typed per-tick records avoid allocating a JSON tree. Share the ordinary
+    // depth, value, string and numeric budgets, including ignored game fields.
+    bool taggedArray(int index) {
+        if (!lua_getmetatable(L, index))
+            return false;
+        luaL_getmetatable(L, arrayType);
+        const bool array = lua_rawequal(L, -1, -2) != 0;
+        lua_pop(L, 2);
+        return array;
+    }
+
+    void record(int index, auto visit, int level = 0) {
+        valueBudget(level);
+        check(lua_istable(L, index), "expected a record");
+        pushBacking(L, index);
+        const int table = lua_gettop(L);
+        check(!taggedArray(table), "expected a record, got an array");
+        lua_pushnil(L);
+        while (lua_next(L, table)) {
+            check(lua_type(L, -2) == LUA_TSTRING, "expected record field names");
+            const auto key = stringAt(L, -2);
+            spend(key.size());
+            check(validUtf8(key), "invalid UTF-8 string");
+            if (visit(key)) {
+                valueBudget(level + 1);
+            } else {
+                // Extension data is not interpreted, but still must be valid JSON.
+                Ancestors path;
+                if (lua_istable(L, -1)) {
+                    path.reserve(level + 2);
+                    path.resize(level + 1, lua_topointer(L, table));
+                }
+                json(-1, path);
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+
+    void options(int index, auto visit) {
+        if (lua_isnoneornil(L, index))
+            return;
+        record(index, [&](View key) {
+            if (!visit(key))
+                throw std::invalid_argument("unknown 3D option: " + std::string(key));
+            return true;
+        });
+    }
+
+    template <int N> glm::vec<N, float> tuple(int index, View message, int level = 1) {
+        check(lua_istable(L, index), message);
+        pushBacking(L, index);
+        glm::vec<N, float> values{};
+        int count = 0;
+        lua_pushnil(L);
+        while (lua_next(L, -2)) {
+            valueBudget(level + 1);
+            check(lua_isinteger(L, -2), message);
+            const auto i = lua_tointeger(L, -2);
+            check(i >= 1 && i <= N, message);
+            values[int(i) - 1] = scalar(-1);
+            ++count;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        check(count == N, message);
+        return values;
+    }
+
+    Vec3 point(int level = 1) { return tuple<3>(-1, "expected a 3D point", level); }
+    Vec4 rotation() { return tuple<4>(-1, "expected supportRotation {x,y,z,w}"); }
+    uint64_t natural(View field, uint64_t limit) {
+        if (!lua_isinteger(L, -1) || uint64_t(lua_tointeger(L, -1)) > limit)
+            throw std::invalid_argument(std::string(field) + " requires an integer in 0.." + std::to_string(limit));
+        validNumber(lua_tonumber(L, -1));
+        return uint64_t(lua_tointeger(L, -1));
+    }
+
+    void beginRecord(int slots) {
+        valueBudget(0);
+        lua_createtable(L, 0, slots);
+    }
+    void writeValue(bool value) { lua_pushboolean(L, value); }
+    void writeValue(int value) { lua_pushinteger(L, value); }
+    void writeValue(uint64_t value) {
+        validNumber(double(value));
+        lua_pushinteger(L, lua_Integer(value));
+    }
+    void writeValue(float value) {
+        validNumber(value);
+        lua_pushnumber(L, value);
+    }
+    void writeValue(View value) {
+        spend(value.size());
+        check(validUtf8(value), "invalid UTF-8 in JSON");
+        pushString(L, value);
+    }
+    template <int N> void writeValue(glm::vec<N, float> value) {
+        lua_createtable(L, N, 0);
+        for (int i = 0; i < N; ++i) {
+            valueBudget(2);
+            writeValue(value[i]);
+            lua_rawseti(L, -2, i + 1);
+        }
+        luaL_setmetatable(L, arrayType);
+    }
+    void writeValue(const std::vector<std::string>& names) {
+        lua_createtable(L, int(names.size()), 0);
+        int i = 0;
+        for (const auto& name : names) {
+            valueBudget(2);
+            writeValue(View(name));
+            lua_rawseti(L, -2, ++i);
+        }
+        luaL_setmetatable(L, arrayType);
+    }
+    void put(View key, const auto& value) {
+        spend(key.size());
+        valueBudget(1);
+        pushString(L, key);
+        writeValue(value);
+        lua_rawset(L, -3);
+    }
+    void append(const Json& extra) {
+        for (const auto& [key, value] : extra.items()) {
+            spend(key.size());
+            pushString(L, key);
+            pushJson(value, false, 1);
+            lua_rawset(L, -3);
+        }
     }
 
     int pairs() {
@@ -1007,7 +1135,8 @@ struct Script::Impl {
         if (op=="contact3D")
             return nullable(script3d::contact(json(1),json(2),json(3),lua_isnoneornil(L,4)?Json(nullptr):json(4)));
         if (op=="overlap3D") return result(script3d::sweep(c,json(1),Vec3(0),optionalData(2),true));
-        if (op=="character3D") return result(script3d::character(c,json(1),optionalData(2),optionalData(3)));
+        if (op == "character3D")
+            return script3d::character(*this, c);
         if (op=="footing3D") return result(script3d::footing(c,str(1),json(2),optionalData(3)));
         if (op == "footContact3D")
             return nullable(script3d::footContact(c, str(1), json(2), optionalData(3)));

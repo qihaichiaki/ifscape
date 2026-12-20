@@ -16,7 +16,6 @@ Json ray(const Context&, Vec2 pixel);
 Json raycast(const Context&, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask);
 Json sweep(const Context&, const Json& shape, Vec3 delta, const Json& filter, bool all, const Json* end=nullptr);
 Json contact(const Json& startA, const Json& endA, const Json& startB, const Json& endB);
-Json character(const Context&, const Json& state, const Json& input, const Json& tuning);
 Json footing(const Context&, const std::string& actor, const Json& feet, const Json& options);
 Json footContact(const Context&, const std::string& actor, const Json& foot, const Json& options);
 Json contactFit(const Context&, const std::string& actor, const Json& contacts, const Json& options);

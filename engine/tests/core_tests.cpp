@@ -168,9 +168,11 @@ void scriptTests() {
     auto write=[&](std::string_view code) { writeBytes(root/path,Bytes(code.begin(),code.end())); };
     auto manifest=Json::parse(R"({"id":"test","width":320,"height":180,"scene":"scenes/main.json",
         "script":"assets/scripts/main.lua","config":{"nested":{"step":4},"step":3}})");
+    manifest["config"]["walker"] = {{"feet", {1, 2, 3}}, {"velocity", {1, 0, 0}}};
+    manifest["config"]["walkOptions"] = {{"speed", 3}, {"mask", 1}, {"turnWithSupport", true}};
     writeJsonFile(root/"game.json",manifest);
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}}]})"));
-    const std::string source=R"lua(
+    const std::string source = R"lua(
 local draws=0
 return {
  start=function(c)
@@ -180,6 +182,13 @@ return {
     for k in pairs({b=true, a=true, [2]=true, [1]=true}) do order=order..k end
     c.state.order=order
     c.state.payload={empty=c.array(), array={true,c.null,3}, object={}}
+    local actor=c.character3D(c.config.walker,{move={.5,0}},c.config.walkOptions)
+    assert(actor.feet[1]>1 and actor.feet[2]<2 and c.config.walker.feet[1]==1)
+    actor.feet[1]=6
+    actor.custom={id=1,history={false,c.null}}
+    local moved=c.character3D(actor)
+    assert(moved.feet[1]>=6 and moved.feet[2]<actor.feet[2] and not moved.grounded)
+    c.state.sensors=moved.sensors
  end,
  update=function(c)
     c.state.draws=draws
@@ -201,6 +210,7 @@ return {
     check(c.scripted() && c.state["order"]=="12ab","mixed start and stable iteration");
     check(c.state["payload"]==Json::parse(R"({"empty":[],"array":[true,null,3],"object":{}})"),
           "lossless JSON");
+    check(c.state["sensors"] == Json::array(), "typed character records preserve empty sensor arrays");
     check(app.inspect()["script"]["files"][path]==sha256(source),"exact script identity");
     c.input.key("A",true); app.tick();
     check(c.state["cpp"]==3 && c.state["after"]==7,"C++ and Lua callback order");
@@ -213,10 +223,16 @@ return {
         check(c.state["draws"]==0 && c.ui.commands().size()==2,"draw closure isolation");
     }
     auto before=app.inspect();
-    for (const auto invalid : {
-        "c.state.bad={1,[3]=3}", "c.state.bad=0/0", "c.state.bad=string.char(255)",
-        "c.config.nested.step=9", "c.state.bad={1,x=3}", "c.state.bad=c.state",
-        "c.state.bad=require('other')", "c.set('player',{visible=false,unknown=7})"}) {
+    for (const auto invalid :
+         {"c.state.bad={1,[3]=3}", "c.state.bad=0/0", "c.state.bad=string.char(255)", "c.config.nested.step=9",
+          "c.state.bad={1,x=3}", "c.state.bad=c.state", "c.state.bad=require('other')",
+          "c.set('player',{visible=false,unknown=7})", "c.character3D({feet={1,[3]=2,[4]=3}})",
+          "c.character3D({feet={1,2,3,x=1}})", "c.character3D({feet={1,2,3},queued=1.5})",
+          "c.character3D({feet={1,2,3},supportInstance=5})",
+          "c.character3D({feet={1,2,3},supportInstance=9007199254740992,supportLocal={0,0,0},supportWorld={0,0,0}})",
+          "c.character3D(c.config.walker,{move={1,0,0}})", "c.character3D(c.config.walker,nil,{mask=-1})",
+          "c.character3D(c.config.walker,nil,{maxSpeed=4})", "c.character3D(c.config.walker,{jump=1})",
+          "local a={feet={1,2,3}} a.x=a c.character3D(a)", "c.character3D({feet={1,2,3},metadata={1,name=2}})"}) {
         write(std::string("return {update=function() end,start=function(c) ")+invalid+" end}");
         auto failed=app.control({{"op","reloadData"}});
         check(failed.at("ok")==false && Script::liveCount()==1,"invalid candidate rejected");
