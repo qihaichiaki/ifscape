@@ -49,6 +49,8 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-toolbar{padding:7px 11px;background:var(--panel2)}
 .lighting-toolbar select{width:103px}
 .lighting-toolbar>svg{color:var(--muted)}
+#lightSplit[aria-pressed=false]+#lightPair{display:none}
+#lightPair{padding-inline:5px}
 .lighting-info{padding:5px 12px;color:var(--muted)}
 #lightHistogram{width:128px;height:31px;background:#15191e;border:1px solid var(--hair);border-radius:2px}
 #lightFov{white-space:nowrap;margin-left:5px;color:var(--muted);flex:1;min-width:0}
@@ -96,7 +98,7 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-map code{font-size:11px;min-width:0}
 .field-tabs,.field-controls,.field-controls label{display:flex;align-items:center;gap:7px}
 .field-tabs{margin:12px 0 10px;background:#151a20;padding:3px;border-radius:5px}
-.field-tabs button{flex:1;color:var(--muted)}
+.field-tabs button{flex:1;color:var(--muted);padding-inline:3px;white-space:nowrap}
 .field-tabs button[aria-pressed=true]{background:#294443;color:var(--mint)}
 .field-controls{justify-content:space-between;margin:7px 0}
 label.field-controls:has(#fieldShow){justify-content:flex-start}
@@ -104,8 +106,12 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 #fieldFrame[aria-pressed=true]{color:var(--mint);background:#224842}
 .field-controls input[type=range]{min-width:0;flex:1}
 #fieldStatus,#fieldExtent,.field-readout{white-space:pre-wrap;font-size:11px;line-height:1.7}
-#fieldStatus{color:var(--mint);margin:6px 0}
-#fieldStatus.fallback{color:#ffce91}
+#fieldStatus,#reflectionStatus{color:var(--mint);margin:6px 0;font-size:11px;line-height:1.7}
+#fieldStatus.fallback,#reflectionStatus.fallback{color:#ffce91}
+#reflectionDelta{margin:12px 0;background:#14191f;padding:6px;border-radius:5px}
+#reflectionDelta canvas{display:block;max-width:100%;margin:auto}
+#reflectionDelta p{margin:5px 0 0;text-align:center}
+#reflectionSwitch{background:#31363e;border-color:var(--hair)}
 .field-readout{color:var(--muted)}
 #fieldExtent,#fieldSample{font-variant-numeric:tabular-nums}
 #fieldExtent{border-top:1px solid var(--hair);padding-top:6px}

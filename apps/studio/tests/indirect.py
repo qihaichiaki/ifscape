@@ -6,6 +6,7 @@ from pathlib import Path
 from browser import browser, page_for, require, server, shot, write_json
 from editing import command, inspect, press, save
 from fixtures import build_player
+import studio_reflections
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
@@ -75,6 +76,7 @@ def fixture(work, reports, jobs):
     )
     measure(args, game, binary, plan(args, game))
     add_points(game, work)
+    studio_reflections.prepare(game, work)
     return game
 
 
@@ -263,13 +265,14 @@ def main():
                 try:
                     check(page, run, game, args.reports)
                     points(page, run, game, args.reports, supported=check is exercise)
+                    studio_reflections.exercise(page, run, game, args.reports, supported=check is exercise)
                 except Exception:
                     shot(page, args.reports / "failure.png")
                     print(errors)
                     raise
                 require(not errors, errors)
                 page.close()
-    print("Studio baked indirect lighting, sample slices and same-frame comparison passed")
+    print("Studio baked indirect lighting, point shadows, reflected pixel pairs and fallback passed")
 
 
 if __name__ == "__main__":
