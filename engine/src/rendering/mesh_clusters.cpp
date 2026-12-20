@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 namespace ifscape::render::detail {
 namespace {
@@ -40,10 +41,10 @@ size_t clusterBytes(ClusterBlock encoded) {
     const auto h = read(encoded);
     return prefix(h) + size_t(h.indices) * 4;
 }
-uint32_t decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, std::span<const MeshVertex> vertices,
-                        std::span<const uint32_t> indices) {
+ClusterBudget decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, std::span<const MeshVertex> vertices,
+                             std::span<const uint32_t> indices) {
     if (encoded.empty())
-        return 0;
+        return {};
     const auto h = read(encoded);
     const auto bytes = prefix(h);
     require(h.vertices == vertices.size() && h.original == indices.size() &&
@@ -55,6 +56,8 @@ uint32_t decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, st
         stamp.add(i);
     require(stamp.value == h.stamp);
     U next = 0, offset = 0, original = 0;
+    std::vector<U> available(h.groups);
+    U commands = h.clusters;
     for (U group = 0; group < h.groups; ++group) {
         const auto g = record<Group>(encoded, 1 + group);
         bounds(g);
@@ -65,6 +68,15 @@ uint32_t decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, st
             bounds(c);
             require(c.group == group && (c.child == UINT32_MAX || c.child < group) && c.start == offset && c.count &&
                     c.count % 3 == 0 && c.count <= 384 && c.count <= h.indices - offset);
+            // The cut requires detail(group) && !detail(child). Match a
+            // coarse cluster to one unpaired member of its child group.
+            // Each disjoint pair can emit at most one command. This bound
+            // also holds for non-monotone errors and partially hidden cuts.
+            if (c.child != UINT32_MAX && available[c.child]) {
+                --available[c.child];
+                --commands;
+            } else
+                ++available[group];
             if (c.child == UINT32_MAX)
                 original += c.count;
             offset += c.count;
@@ -75,6 +87,6 @@ uint32_t decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, st
     auto* dst = reinterpret_cast<U*>(destination.data() + bytes);
     require(meshopt_decodeIndexBuffer(dst, h.indices, sizeof(U), encoded.data() + bytes, encoded.size() - bytes) == 0);
     require(std::all_of(dst, dst + h.indices, [&](U i) { return i < h.vertices; }));
-    return h.clusters;
+    return {h.clusters, commands};
 }
 } // namespace ifscape::render::detail

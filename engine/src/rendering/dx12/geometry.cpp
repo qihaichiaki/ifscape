@@ -86,6 +86,7 @@ void Model::bind(const PackedGeometry& payload) {
         sections[i].bind(*page, part.vertexStart, part.indexStart, part.vertices);
         sections[i].clusterStart = part.clusterStart;
         sections[i].clusterCount = part.clusterCount;
+        sections[i].clusterCommands = part.clusterCommands;
         sections[i].clusterBytes = part.clusterBytes;
     }
 }

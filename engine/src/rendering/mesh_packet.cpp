@@ -74,10 +74,10 @@ void PackedGeometry::add(std::span<const MeshVertex> vertices, std::span<const u
     std::memcpy(data.data() + index, indices.data(), indices.size_bytes());
     const auto count = detail::decodeClusters(clusters, {data.data() + cluster, decoded}, vertices, indices);
     ranges.push_back({uint32_t(vertices.size()), uint32_t(indices.size()), uint32_t(vertex), uint32_t(index),
-                      uint32_t(cluster), count, uint32_t(decoded)});
+                      uint32_t(cluster), count.candidates, uint32_t(decoded), count.commands});
 }
 void PackedGeometry::seal() {
-    static_assert(sizeof(Slice) == 28);
+    static_assert(sizeof(Slice) == 32);
     if (!data.empty())
         key = contentKey(data) +
               contentKey({reinterpret_cast<const uint8_t*>(ranges.data()), ranges.size() * sizeof(Slice)});

@@ -9,7 +9,7 @@ namespace ifscape::render {
 struct PackedGeometry {
     struct Slice {
         uint32_t vertices, indices, vertexStart, indexStart;
-        uint32_t clusterStart, clusterCount, clusterBytes;
+        uint32_t clusterStart, clusterCount, clusterBytes, clusterCommands;
     };
     Bytes data;
     std::vector<Slice> ranges;

@@ -182,6 +182,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             for (uint first = 0; first < section.clusterCount; first += 64)
                 clusterJobs.push_back({uint(draws.size()), section.clusterStart, first, stretch});
             clusterCount += section.clusterCount;
+            clusterCommands += section.clusterCommands;
         }
         item.detail = {mesh.nearFade, weight, terrainWeight, section.material.groundHeightBlend};
         item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
@@ -397,7 +398,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     lights.clear();
     jobs.clear();
     clusterJobs.clear();
-    clusterCount = 0;
+    clusterCount = clusterCommands = 0;
     clusterPixels = adaptive ? c.world.environment.clusterPixels : 0.f;
     wind.clear();
     alpha_.clear();
@@ -492,6 +493,7 @@ Json Scene::stats() const {
                    {"placementCandidates", slots},
                    {"triangleCandidates", triangles_},
                    {"clusterCandidates", clusterCount},
+                   {"clusterCapacity", clusterCommands},
                    {"clusterPixels", clusterPixels},
                    {"lights", lights.size()},
                    {"fragments", fragments_},

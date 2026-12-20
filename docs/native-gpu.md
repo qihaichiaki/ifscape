@@ -28,7 +28,7 @@ python ifscape.py run $p --renderer d3d12
 
 [分簇静态模型](lod.md)用 [meshoptimizer 1.3 的层次构建器](https://github.com/zeux/meshoptimizer/blob/v1.3/demo/clusterlod.h)预计算相互依赖的简化分组。GPU 在共用的分组边界上比较两级投影误差，再对入选几何簇进行视锥和遮挡测试。同一图元的近端和远端可采用不同细节。阴影射线从简化面出发时，根据当前级误差在实际表面法线上的投影修正起点。
 
-`clusterCandidates` 统计各级候选总量，`clusterDraws` 是可见簇产生的间接指令数，`clusterTriangles` 已包含在 `triangles` 里。用 `tests/visual/clusters.py` 对照原网格和多种距离下的剪影、阴影与反射。特别薄的夹层和高反差的高光应单独试镜。
+`clusterCandidates` 统计各级候选总量，`clusterCapacity` 扣除了不可能同时入选的互斥簇对，`clusterDraws` 是[在 GPU 上合并相邻索引段](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_ShaderModel6_5.html)后的间接指令数，`clusterTriangles` 已包含在 `triangles` 里。用 `tests/visual/clusters.py` 对照原网格和多种距离下的剪影、阴影与反射。特别薄的夹层和高反差的高光应单独试镜。
 
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。
 
