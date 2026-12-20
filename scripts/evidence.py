@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 
+from toolchain.build.archive import personal
 from toolchain.build.package import inventory, sha256
 from toolchain.projects.project import BUNDLED_EXAMPLES, TEMPLATES, VERSION, read_object
 from toolchain.sessions.runner import png_size
@@ -59,13 +60,6 @@ ROUTES = {
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def personal(name: str):
-    name = name.casefold()
-    return (bool({"feedback", "userdata", ".ifscape.local.json", ".ifscape.local.json.lock",
-                  ".ifscape-engine.json", ".ifscape-sessions"} & set(name.split("/")))
-            or name.endswith((".iffeedback", ".iffeedback.json")))
 
 
 def check_text_locations(root: Path, files):

@@ -19,6 +19,7 @@ _MODULES = {
     "paths": "toolchain.workspace.locations",
     "live": "toolchain.sessions.live",
     "asset": "toolchain.assets.art",
+    "patch": "toolchain.build.patch",
     "compare": "toolchain.inspection.compare",
     "feedback": "toolchain.inspection.feedback",
     "studio": "apps.cli.studio",
@@ -314,7 +315,7 @@ def main(argv=None):
         if args.command == "new":
             emit(create.create(args))
             return 0
-        if args.command in ("paths", "hub", "guide"):
+        if args.command in ("paths", "hub", "guide", "patch"):
             result = module.dispatch(args)
             emit(result)
             return 0 if result.get("ok", True) else 1

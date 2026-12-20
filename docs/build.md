@@ -135,6 +135,26 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
 
+## 从旧版 ZIP 还原新版
+
+同一款游戏发给内部测试人员时，可以保留首版的完整 ZIP，此后只传改动。`patch` 仅处理本地可信的 Windows 正式版。它不启动玩家、不解压游戏、不修改安装目录或存档。开发版、试玩反馈版和 Web 包请传完整包。
+
+制作端先把两次 `package` 的产物分别存到不同目录，保留每个 ZIP 旁边的同名 `.manifest.json`。下例的工程 ID 是 `bay`。
+
+```powershell
+python ifscape.py patch make .\v1\bay-windows.zip .\v2\bay-windows.zip --out .\updates\bay-1-2.ifpatch --json
+```
+
+接收端只需原版 ZIP、差异包和制作端通过可信渠道给出的 `patchSha256`。运行下列命令后按提示输入该值。`--dest` 必须是全新的目录，磁盘上需留足一份完整新版的空间。
+
+```powershell
+python ifscape.py patch apply .\v1\bay-windows.zip .\updates\bay-1-2.ifpatch --dest .\restored-v2 --sha256 (Read-Host '输入 patchSha256') --json
+```
+
+成功时 `archive` 和 `manifest` 是逐字节还原的新版 ZIP 和清单。下一次可以直接用该 ZIP 作为原版。制作命令核对两版的工程、模式、归档摘要和内部文件内容，并完整回放一次差异。应用命令先核对原版，再还原和核对新版，检查通过后才发布。`baseVersion` 和 `targetVersion` 是引擎版本，实际匹配依据是 ZIP 的 SHA-256。遇到 `wrong_base` 请找回 `baseSha256` 对应的原始 ZIP，解压后重新压缩通常无法匹配。
+
+`patchBytes` 是更新大小。若接近或超过 `archiveBytes`，直接传新版更省事。文件改名可以复用原有压缩数据，统计时计为一增一删。每个发行包最多 131,072 项，每项最多 512 MiB，ZIP 和展开总量各不超过 256 GiB，清单与 ZIP 目录各不超过 64 MiB。超出限制请交付完整包。SHA-256 可核对传输完整性，无法证明发布者身份，请勿应用来源不明的更新。
+
 ## Web
 
 本机试玩可用 `run`，关闭预览页后命令会退出。
