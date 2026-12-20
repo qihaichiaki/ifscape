@@ -127,7 +127,7 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-tabs{padding:7px 10px;gap:2px;background:var(--panel2);border-bottom:1px solid var(--line)}
 .lighting-tabs button{flex:1;min-width:0}
 .lighting-tabs:has([data-light-tab="ibl"]) button{padding:0 3px;white-space:nowrap}
-.lighting-budget{padding:8px 12px;line-height:1.4;color:#99d5ec;background:#1d2a34;font-size:11px}
+.lighting-budget{padding:8px 12px;line-height:1.4;color:#99d5ec;background:#1d2a34;font-size:11px;text-wrap:balance}
 .lighting-budget.error,.lighting-fields .hint.error{color:#ffb08f}
 .lighting-map{display:flex;align-items:center;gap:10px;margin:4px 0 8px;padding:7px 9px;
   background:#1f262e;border-radius:4px;color:var(--muted);font-size:11px}
