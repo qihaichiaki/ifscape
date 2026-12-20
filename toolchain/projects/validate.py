@@ -12,6 +12,7 @@ from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
 from toolchain.projects.soundbank import check_sound_bank
+from toolchain.projects.acoustics import AcousticCheck
 from toolchain.inspection.replay import validate_replay
 from toolchain.workspace.workspace import policy
 
@@ -46,6 +47,7 @@ class Check:
         self.file = "game.json"
         self.issues = []
         self.sound_banks = []
+        self.acoustic_scenes = []
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -408,11 +410,13 @@ class Check:
         self.obj("", data, "properties")
         self.view(data)
         prefabs = self.obj("", data, "prefabs")
+        sounds = AcousticCheck(self)
         for key, prefab in prefabs.items():
             if isinstance(prefab, dict):
                 if "prefab" in prefab:
                     self.issue("/prefabs/" + key, "nested prefab references are not supported")
                 self.entity("/prefabs/" + key, prefab)
+                sounds.component("/prefabs/" + key, prefab, prefab=True)
             else:
                 self.issue("/prefabs/" + key, "expected a prefab object")
         if not isinstance(data.get("entities"), list):
@@ -432,6 +436,7 @@ class Check:
                 else:
                     item = merge(prefabs[key], item)
             self.entity(path, item)
+            sounds.component(path, item)
             parent = item.get("parent", "")
             if not isinstance(name, str) or not name or name in parents:
                 self.issue(path + "/id", "expected a unique nonempty id")
@@ -440,6 +445,8 @@ class Check:
                 self.issue(path + "/parent", "expected a parent id")
                 parent = ""
             parents[name], locations[name] = parent, path
+        if sounds.emitters or sounds.zones:
+            self.acoustic_scenes.append(sounds.summary())
         checked = set()
         for name in parents:
             chain = set()
@@ -523,4 +530,5 @@ def validate(project: Project) -> dict:
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
     return {"ok": not check.issues, **counts, "issues": check.issues,
-            **({"soundBanks": check.sound_banks} if check.sound_banks else {})}
+            **({"soundBanks": check.sound_banks} if check.sound_banks else {}),
+            **({"acousticScenes": check.acoustic_scenes} if check.acoustic_scenes else {})}

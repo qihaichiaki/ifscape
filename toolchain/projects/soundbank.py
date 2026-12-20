@@ -116,6 +116,24 @@ def _complexity(item, depth=0):
     return 1
 
 
+def check_audio_file(check, path, name):
+    """Use the same path policy and decoded-size estimate for every audio reference."""
+    if not _asset(name):
+        check.issue(path, "expected a canonical assets/*.wav or assets/*.ogg path of at most 240 UTF-8 bytes")
+        return None
+    before = len(check.issues)
+    check.reference(path, name)
+    if len(check.issues) != before:
+        return None
+    try:
+        # Check protected project locations too, before probing a single byte.
+        target = check.rules.guard_project(check.project.path / name)
+        return _inspect(target)
+    except (ValueError, OSError, Problem, struct.error) as exc:
+        check.issue(path, f"{name}: {exc}")
+        return None
+
+
 class _Bank:
     def __init__(self, check):
         self.check = check
@@ -131,24 +149,15 @@ class _Bank:
             if self.refs == 4097:
                 self.issue(path, "sound bank exceeds 4096 media references")
             return
-        if not _asset(name):
-            self.issue(path, "expected a canonical assets/*.wav or assets/*.ogg path of at most 240 UTF-8 bytes")
+        if isinstance(name, str) and name in self.seen:
             return
-        if name in self.seen:
+        info = check_audio_file(self.check, path, name)
+        if info is None:
             return
         self.seen.add(name)
-        before = len(self.check.issues)
-        self.check.reference(path, name)
-        if len(self.check.issues) != before:
-            return
-        try:
-            # Check protected project locations too, before probing a single byte.
-            target = self.check.rules.guard_project(self.check.project.path / name)
-            self.media[name] = _inspect(target)
-            if "webBufferBytes" not in self.media[name]:
-                self.warnings.append({"file": name, "message": "compressed WAV size unknown until decode"})
-        except (ValueError, OSError, Problem, struct.error) as exc:
-            self.issue(path, f"{name}: {exc}")
+        self.media[name] = info
+        if "webBufferBytes" not in info:
+            self.warnings.append({"file": name, "message": "compressed WAV size unknown until decode"})
 
     def group(self, value, path, limit):
         if not isinstance(value, dict) or len(value) > limit:

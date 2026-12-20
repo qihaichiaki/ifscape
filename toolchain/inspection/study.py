@@ -570,7 +570,7 @@ def _moment(prepared, shot, image, declarations, size):
         "image": f"frames/{image['name']}.png",
         "sha256": image["sha256"],
         "camera": camera,
-        "audio": {k: audio[k] for k in ("music", "volume", "loops") if k in audio},
+        "audio": {k: audio[k] for k in ("music", "volume", "loops", "acoustics") if k in audio},
         "selected": selected,
         "entities": objects,
         "counts": counts,
@@ -583,6 +583,7 @@ def _timeline(result):
     # changes and stops, coalescing per-tick gain/pitch ramps on the same slot.
     trace = result["trace"]
     events, cues, loops = [], [], {}
+    last_room = None
     omitted = Counter()
     for tick, event in _events(result):
         if len(events) >= 256:
@@ -593,6 +594,13 @@ def _timeline(result):
         kind, slot = cue["kind"], cue.get("slot")
         if kind == "reset":
             loops.clear()
+            last_room = None
+        elif kind == "reverb":
+            zone = cue.get("acousticZone")
+            if zone is not None and zone == last_room:
+                omitted["ramps"] += 1
+                continue
+            last_room = zone
         elif kind == "stopLoop":
             loops.pop(slot, None)
         elif kind == "loop":

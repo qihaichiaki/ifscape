@@ -346,6 +346,8 @@ public:
 };
 } // namespace
 
+void audio::validateClipPath(std::string_view file) { validPath(file,"file",false); }
+
 void audio::expandSoundBanks(Assets& documents,Json& preload) {
     std::set<std::string> banks;
     for (const auto& entry:preload) if (entry.is_string()) {

@@ -2,6 +2,7 @@
 #include "rendering/graphics.hpp"
 #include "animation/rig.hpp"
 #include "audio/audio.hpp"
+#include "audio/scene.hpp"
 #include "physics/physics.hpp"
 #include "core/timing.hpp"
 #ifndef IFSCAPE_RELEASE
@@ -27,6 +28,7 @@ struct Session {
     Bindings prepared;
     size_t preparedFiles{}, preloadedClips{};
     Sound sound;
+    audio::AcousticScene acoustics;
     Context ctx;
     Physics physics;
     animation::Sockets sockets;

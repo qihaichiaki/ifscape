@@ -1,6 +1,7 @@
 #include "components.hpp"
 #include "swell.hpp"
 #include "assets/assets.hpp"
+#include "audio/soundbank.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -20,6 +21,8 @@ void decode(const Json& value, uint16_t& target) {
     target=value.get<uint16_t>();
 }
 template<class T> Json encode(const T& value) { return value; }
+void decode(const Json& value,Reverb& v) { scene::patch(v,value); }
+Json encode(const Reverb& v) { return scene::snapshot(v); }
 template<int N> void decode(const Json& value, glm::vec<N,float>& v) {
     if constexpr (N == 4) {
         if (value.is_string()) { v = hex(value.get<std::string>()); return; }
@@ -160,6 +163,14 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type,Probe3D>) {
         a("map",v.map); a("intensity",v.intensity); a("size",v.size);
         a("fade",v.fade); a("priority",v.priority); a("projected",v.projected);
+    } else if constexpr (std::is_same_v<Type,Emitter3D>) {
+        a("file",v.file); a("gain",v.gain); a("range",v.range); a("rate",v.rate); a("send",v.send);
+        a("radius",v.radius); a("priority",v.priority); a("mask",v.mask); a("enabled",v.enabled);
+    } else if constexpr (std::is_same_v<Type,AcousticZone>) {
+        a("size",v.size); a("fade",v.fade); a("dry",v.dry); a("priority",v.priority);
+        a("reverb",v.reverb); a("enabled",v.enabled);
+    } else if constexpr (std::is_same_v<Type,Reverb>) {
+        a("gain",v.gain); a("decay",v.decay); a("hfRatio",v.hfRatio); a("preDelay",v.preDelay);
     } else if constexpr (std::is_same_v<Type,Body2D> || std::is_same_v<Type,Body3D>) {
         a("type",v.type); a("shape",v.shape); a("size",v.size); a("offset",v.offset);
         a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
@@ -379,9 +390,20 @@ Entity* World::find(const std::string& id) {
 Entity& World::create(std::string id, std::string prefab) {
     require(!id.empty(),"entity id cannot be empty");
     Entity e; e.id = id;
-    if (!prefab.empty()) loadEntity(e,expand(prefabs,{{"prefab",prefab},{"id",id}}));
+    Json source;
+    if (!prefab.empty()) {
+        source=expand(prefabs,{{"prefab",prefab},{"id",id}});
+        loadEntity(e,source);
+    }
     auto [it,added] = objects_.emplace(id,std::move(e));
     require(added,"duplicate entity '" + id + "'");
+    if (!prefab.empty()) {
+        try { loadAcoustics(id,source); }
+        catch (...) {
+            emitters_.erase(id); zones_.erase(id); objects_.erase(it);
+            throw;
+        }
+    }
     it->second.instance=nextInstance_++;
     return it->second;
 }
@@ -391,6 +413,7 @@ void World::destroy(const std::string& id) {
     while (!pending.empty()) {
         auto key = std::move(pending.back()); pending.pop_back();
         if (!objects_.erase(key)) continue;
+        emitters_.erase(key); zones_.erase(key);
         for (const auto& [child,object] : objects_) if (object.parent == key) pending.push_back(child);
     }
 }
@@ -453,6 +476,24 @@ bool assetPath(std::string_view path) {
     }
 }
 bool probePath(std::string_view path) { return assetPath(path) && path.ends_with(".ibl"); }
+void validateComponent(const Emitter3D& e) {
+    audio::validateClipPath(e.file);
+    require(e.gain>=0 && e.gain<=1 && e.send>=0 && e.send<=1 && e.rate>=.25f && e.rate<=4,
+            "invalid emitter gain, send or rate");
+    require(e.range>0 && std::isfinite(e.range) && e.radius>=0 && std::isfinite(e.radius) &&
+            e.priority>=-32768 && e.priority<=32767,"invalid emitter range, radius or priority");
+}
+void validateComponent(const Reverb& r) {
+    require(r.gain>=0 && r.gain<=1 && r.decay>=.2f && r.decay<=6 &&
+            r.hfRatio>=.1f && r.hfRatio<=1 && r.preDelay>=0 && r.preDelay<=.12f,
+            "invalid reverb gain, decay, hfRatio or preDelay");
+}
+void validateComponent(const AcousticZone& z) {
+    require(finiteVector(z.size) && glm::all(glm::greaterThan(z.size,Vec3(0))) &&
+            std::isfinite(z.fade) && z.fade>=0 && z.dry>=0 && z.dry<=1 &&
+            z.priority>=-32768 && z.priority<=32767,"invalid acoustic zone box, fade, dry gain or priority");
+    validateComponent(z.reverb);
+}
 void validateComponent(const Probe3D& p) {
     require(probePath(p.map),"expected a baked assets/*.ibl probe");
     require(p.intensity>=0 && p.fade>=0 && std::isfinite(p.intensity+p.fade) &&
@@ -515,7 +556,13 @@ struct PatchReader {
     size_t& read;
     template<class T> void operator()(const char* key,T& value) const {
         if (!source.contains(key)) return;
-        if constexpr (std::is_same_v<T,int>) require(source.at(key).is_number_integer(),std::string(key)+": expected integer");
+        if constexpr (std::is_same_v<T,int>) {
+            const auto& v=source.at(key);
+            require(v.is_number_integer() && v.get<double>()>=INT32_MIN && v.get<double>()<=INT32_MAX,
+                    std::string(key)+": expected integer");
+        }
+        if constexpr (std::is_same_v<T,float>)
+            require(source.at(key).is_number(),std::string(key)+": expected number");
         Reader{source}(key,value);
         ++read;
     }
@@ -547,6 +594,12 @@ template Json snapshot(const Light3D&);
 template void patch(Light3D&,const Json&);
 template Json snapshot(const Probe3D&);
 template void patch(Probe3D&,const Json&);
+template Json snapshot(const Reverb&);
+template void patch(Reverb&,const Json&);
+template Json snapshot(const Emitter3D&);
+template void patch(Emitter3D&,const Json&);
+template Json snapshot(const AcousticZone&);
+template void patch(AcousticZone&,const Json&);
 template Json snapshot(const Material3D&);
 template void patch(Material3D&,const Json&);
 template Json snapshot(const AnimationLayer3D&);
@@ -556,6 +609,32 @@ template void patch(PoseConstraint3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
 } // namespace scene
+void World::setEmitter3D(const std::string& id,std::optional<Emitter3D> value) {
+    get(id);
+    if (!value) { emitters_.erase(id); return; }
+    validateComponent(*value);
+    require(emitters_.size()<maxEmitters3D || emitters_.contains(id),"at most 256 3D emitters");
+    emitters_.insert_or_assign(id,std::move(*value));
+}
+void World::setAcousticZone(const std::string& id,std::optional<AcousticZone> value) {
+    get(id);
+    if (!value) { zones_.erase(id); return; }
+    validateComponent(*value);
+    require(zones_.size()<maxAcousticZones || zones_.contains(id),"at most 64 acoustic zones");
+    zones_.insert_or_assign(id,std::move(*value));
+}
+void World::loadAcoustics(const std::string& id,const Json& source) {
+    if (source.contains("emitter3d")) {
+        Emitter3D value;
+        scene::patch(value,source.at("emitter3d"));
+        setEmitter3D(id,std::move(value));
+    }
+    if (source.contains("acousticZone")) {
+        AcousticZone value;
+        scene::patch(value,source.at("acousticZone"));
+        setAcousticZone(id,std::move(value));
+    }
+}
 void World::validate() const {
     require(!name.empty(),"scene name required");
     require(properties.is_object() && prefabs.is_object(),"properties and prefabs must be objects");
@@ -625,7 +704,11 @@ World World::fromJson(const Json& description) {
     require(entities.is_array(),"scene entities must be an array");
     for (const auto& source : entities) {
         const auto id = source.at("id").get<std::string>();
-        try { loadEntity(w.create(id),expand(w.prefabs,source)); }
+        try {
+            const auto expanded=expand(w.prefabs,source);
+            loadEntity(w.create(id),expanded);
+            w.loadAcoustics(id,expanded);
+        }
         catch (const std::exception& e) { throw std::invalid_argument("entity '" + id + "': " + e.what()); }
     }
     w.validate();
@@ -642,6 +725,8 @@ Json World::toJson() const {
         if (e.mesh) object["mesh"] = write(*e.mesh);
         if (e.light) object["light"] = write(*e.light);
         if (e.probe) object["probe"] = write(*e.probe);
+        if (const auto it=emitters_.find(id);it!=emitters_.end()) object["emitter3d"]=write(it->second);
+        if (const auto it=zones_.find(id);it!=zones_.end()) object["acousticZone"]=write(it->second);
         if (e.body2d) object["body2d"] = write(*e.body2d);
         if (e.body3d) object["body3d"] = write(*e.body3d);
         entities.push_back(std::move(object));
