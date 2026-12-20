@@ -132,6 +132,9 @@ class SceneFiles(unittest.TestCase):
         self.error("wrong_scene", "compose", remove={"ids": ["cube"]})
         self.error("wrong_scene", "applyCamera")
         self.assertFalse(s.doc.diff())
+        # An empty heartbeat may overtake a preview publication before
+        # saving. It has no frame with which to replace the latter.
+        s.sync({"clientId": s.client, "copy": self.project.copy_id, "revision": s.revision, "sample": 5})
         sync(ENTRY, 4)
         self.assertEqual(s.selection, "cube")
         self.assertEqual(s.route, s.doc.scene)

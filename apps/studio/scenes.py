@@ -4,18 +4,24 @@ from pathlib import Path
 
 from toolchain.projects.prefabs import origins
 from .document import Document, entity_path, require
+from .partitions import SceneIndex
 
 
 class SceneLibrary:
     """Keep a small number of clean undo histories while switching rooms."""
 
-    def __init__(self, session):
+    def __init__(self, session, index=None):
         self.session = session
-        self.names = sorted(k for k in session.versions["resources"] if k.startswith("scenes/") and k.endswith(".json"))
+        self.index = index or SceneIndex(session.project, session.versions)
+        session.doc.scene_index = self.index
         self.cache = {}
         self.views = {}
         self.updated = set()
         self.inspected = None
+
+    @property
+    def names(self):
+        return self.index.names
 
     def get(self, path):
         s = self.session
@@ -26,7 +32,7 @@ class SceneLibrary:
         if self.inspected and self.inspected.scene == path:
             doc = self.inspected
         if doc is None or not doc.sources_match(s.versions):
-            doc = Document(s.project, path)
+            doc = Document(s.project, path, scene_index=self.index)
         require(
             doc.sources_match(s.versions),
             "场景或预制件已在外部修改。请先核对资源更新。",
@@ -63,6 +69,7 @@ class SceneLibrary:
             self.cache[s.doc.scene] = s.doc
             while len(self.cache) > 5:
                 self.cache.pop(next(iter(self.cache)))
+            doc.scene_index = self.index
             s.doc = doc
 
     def bootstrap(self):
@@ -74,21 +81,26 @@ class SceneLibrary:
             files[name] = doc.docs[name]
         return files
 
-    def list(self):
+    def list(self, args=None):
         s = self.session
-        return {
+        result = {
             "entry": s.project.game["scene"],
             "editor": s.doc.scene,
             "live": s.route if s.runtime else None,
             "scenes": self.names,
         }
+        if args and args.get("partitions") is True:
+            result["partitions"] = self.index.listing(s.doc.scene, s.doc.docs[s.doc.scene])
+            result["revision"] = s.revision
+        return result
 
-    def source(self, args):
+    def source(self, args, *, resolve_cell=True, sample=None):
         s = self.session
-        path = args.get("scene", s.route)
+        frame = s.runtime if sample is None else sample
+        path = args.get("scene", frame.get("scene", s.route) if sample is not None else s.route)
         doc = self.get(path)
         scene = doc.docs[path]
-        live = s.runtime if s.runtime.get("scene") == path and s.runtime.get("content") == s.doc.content else {}
+        live = frame if frame.get("scene") == path and frame.get("content") == s.doc.content else {}
         result = {
             "scene": path,
             "name": scene.get("name") or Path(path).stem,
@@ -108,6 +120,17 @@ class SceneLibrary:
         found = key in live.get("entities", {})
         result.update(id=key, present=found)
         if key not in doc.current["entities"]:
+            if resolve_cell and "partition" in scene:
+                # The declared namespace lets agents resolve even an unloaded
+                # cell. A live entity must additionally prove its provenance.
+                name, _, local = key.partition("/")
+                row = next((r for r in scene["partition"]["cells"] if r["id"] == name), None)
+                if local and row:
+                    cell = {"id": name, "scene": row["scene"], "entity": local}
+                    observed = live["entities"][key].get("cell") if found else None
+                    if not found or isinstance(observed, dict) and all(observed.get(k) == v for k, v in cell.items()):
+                        child = self.source({"scene": row["scene"], "id": local}, resolve_cell=False, sample=frame)
+                        return {**result, "origin": "partition", "cell": cell, "source": child}
             return {**result, "origin": "runtime" if found else "missing"}
         member = doc.instances.members.get(key)
         root = doc.instances.owner(key)

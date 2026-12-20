@@ -26,6 +26,17 @@ export class Scenes{
     const {state:s,player,review}=this.app,path=this.live,foreign=path!==s.editorScene;
     const node=$('#sceneNotice'),route=$('#routeLabel');
     const crumb=$('#sceneChooser',this.app.docks.panels.get('tree'));
+    const backCell=this.cellHost;
+    const linked=backCell?.copy===s.copy&&backCell.scene===s.editorScene&&s.scenes.includes(backCell.root);
+    const partition=$('#partitionChooser',this.app.docks.panels.get('tree'));
+    if(partition){
+      const spec=s.document.files[s.editorScene].partition;
+      partition.hidden=foreign||!linked&&(s.dimension!=='3d'||!spec);
+      partition.dataset.action=linked?'cellHost':'partition';
+      partition.title=linked?'返回分区宿主 '+backCell.root:'查看加载状态、来源与范围';
+      partition.innerHTML=icon('globe')+'<span class="clip">'+(linked?'返回宿主 · '+esc(short(backCell.root)):
+        '场景分区 · '+(spec?.cells.length||0))+'</span>'+icon('right',13);
+    }
     const custom=s.editorScene!==s.entryScene||!!s.editorArrival;
     if(crumb){
       crumb.hidden=s.scenes.length<2&&!foreign&&!custom;
@@ -159,13 +170,35 @@ export class Scenes{
     try{
       const source=await this.source(path,id);
       if(this.live!==path||this.app.state.selection!==id)return;
-      node.innerHTML=source.origin==='scene'?
+      node.innerHTML=source.origin==='partition'?this.cellInfo(source.cell):source.origin==='scene'?
         `<code class="wrap">${esc(path)}<br>${esc(source.path)}</code>
         ${btn('openLive','folder','打开此场景并选中同名源对象','编辑源对象','stage-link')}`:
         '该场景源文件中没有同名对象，请检查生成它的脚本或玩法代码。';
     }catch(e){node.textContent=errorLabel(e);}
   }
-  async open(scene,follow=false,arrival){
+  cellInfo(cell){
+    return `<code class="wrap">${esc(cell.scene)}<br>${esc(cell.entity)}</code>
+      <div class="hint">区内对象只读。修改来源会影响所有引用这个子场景的分区。</div>
+      ${btn('openCell','folder','打开子场景并定位本地对象','编辑共享来源','stage-link')}`;
+  }
+  async openCell(){
+    const app=this.app,id=app.state.selection,path=this.live;
+    try{
+      await this.pause();
+      await app.sync(true);
+      const result=await this.source(path,id);
+      if(result.origin!=='partition'||app.state.selection!==id||this.live!==path||
+        app.state.revision!==result.revision)return app.toast('现场已变化，请重新选择分区对象。',true);
+      const {scene,entity}=result.cell;
+      await this.open(scene,result.source.origin==='scene'?entity:false,undefined,{root:path,...result.cell});
+    }catch(e){app.error(e);}
+  }
+  async returnToHost(){
+    const back=this.cellHost;
+    if(!back||back.copy!==this.app.state.copy||back.scene!==this.app.state.editorScene)return;
+    if(await this.open(back.root))await this.app.action('partition:'+back.id);
+  }
+  async open(scene,follow=false,arrival,fromCell){
     const app=this.app,{state:s,review:r,player:p}=app;
     if(!s.scenes.includes(scene))return app.toast('现场未对应到工程内的场景。',true);
     await this.pause();
@@ -180,21 +213,25 @@ export class Scenes{
         btn('dismiss','','继续回看','继续回看')+'<button id="saveAndOpen" class="primary">保存反馈并打开</button>');
       $('#saveAndOpen').onclick=async()=>{
         $('#modal').close();
-        try{await r.save(r.note);await this.open(scene,follow,arrival);}
+        try{await r.save(r.note);await this.open(scene,follow,arrival,fromCell);}
         catch(e){app.error(e);}
       };
       return;
     }
     $('#modal').close();
     try{
-      const id=follow&&app.state.selection;
+      const id=typeof follow==='string'?follow:follow&&app.state.selection;
       const linked=id&&(await this.source(scene,id)).origin==='scene';
       const result=await app.op('scene.open',{scene,arrival,receipt:r.receipt?.id,...(linked?{id}:{})});
-      if(!result||p.failure)return;
+      if(!result)return;
+      this.cellHost=fromCell?{...fromCell,copy:s.copy}:null;
+      this.header();
+      if(p.failure)return;
       if(app.state.view.mode==='game')await app.op('view',{mode:'scene'});
       app.docks.show('tree','inspector');
       if(linked&&p.last?.entities[id])await p.observer.focus();
       app.log('编辑场景 · '+scene+'　工程入口 · '+s.entryScene);
+      return true;
     }catch(e){app.error(e);}
   }
   async back(){

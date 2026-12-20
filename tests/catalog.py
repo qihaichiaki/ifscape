@@ -78,6 +78,7 @@ STUDIO_CHECKS = {
     "studio",
     "studio_native",
     "studio_prefabs",
+    "studio_partition",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -207,6 +208,12 @@ def all_checks(work, reports, jobs, base):
         "apps/studio/tests/prefab_instances.py",
         "windows",
         ("--work", work / "studio_prefabs", "--reports", reports / "studio_prefabs", *parallel),
+    )
+    yield Check(
+        "studio_partition",
+        "apps/studio/tests/partition.py",
+        "windows",
+        ("--work", work / "studio_partition", "--reports", reports / "studio_partition", *parallel),
     )
     yield Check(
         "templates",
@@ -374,7 +381,11 @@ AREAS = {
     "apps/studio/frontend/scene": "staging rooms collision",
     "apps/studio/frontend/catalog.js": "atelier illumination motion",
     "apps/studio/frontend/placement.js": "atelier",
-    "apps/studio/scenes.py": "rooms",
+    "apps/studio/scenes.py": "rooms studio_partition",
+    "apps/studio/partitions.py": "studio_partition",
+    "apps/studio/frontend/partition": "studio_partition",
+    "apps/studio/tests/partition.py": "studio_partition",
+    "toolchain/projects/partition.py": "cli.partition partition studio_partition",
     "apps/studio/lighting.py": "illumination",
     "apps/studio/resources.py": "refresh sequence controllers",
     "apps/studio/sequences.py": "sequence",

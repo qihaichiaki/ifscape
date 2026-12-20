@@ -137,7 +137,8 @@ export class Panels{
     const runtime=this.app.player?.last;
     const scene=doc.files[s.editorScene];
     const title=e?(e.properties?.name||(doc.instances?.[id]?.path?id.split('/').at(-1):id)):id||scene.name;
-    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):id?'动态对象':'场景';
+    const cell=!e&&s.content===this.app.player.content&&runtime?.entities[id]?.cell;
+    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):cell?'分区对象':id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     if(s.scene!==s.editorScene){
       panel.innerHTML=`<div class="object-head"><span class="object-icon">${icon('game',20)}</span>
@@ -198,11 +199,14 @@ export class Panels{
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
-      html+=this.motionLink(runtime?.entities[id])+group('运行时对象','info',`<div class="hint">由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。</div>
+      const hint=cell?this.app.scenes.cellInfo(cell)+btn('partition:'+cell.id,'globe','在分区图中定位','定位分区 · '+cell.id,'stage-link'):
+        '<div class="hint">由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。</div>';
+      html+=this.motionLink(runtime?.entities[id])+group(cell?'分区来源':'运行时对象',cell?'globe':'info',`${hint}
         <div id="dynamicFields" class="kv"></div>
         <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
-      html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`);
+      html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`+
+        (s.dimension==='3d'?btn('partition','globe','查看与编辑场景分区','场景分区','stage-link'):''));
     }
     const config=[];
     const params=(vals,source,path)=>Object.entries(vals).forEach(([k,v])=>{

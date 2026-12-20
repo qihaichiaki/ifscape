@@ -1,0 +1,71 @@
+#partitionChooser{display:flex;gap:7px;margin:5px 8px 0;padding:4px 8px;color:#aae6d9;
+  font-size:11px;border:1px solid #355750;background:#1b302f}
+#partitionChooser span{flex:1;text-align:left}
+#partitionChooser:hover{background:#274542}
+dialog:has(.partition){width:min(1090px,96vw);max-height:94vh}
+.partition{min-width:0}
+.partition input,.partition select{width:100%;height:29px}
+.partition button{border-color:#444c58}
+.cell-tools,.cell-actions,.cell-map-tools,.cell-note,.cell-pages,.cell-caption,.cell-key{display:flex;align-items:center;gap:6px}
+.cell-tools{gap:14px;padding-bottom:13px}
+.cell-tools label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.cell-tools label:first-child{flex:1;min-width:0}
+.cell-tools select{flex:1;width:auto}
+.cell-tools label:not(:first-child) input{width:68px}
+.cell-tools small{flex-shrink:0}
+.cell-layout{display:grid;grid-template-columns:minmax(165px, .45fr) minmax(266px,1fr) minmax(250px,.59fr);
+  min-height:386px;height:clamp(388px,52vh,548px);gap:12px}
+.cell-items,.cell-map,.cell-form{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
+.cell-actions input{flex:1}
+.cell-items .cell-list{flex:1;display:flex;flex-direction:column;gap:3px;padding:4px;background:#191e25;border-radius:5px}
+.partition .cell-row{border-color:transparent;width:100%;height:50px;display:block;text-align:left;padding:4px 9px}
+.partition .cell-row.selected{border-color:#478578}
+.cell-row strong,.cell-row small{display:block;line-height:1.6}
+.cell-row em{font-size:11px;font-style:normal;color:var(--muted)}
+.cell-row em.active{color:var(--mint)}
+.cell-row em.pinned{color:var(--gold)}
+.cell-caption strong{flex:1}
+.cell-pages{justify-content:space-between;color:var(--muted);font-size:11px}
+.cell-map-tools button,.cell-actions button{padding:2px 7px;font-size:11px}
+.cell-map-tools span{color:var(--muted)}
+.cell-map canvas{flex:1;display:block;min-height:0;width:100%;border-radius:5px;touch-action:none;cursor:grab;
+  background:#141b23;box-shadow:inset 0 0 0 1px #121820}
+.cell-note{justify-content:space-between;color:var(--muted);font-size:11px}
+.cell-key{font-size:11px;gap:13px}
+.cell-key span{color:var(--gold)}
+.cell-key i{font-style:normal;color:#7bd8d7}
+.cell-key i:nth-of-type(2){color:#8bb7eb}
+.cell-key i:nth-of-type(3){color:#cba6ed}
+.cell-form{padding-left:11px;border-left:1px solid #424a53}
+.cell-form label{display:grid;grid-template-columns:56px 1fr;align-items:center;min-width:0}
+.cell-form select{min-width:0}
+.cell-vector{display:grid;gap:5px;grid-template-columns:51px repeat(3,minmax(0,1fr));align-items:center}
+.cell-vector input{padding:4px 5px}
+.cell-axis{text-align:center;font:11px var(--mono);margin:4px 0 -4px}
+.cell-axis span:nth-child(2){color:#e79188}
+.cell-axis span:nth-child(3){color:#8dcc9e}
+.cell-axis span:nth-child(4){color:#80bbed}
+.cell-distance{background:#1b232c;color:#c0d1de;font-size:11px;padding:7px 9px;line-height:1.8;border-radius:4px}
+.cell-distance code{color:var(--mint);font-size:11px;user-select:text;overflow-wrap:anywhere}
+.cell-form .cell-note{justify-content:flex-start}
+.cell-form .cell-note small{flex:1}
+.cell-form .danger{color:#ffb7b0;background:#4b2f33;border-color:#754248}
+.cell-spacer{margin-top:auto}
+.cell-help{font-size:11px;color:var(--muted);margin:11px 0 0}
+.cell-issue{margin:8px 0 0;overflow-wrap:anywhere;user-select:text}
+.cell-issue:empty{display:none}
+.cell-foot{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell-host{display:flex;width:100%;justify-content:start}
+.cell-review{max-height:190px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:920px){
+  .cell-tools{flex-wrap:wrap;gap:8px}
+  .cell-tools label:first-child{flex-basis:100%}
+  .cell-tools>small{display:none}
+  .cell-layout{gap:8px}
+  .cell-form{padding-left:8px}
+}
+@media(max-width:780px){
+  .cell-layout{grid-template-columns:minmax(155px,.6fr) minmax(260px,1fr);height:auto}
+  .cell-map,.cell-items{height:320px}
+  .cell-form{grid-column:1/-1;border:0;padding:6px 0 0}
+}
