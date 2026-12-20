@@ -34,6 +34,11 @@ class Stage {
   public:
     Stage(Device&, Assets&, Images&);
     void trim(const Assets::Names& keep);
+    RayScene* activeRays() const { return tracing_ ? rays_.get() : nullptr; }
+    void collect() {
+        if (rays_)
+            rays_->collect();
+    }
     Scene scene;
 #ifndef IFSCAPE_RELEASE
     Bytes probe(const Context&, const Json&, Json&);

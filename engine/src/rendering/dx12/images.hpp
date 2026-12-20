@@ -18,6 +18,7 @@ struct Texture {
 using Image = std::shared_ptr<Texture>;
 struct Model;
 struct RawBuffer;
+class RayScene;
 class Images {
     using Key = std::pair<std::string, bool>;
     Device& d_;
@@ -49,7 +50,7 @@ class Images {
     Images(Device&, Assets&);
     ~Images();
     void prefetch(const std::vector<MediaHint>&, size_t);
-    bool pump();
+    bool pump(RayScene*);
     std::shared_ptr<Model> claimModel(const std::string&);
     std::shared_ptr<RawBuffer> upload(const PackedGeometry&);
     Image get(const std::string& key, bool material = false);
