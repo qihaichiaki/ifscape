@@ -3,7 +3,7 @@
 
 void rootMotionTests(Context& c, const fs::path& root) {
     auto doc = Json::parse(R"({
-        "asset":{"version":"2.0"},"nodes":[{"name":"root"}],
+        "asset":{"version":"2.0"},"nodes":[{"name":"root","children":[1]},{"name":"guide"}],
         "buffers":[{"uri":"motion.bin","byteLength":32}],
         "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
         "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
@@ -26,6 +26,13 @@ void rootMotionTests(Context& c, const fs::path& root) {
     spin["name"] = "spin";
     spin["extras"]["ifscapeRootMotion"]["keys"] = {{0, 0, 0, 0}, {1, 0, 0, 180}};
     clips.push_back(spin);
+    auto climb = straight;
+    climb["name"] = "climb";
+    climb["channels"][0]["target"]["node"] = 1;
+    auto& height = climb["extras"]["ifscapeRootMotion"];
+    height["version"] = 2;
+    height["keys"] = {{0, 0, 0, 0, 0}, {.2, 0, 0, 0, 0}, {.8, 0, 2.4, 0, 0}, {1, 0, 2.4, 0, 0}};
+    clips.push_back(climb);
     const float sample[] = {0, 1, 0, 1, 0, 0, 2, 0};
     writeBytes(root / "assets/motion.bin", {reinterpret_cast<const uint8_t*>(sample), sizeof sample});
     writeJsonFile(root / "assets/motion.gltf", doc);
@@ -75,6 +82,29 @@ void rootMotionTests(Context& c, const fs::path& root) {
           "one-shot travel stops at the endpoint");
     graphRootTests(c, mesh);
     motionWarpTests(c, root, mesh);
+    const AnimationPlayer3D ladder(c, mesh.model, Json::parse(R"({"clips":[{"clip":"climb"}]})"));
+    const auto high = ladder.step(mesh, {.phase = .65, .seconds = 2.45});
+    const auto low = ladder.step(mesh, {.phase = high.phase, .rate = -1, .seconds = 2.45});
+    check(high.hasVerticalRootMotion && high.cycles == 3 && std::abs(high.rootDelta.y - 5.4f) < .00001f &&
+              glm::length(low.rootDelta + high.rootDelta) < .00001f,
+          "vertical root motion crosses and reverses multiple cycles");
+    const AnimationPlayer3D mixRise(c, mesh.model,
+                                    Json::parse(R"({"clips":[{"clip":"turn"},{"clip":"climb","speed":2}]})"));
+    const auto angled = mixRise.step(mesh, {.speed = 1, .seconds = 1});
+    check(angled.hasVerticalRootMotion && std::abs(angled.rootDelta.y - 1.2f) < .00001f && angled.yawDelta == 45 &&
+              !mixRise.step(mesh, {.speed = 0}).hasVerticalRootMotion,
+          "only contributing clips add vertical root deltas");
+    const AnimationGraph3D graph(
+        c, mesh.model, Json::parse(R"({"initial":"climb","states":{"climb":{"clip":"climb","loop":false}}})"));
+    const auto halfway = graph.step(c, mesh, Json::object(), .5);
+    check(halfway.hasVerticalRootMotion && std::abs(halfway.rootDelta.y - 1.2f) < .00001f &&
+              glm::length(Vec3(c.socket("driver", "root")[3])) < .00001f,
+          "graph forwards the rise while the in-place model remains at the controller");
+    auto invalid = doc;
+    invalid["animations"].back()["extras"]["ifscapeRootMotion"]["keys"][0][2] = 1;
+    writeJsonFile(root / "assets/invalid-height.gltf", invalid);
+    rejects([&] { AnimationPlayer3D bad(c, "assets/invalid-height.gltf", profile); },
+            "height must start at the identity");
     clips[0]["extras"]["ifscapeRootMotion"]["keys"][1][0] = 1;
     writeJsonFile(root / "assets/invalid-motion.gltf", doc);
     rejects([&] { AnimationPlayer3D invalid(c, "assets/invalid-motion.gltf", profile); },

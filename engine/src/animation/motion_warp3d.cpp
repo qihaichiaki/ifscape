@@ -78,6 +78,7 @@ struct MotionWarp3D::Plan {
     Point anchor{0};
     Planar end;
     double maxDistance = 0, maxTurn = 0;
+    bool vertical = false;
 
     void plant(const animation::Rig&, const std::string& model, const std::string& clip, const Json& settings);
     double reachable(Planar goal) const;
@@ -207,8 +208,8 @@ double MotionWarp3D::Plan::reachable(Planar goal) const {
 }
 
 MotionWarp3D::MotionWarp3D(const Context& c, const std::string& model, const Json& profile) {
-    constexpr std::string_view keys[]{"clip",        "start",   "end",      "node",   "offset",
-                                      "maxDistance", "maxTurn", "progress", "support"};
+    constexpr std::string_view keys[]{"clip",        "start",   "end",      "node",    "offset",
+                                      "maxDistance", "maxTurn", "progress", "support", "vertical"};
     if (!profile.is_object())
         throw std::invalid_argument("expected a motionWarp3D object");
     for (const auto& [key, value] : profile.items())
@@ -237,23 +238,36 @@ MotionWarp3D::MotionWarp3D(const Context& c, const std::string& model, const Jso
     if (!action.root)
         throw std::invalid_argument(model + ": " + clip + " has no extracted trajectory. Run asset root-motion first");
     plan->root = action.root;
+    if (profile.contains("vertical") && !profile.at("vertical").is_boolean())
+        throw std::invalid_argument(clip + ": motionWarp3D vertical must be a boolean");
+    plan->vertical = profile.value("vertical", false);
+    if (plan->vertical && plan->root->heights.empty())
+        throw std::invalid_argument(clip + ": vertical calibration requires asset root-motion --vertical");
+    if (profile.contains("support") && !plan->root->heights.empty())
+        throw std::invalid_argument(clip + ": a planted support profile needs a planar clip without --vertical");
     plan->end = plan->root->sample(end);
     plan->anchor = marker(rig, model, clip, float(end * action.duration), profile);
+    plan->anchor.y += plan->root->height(end);
     plan->progress.push_back({begin, 0});
     if (progress == "time")
         plan->progress.push_back({end, 1});
     else {
         auto previous = plan->root->sample(begin);
-        const auto add = [&](double phase, Planar pose) {
-            const auto travel = progress == "turn" ? std::abs(pose.yaw - previous.yaw)
-                                                   : std::hypot(pose.x - previous.x, pose.z - previous.z);
+        double priorHeight = plan->root->height(begin);
+        const auto add = [&](double phase, Planar pose, double height) {
+            const auto travel = progress == "turn"
+                                    ? std::abs(pose.yaw - previous.yaw)
+                                    : std::hypot(pose.x - previous.x, pose.z - previous.z, height - priorHeight);
             plan->progress.push_back({phase, plan->progress.back().amount + travel});
             previous = pose;
+            priorHeight = height;
         };
-        for (const auto& key : plan->root->keys)
+        for (size_t i = 0; i < plan->root->keys.size(); ++i) {
+            const auto& key = plan->root->keys[i];
             if (key.phase > begin && key.phase < end)
-                add(key.phase, key.pose);
-        add(end, plan->end);
+                add(key.phase, key.pose, plan->root->heights.empty() ? 0. : plan->root->heights[i]);
+        }
+        add(end, plan->end, plan->root->height(end));
         if (plan->progress.back().amount <= 1.e-6)
             throw std::invalid_argument(clip + ": no root " + progress +
                                         " in this window. Check the clip or use progress=time");
@@ -282,7 +296,8 @@ MotionWarpFrame3D MotionWarp3D::sample(const MotionWarpQuery3D& q) const {
     // Rotate the authored anchor before solving translation. A point on a
     // long weapon can move considerably even for a small heading change.
     auto shift = Point(q.target) - transform(goal, plan.anchor);
-    shift.y = 0;
+    if (!plan.vertical)
+        shift.y = 0;
     const double distance = glm::length(shift);
     if (distance > plan.maxDistance)
         shift *= plan.maxDistance / distance;
@@ -297,17 +312,21 @@ MotionWarpFrame3D MotionWarp3D::sample(const MotionWarpQuery3D& q) const {
     result.limited = distance > plan.maxDistance || result.yawResidual != 0 || result.supportScale < 1;
     result.source = transform(plan.end, plan.anchor);
     result.contact = transform(goal, plan.anchor);
+    result.contact.y += float(shift.y);
     result.residual = q.target - result.contact;
     const auto mark = plan.progress.back().phase;
     result.crossed = (q.from < mark && q.to >= mark) || (q.from > mark && q.to <= mark);
     result.weight = plan.weight(q.to);
     const auto next = plan.warped(q.to, goal, result.weight);
-    result.position = Vec3(float(next.x), 0, float(next.z));
+    const auto y = plan.root->height(q.to) + result.weight * shift.y;
+    result.position = Vec3(float(next.x), float(y), float(next.z));
     result.yaw = next.yaw;
     if (q.from != q.to) {
-        const auto previous = plan.warped(q.from, goal, plan.weight(q.from));
+        const auto previousWeight = plan.weight(q.from);
+        const auto previous = plan.warped(q.from, goal, previousWeight);
         const auto delta = previous.inverse() * next;
-        result.rootDelta = Vec3(float(delta.x), 0, float(delta.z));
+        result.rootDelta =
+            Vec3(float(delta.x), float(y - plan.root->height(q.from) - previousWeight * shift.y), float(delta.z));
         result.yawDelta = delta.yaw;
     }
     return result;

@@ -25,6 +25,7 @@ struct AnimationFrame3D {
     std::vector<AnimationEvent3D> events;
     // Local to the pre-step actor. Apply through gameplay or a controller.
     bool hasRootMotion = false;
+    bool hasVerticalRootMotion = false; // Y was extracted from at least one contributing clip
     Vec3 rootDelta{0};
     double yawDelta = 0;
     double stride = 0; // nominal travel per blended cycle

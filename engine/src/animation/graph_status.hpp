@@ -27,6 +27,7 @@ inline Json frameStatus(const Mesh& mesh, const AnimationFrame3D& frame) {
     value["cycles"] = frame.cycles;
     value["finished"] = frame.finished;
     value["hasRootMotion"] = frame.hasRootMotion;
+    value["hasVerticalRootMotion"] = frame.hasVerticalRootMotion;
     value["rootDelta"] = {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z};
     value["yawDelta"] = frame.yawDelta;
     value["duration"] = frame.duration;

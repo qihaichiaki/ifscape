@@ -1,4 +1,4 @@
-"""Extract planar root motion into standard glTF animation extras."""
+"""Extract root translation and turning into standard glTF animation extras."""
 
 from __future__ import annotations
 
@@ -17,16 +17,19 @@ KEY_LIMIT = 16384
 
 
 def register(actions):
-    parser = actions.add_parser("root-motion", allow_abbrev=False, help="Separate planar displacement from a GLB pose")
+    parser = actions.add_parser("root-motion", allow_abbrev=False, help="Separate root displacement from a GLB pose")
     parser.add_argument("source", type=Path, help="Self-contained animated GLB")
     parser.add_argument("--root", required=True, help="Unique name of the motion root")
     parser.add_argument("--clip", action="append", help="Clip to convert, repeat for more (default all clips)")
     parser.add_argument("--yaw", action="store_true", help="Also extract turning around model Y")
     parser.add_argument(
+        "--vertical", action="store_true", help="Also extract model Y to drive climbing or a scripted jump"
+    )
+    parser.add_argument(
         "--origin",
         choices=("first", "bind"),
         default="first",
-        help="Keep the root's initial XZ, or center each clip at the bind origin",
+        help="Keep the initial XZ (XYZ with --vertical), or center each clip at the bind origin",
     )
     parser.add_argument(
         "--out", type=Path, required=True, help="Separate GLB with in-place clips and root trajectories"
@@ -36,9 +39,10 @@ def register(actions):
 
 
 def check(data, path, issue):
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
-        issue(path, "expected ifscapeRootMotion version 1")
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, 2):
+        issue(path, "expected ifscapeRootMotion version 1 or 2")
         return
+    width = 4 if data["version"] == 1 else 5
     if not isinstance(data.get("node"), str) or not data["node"]:
         issue(path + "/node", "expected a motion root name")
     rows = data.get("keys")
@@ -49,16 +53,17 @@ def check(data, path, issue):
     for i, row in enumerate(rows):
         if (
             not isinstance(row, list)
-            or len(row) != 4
+            or len(row) != width
             or not all(type(v) in (float, int) and abs(v) <= 1e9 for v in row)
         ):
-            issue(f"{path}/keys/{i}", "expected bounded [phase, x, z, yawDegrees]")
+            layout = "phase, x, z, yawDegrees" if width == 4 else "phase, x, y, z, yawDegrees"
+            issue(f"{path}/keys/{i}", f"expected bounded [{layout}]")
             return
         if not previous < row[0] <= 1:
             issue(f"{path}/keys/{i}/0", "root motion phases must increase through one cycle")
             return
         previous = row[0]
-    if rows[0] != [0, 0, 0, 0] or previous != 1:
+    if rows[0] != [0] * width or previous != 1:
         issue(path + "/keys", "root motion must start at the identity at phase zero and end at phase one")
 
 
@@ -86,7 +91,7 @@ def dispatch(args):
     with tempfile.TemporaryDirectory(prefix="ifscape-root-", dir=scratch_dir()) as tmp:
         staged = Path(tmp) / "in-place.glb"
         try:
-            offsets = bake(source, staged, args.root, args.clip, args.yaw, args.origin)
+            offsets = bake(source, staged, args.root, args.clip, args.yaw, args.origin, args.vertical)
             result = preflight.inspect(staged)
         except Problem as exc:
             exc.details.update(file=str(source))
@@ -100,5 +105,6 @@ def dispatch(args):
         "source": str(source),
         "sourceSha256": digest,
         "origin": args.origin,
+        "vertical": args.vertical,
         "startOffsets": offsets,
     }

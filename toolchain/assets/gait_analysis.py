@@ -60,6 +60,12 @@ def sample(body, nodes, clip):
     extras = rig.clips[clip].get("extras")
     motion = extras.get(FIELD) if isinstance(extras, dict) else None
     if motion:
+        if motion.get("version") == 2:
+            raise Problem(
+                "gait_direction",
+                "Select a planar locomotion cycle. Extract its root motion without --vertical.",
+                clip=clip,
+            )
         keys = np.asarray(motion["keys"])
         if np.abs(keys[:, 3]).max() > 5:
             raise Problem("gait_direction", "Choose straight locomotion cycles without turning.", clip=clip)

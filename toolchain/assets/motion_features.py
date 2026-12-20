@@ -38,6 +38,11 @@ class Track:
         self.next = None
         extras = rig.clips[name].get("extras")
         motion = extras.get(FIELD) if isinstance(extras, dict) else None
+        require(
+            not motion or motion.get("version") != 2,
+            path,
+            f"{name}: motion matching needs a planar trajectory. Extract this clip without --vertical.",
+        )
         velocity = profile.get("velocity")
         require(
             motion or velocity is not None,

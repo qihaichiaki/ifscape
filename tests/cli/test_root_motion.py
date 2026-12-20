@@ -1,4 +1,4 @@
-"""Production root motion, planar reconstruction, malformed authoring data and source protection."""
+"""Production root motion, socket reconstruction, malformed authoring data and source protection."""
 
 from argparse import ArgumentParser
 import json
@@ -48,15 +48,21 @@ def verify(source, output, clips):
             phase = np.linspace(0, 1, 157)
             times = phase * raw.length(name)
             before, after = [Body(r, ids, None).fk(r.sample(name, times), len(times)) for r in (raw, cooked)]
-            # The horizontal origin is frozen at the authored first frame. Vertical bob remains.
+            # Extracted axes stay at the authored first frame.
             flat = after[ids[0]].p
             np.testing.assert_allclose(flat[:, [0, 2]] - flat[:1, [0, 2]], 0, atol=2e-5)
-            np.testing.assert_allclose(flat[:, 1], before[ids[0]].p[:, 1], atol=2e-5)
-            curve = np.asarray(cooked.clips[name]["extras"]["ifscapeRootMotion"]["keys"])
-            x, z, yaw = (np.interp(phase, curve[:, 0], curve[:, i]) for i in (1, 2, 3))
+            motion = cooked.clips[name]["extras"]["ifscapeRootMotion"]
+            curve = np.asarray(motion["keys"])
+            if motion["version"] == 2:
+                np.testing.assert_allclose(flat[:, 1] - flat[0, 1], 0, atol=2e-5)
+                x, y, z, yaw = (np.interp(phase, curve[:, 0], curve[:, i]) for i in (1, 2, 3, 4))
+            else:
+                np.testing.assert_allclose(flat[:, 1], before[ids[0]].p[:, 1], atol=2e-5)
+                x, z, yaw = (np.interp(phase, curve[:, 0], curve[:, i]) for i in (1, 2, 3))
+                y = np.zeros(len(times))
             yaw = np.radians(yaw) / 2
             q = np.column_stack((np.zeros(len(times)), np.sin(yaw), np.zeros(len(times)), np.cos(yaw)))
-            offset = np.column_stack((x, np.zeros(len(times)), z))
+            offset = np.column_stack((x, y, z))
             for node in ids:
                 # A local offset also tests rotations, including hands and feet.
                 for local in ([0, 0, 0], [0.1, -0.2, 0.3]):
@@ -133,6 +139,53 @@ class RootMotion(unittest.TestCase):
             np.testing.assert_allclose(pose, [[0, 0.4, 0]] * 3, atol=1e-6)
             curve = baked.clips[name]["extras"]["ifscapeRootMotion"]["keys"]
             np.testing.assert_allclose(curve[-1], [1, 0, 1.3, 0], atol=1e-6)
+
+    def test_vertical_displacement_keeps_all_socket_offsets_and_declares_its_axes(self):
+        source = self.path / "rise.glb"
+        name = "Walk_Loop"
+        with library(MODEL) as rig:
+            writer = Writer(rig)
+            sampler = rig.clips[name]["samplers"][0]
+            values = rig._rows(sampler["output"], "VEC3").copy()
+            u = np.linspace(0, 1, len(values))
+            values[:, 1] = 0.4 + 1.2 * u + 0.15 * np.sin(2 * np.pi * u)
+            sampler["output"] = writer.accessor(values)
+            writer.save(source)
+        result = self.bake("--clip", name, "--vertical", "--yaw", source=source)
+        info = next(row["rootMotion"] for row in result["clips"] if row["name"] == name)
+        self.assertTrue(result["vertical"] and info["vertical"])
+        np.testing.assert_allclose(info["translation"], [0, 1.2, 1.3], atol=1e-5)
+        verify(source, self.out, {name})
+        target = self.path / "bound.glb"
+        shifted = self.bake("--clip", name, "--vertical", "--origin", "bind", source=source, target=target)
+        np.testing.assert_allclose(shifted["startOffsets"][name], [0, 0.4, 0], atol=1e-5)
+        with library(target) as baked:
+            pose = baked.sample(name, np.array([0, 0.45, 1.2]))[baked.node("root"), "translation"]
+            np.testing.assert_allclose(pose, 0, atol=1e-5)
+            meta = baked.clips[name]["extras"]["ifscapeRootMotion"]
+            self.assertEqual(meta["version"], 2)
+            np.testing.assert_allclose(meta["keys"][-1], [1, 0, 1.2, 1.3, 0], atol=1e-5)
+
+    def test_planar_features_cannot_silently_drop_vertical_motion(self):
+        self.bake("--vertical", "--clip", "Walk_Loop")
+        config = self.path / "match.json"
+        profile = dict(left="ball_l", right="ball_r", hips="pelvis", clips=[dict(clip="Walk_Loop")])
+        config.write_text(json.dumps(profile), encoding="utf8")
+        for fields in [
+            ["gait", str(self.out), "--left", "ball_l", "--right", "ball_r", "--clip", "Walk_Loop"],
+            ["motion-index", str(self.out), "--profile", str(config)],
+        ]:
+            with self.subTest(tool=fields[0]), self.assertRaisesRegex(Problem, "without --vertical"):
+                art.dispatch(self.parser.parse_args(fields))
+
+    def test_vertical_metadata_needs_an_identity_and_exactly_five_columns(self):
+        source = self.path / "invalid-height.glb"
+        for version, row in [(2, [0, 0, 0, 0]), (2, [0, 0, 0.1, 0, 0]), (2, [0, 0, False, 0, 0]), (3, [0, 0, 0, 0, 0])]:
+            value = {"version": version, "node": "root", "keys": [row, [1, 0, 1, 0, 0]]}
+            variant(MODEL, source, lambda d: d["animations"][0].update(extras={"ifscapeRootMotion": value}))
+            with self.subTest(row=row), self.assertRaises(Problem) as error:
+                preflight.inspect(source)
+            self.assertIn("ifscapeRootMotion", str(error.exception.details))
 
     def test_rejects_bad_target_and_protects_each_source(self):
         original = sha256(MODEL)
