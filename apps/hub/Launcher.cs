@@ -183,6 +183,12 @@ internal partial class Launcher {
         Btn("Examples").Click += delegate { Cards(true); };
         Find<RadioButton>("Optics").Checked += delegate { TemplateTarget(); };
         Find<RadioButton>("Optics").Unchecked += delegate { TemplateTarget(); };
+        Find<ScrollViewer>("CreateScroll").SizeChanged += delegate(object sender, SizeChangedEventArgs e) {
+            // Leave the title and parent in reach on high-DPI laptops.
+            var cards = Find<System.Windows.Controls.Primitives.UniformGrid>("ExampleCards");
+            double inset = Math.Max(4, Math.Min(13, Math.Floor((e.NewSize.Height - 270) / 6)));
+            foreach (var card in cards.Children.OfType<RadioButton>()) card.Padding = new Thickness(12, inset, 12, inset);
+        };
         Field("GameName").TextChanged += delegate { ResetCreation(); };
         Field("Parent").TextChanged += delegate { ResetCreation(); };
         Find<CheckBox>("IncludeArt").Click += delegate { ResetCreation(); };
