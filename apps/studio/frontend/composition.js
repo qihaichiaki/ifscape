@@ -11,7 +11,7 @@ function errorText(error){
   return errorLabel(error);
 }
 
-export async function compose(app,action){
+export async function compose(app,action,drop){
   const {player}=app,scene=player.observer;
   if(!player.api||!player.last||scene.drag||$('#modal').open)return;
   if(app.review.active){app.toast('先结束回看，再编辑场景。');return;}
@@ -19,8 +19,11 @@ export async function compose(app,action){
   await scene.finishView();
   await app.queue;
   await app.mounting;
+  if(drop&&(drop.revision!==app.state.revision||drop.copy!==app.state.copy)){
+    app.toast('拖动期间工作区已刷新，请重新挂接。',true);return;
+  }
   if(app.state.view.mode==='game'&&!await app.op('view',{mode:'scene'}))return;
-  const s=app.state,ids=s.selectedIds;
+  const s=app.state,ids=drop?.ids||s.selectedIds;
   if(s.dimension!=='3d'||!ids.length||!ids.every(id=>Object.hasOwn(s.document.values.entities,id))){
     app.toast('请先选择场景中的三维对象。');return;
   }
@@ -29,12 +32,36 @@ export async function compose(app,action){
   }
   const child=ids.map(id=>s.document.instances?.[id]).find(m=>m?.path&&!ids.includes(m.root));
   if(child){
-    app.toast('请在检查器返回实例根 '+child.root+'，再整组复制或移除。');
+    app.toast('请在检查器返回实例根 '+child.root+'，再调整整个实例。');
     return;
   }
   if(!player.native||player.playing||player.stopped)await player.operate('pause');
   if((action==='array'||action==='scatter')&&!await scene.instances.ready(s.document.values.entities,ids))return;
-  if(action==='duplicate'){
+  if(['group','ungroup','detach','reparent'].includes(action)){
+    if(action==='ungroup'&&ids.length!==1){app.toast('请选择一个要解散的空父级。');return;}
+    const args=action==='group'?{group:{ids}}:action==='ungroup'?{ungroup:{id:ids[0]}}:
+      {reparent:{ids,parent:drop?.parent||''}};
+    if(action==='ungroup'&&Object.hasOwn(s.document.source.entities,ids[0])){
+      const plan=await app.op('plan',args);
+      if(!plan||app.state.revision!==s.revision||plan.revision!==s.revision||$('#modal').open)return;
+      app.modal('解散已保存的组',`<p class="wrap">移除空父级 <code>${esc(ids[0])}</code>，保留 ${plan.moved.length} 个直接子对象和它们的后代。</p>
+        <p>如果脚本按 ID 引用这个组，请先将子对象拖出并保留父级。</p>`,
+        btn('dismiss','','取消','取消')+btn('confirmUngroup','','保留所有子级','解散组','primary'));
+      let confirmed=false;
+      const dialog=$('#modal');
+      await new Promise(resolve=>{
+        dialog.addEventListener('close',resolve,{once:true});
+        $('[data-action="confirmUngroup"]',dialog).onclick=()=>{confirmed=true;dialog.close();};
+      });
+      if(!confirmed)return;
+    }
+    const result=await app.op('compose',args,s.revision);
+    if(result&&!player.failure){
+      const label=action==='group'?'已编组 '+result.parent:action==='ungroup'?'已解散 '+ids[0]:
+        result.parent?'已挂到 '+result.parent:'已移至场景根';
+      app.toast(label+' · 已保留世界姿态，Ctrl + Z 撤销。');
+    }
+  }else if(action==='duplicate'){
     const result=await app.op('compose',{copy:{ids}},s.revision);
     if(result&&!player.failure){
       app.docks.show('inspector');
