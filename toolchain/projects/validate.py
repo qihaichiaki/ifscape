@@ -31,6 +31,12 @@ def vector(value, size):
     return isinstance(value, list) and len(value) == size and all(map(number, value))
 
 
+SIMPLE_MESH = frozenset(
+    "model color texture castShadow receiveShadow unlit doubleSided metallic roughness emissive "
+    "lodModel lodDistance cullDistance fadeDistance nearFade".split()
+)
+
+
 class Check:
     def __init__(self, project: Project):
         self.project = project
@@ -43,6 +49,7 @@ class Check:
         self.node_selections = {}
         self.instance_selections = {}
         self._scene_references = None
+        self._scene_meshes = None
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -345,59 +352,84 @@ class Check:
                 self.issue(path + "/probe/priority", "expected an integer in -32768..32767")
             self.probe_file(path + "/probe/map", probe.get("map"))
         if "mesh" in obj:
-            mesh = self.obj(path, obj, "mesh")
-            where = path + "/mesh"
-            self.fields(where, mesh, flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
-                        numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
-                                "fadeSeconds lodDistance cullDistance fadeDistance nearFade", colors="color")
-            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight")
-            self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
-            if "morphs" in mesh:
-                self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
-            if "nodes" in mesh:
-                self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
-            if mesh.get("instances", "") != "":
-                self.instances(where, mesh)
-            self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
-            volumes = mesh.get("occluders", [])
-            if not isinstance(volumes, list) or len(volumes) > 64:
-                self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")
-            else:
-                for i, capsule in enumerate(volumes):
-                    loc = f"{where}/occluders/{i}"
-                    if not isinstance(capsule, dict):
-                        self.issue(loc, "expected an indirect shadow capsule")
-                        continue
-                    self.fields(loc, capsule, vectors={"a": 3, "b": 3}, numbers="radius strength")
-                    self.ranges(loc, capsule, positive="radius", unit="strength")
-                    for key in ("nodeA", "nodeB"):
-                        if key in capsule and not isinstance(capsule[key], str):
-                            self.issue(loc + "/" + key, "expected a glTF node name")
-            for slot, settings in self.obj(where, mesh, "materials").items():
-                sub = where + "/materials/" + slot
-                if not slot:
-                    self.issue(sub, "missing material name")
-                for key, message in material_problems(settings):
-                    self.issue(sub + "/" + key, message)
-                if isinstance(settings, dict):
-                    for key in MAPS:
-                        if settings.get(key):
-                            self.reference(sub + "/" + key, settings[key])
-            for key in ("animation", "blendAnimation", "lodModel"):
-                if key in mesh and not isinstance(mesh[key], str):
-                    self.issue(where + "/" + key, "expected a string")
-            if not mesh.get("blendAnimation") and (mesh.get("fadeSeconds") or mesh.get("blendWeight")):
-                self.issue(where + "/blendAnimation", "expected a target clip for blending")
-            for key in ("model", "lodModel"):
-                if key == "lodModel" and not mesh.get(key):
+            self.mesh_fields(path, self.obj(path, obj, "mesh"))
+
+    def mesh_fields(self, path, mesh):
+        # Reuse only successful checks of flat render settings in this scene.
+        # Nested assets, node selection and placement streams always need the
+        # full pass. Include types so a numeric 1 can never pass for True.
+        cache = self._scene_meshes
+        signature = None
+        if (
+            cache is not None
+            and mesh.keys() <= SIMPLE_MESH
+            and all(type(value) in (str, int, float, bool) for value in mesh.values())
+        ):
+            signature = tuple((key, type(value), value) for key, value in mesh.items())
+            if signature in cache:
+                return
+        before = len(self.issues)
+        where = path + "/mesh"
+        self.fields(
+            where,
+            mesh,
+            flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
+            numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
+            "fadeSeconds lodDistance cullDistance fadeDistance nearFade",
+            colors="color",
+        )
+        self.ranges(
+            where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight"
+        )
+        self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
+        if "morphs" in mesh:
+            self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
+        if "nodes" in mesh:
+            self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
+        if mesh.get("instances", "") != "":
+            self.instances(where, mesh)
+        self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
+        volumes = mesh.get("occluders", [])
+        if not isinstance(volumes, list) or len(volumes) > 64:
+            self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")
+        else:
+            for i, capsule in enumerate(volumes):
+                loc = f"{where}/occluders/{i}"
+                if not isinstance(capsule, dict):
+                    self.issue(loc, "expected an indirect shadow capsule")
                     continue
-                if mesh.get(key) not in ("@cube", "@sphere"):
-                    self.reference(where + "/" + key, mesh.get(key))
-            lod, cull = mesh.get("lodDistance", 0), mesh.get("cullDistance", 0)
-            if number(lod) and number(cull) and (bool(mesh.get("lodModel")) != (lod > 0) or 0 < cull <= lod):
-                self.issue(where, "pair lodModel with a positive lodDistance below any cullDistance")
-            if mesh.get("texture") != "" and "texture" in mesh:
-                self.reference(path + "/mesh/texture", mesh["texture"])
+                self.fields(loc, capsule, vectors={"a": 3, "b": 3}, numbers="radius strength")
+                self.ranges(loc, capsule, positive="radius", unit="strength")
+                for key in ("nodeA", "nodeB"):
+                    if key in capsule and not isinstance(capsule[key], str):
+                        self.issue(loc + "/" + key, "expected a glTF node name")
+        for slot, settings in self.obj(where, mesh, "materials").items():
+            sub = where + "/materials/" + slot
+            if not slot:
+                self.issue(sub, "missing material name")
+            for key, message in material_problems(settings):
+                self.issue(sub + "/" + key, message)
+            if isinstance(settings, dict):
+                for key in MAPS:
+                    if settings.get(key):
+                        self.reference(sub + "/" + key, settings[key])
+        for key in ("animation", "blendAnimation", "lodModel"):
+            if key in mesh and not isinstance(mesh[key], str):
+                self.issue(where + "/" + key, "expected a string")
+        if not mesh.get("blendAnimation") and (mesh.get("fadeSeconds") or mesh.get("blendWeight")):
+            self.issue(where + "/blendAnimation", "expected a target clip for blending")
+        for key in ("model", "lodModel"):
+            if key == "lodModel" and not mesh.get(key):
+                continue
+            if mesh.get(key) not in ("@cube", "@sphere"):
+                self.reference(where + "/" + key, mesh.get(key))
+        lod, cull = mesh.get("lodDistance", 0), mesh.get("cullDistance", 0)
+        if number(lod) and number(cull) and (bool(mesh.get("lodModel")) != (lod > 0) or 0 < cull <= lod):
+            self.issue(where, "pair lodModel with a positive lodDistance below any cullDistance")
+        if mesh.get("texture") != "" and "texture" in mesh:
+            self.reference(path + "/mesh/texture", mesh["texture"])
+        if signature is not None and before == len(self.issues) and len(cache) < 256:
+            cache.add(signature)
 
     def view(self, data):
         flat = self.obj("", data, "camera2d")
@@ -482,10 +514,12 @@ class Check:
 
     def scene(self, data: dict, *, library: PrefabLibrary | None = None):
         self._scene_references = {}
+        self._scene_meshes = set()
         try:
             self._scene(data, library)
         finally:
             self._scene_references = None
+            self._scene_meshes = None
 
     def _scene(self, data, library):
         if not isinstance(data.get("name"), str) or not data.get("name"):
@@ -522,7 +556,7 @@ class Check:
                 self.issue(path + "/prefab", str(exc))
                 # Still diagnose independent root fields even if the link is broken.
                 row = {k: v for k, v in item.items() if k != "children"}
-            for suffix, part in flatten(row):
+            for suffix, part in flatten(row) if "children" in row else (("", row),):
                 where = path + suffix
                 self.entity(where, part)
                 sounds.component(where, part)
