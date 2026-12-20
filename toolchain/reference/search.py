@@ -71,6 +71,7 @@ TOPICS = {
     ),
     "观察 逐帧 快照 调试 inspect": ("cli:inspect", "cli:study", "doc:study"),
     "点击 误触 鼠标 点选 click mouse": ("doc:pointer", "lua:mousePresses", "lua:clicked"),
+    "相对鼠标 环视 锁定光标 relativeMouse mouseDelta": ("lua:mouseDelta", "doc:pointer", "scene:player"),
     "拾取 指针 射线 球面 picking pointer": ("lua:pointerRay3D", "doc:pointer", "lua:hitSphere3D", "lua:cameraRay"),
     "关节 铰链 电机 joint hinge": ("scene:joints3d", "lua:joint3D", "doc:dynamics3d"),
     "刚体 物理 受力 碰撞体 physics rigidbody": ("scene:body3d", "doc:dynamics3d", "lua:contacts3D"),

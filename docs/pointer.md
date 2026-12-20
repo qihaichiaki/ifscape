@@ -2,6 +2,26 @@
 
 按下左键再移到另一个物体上，两个动作可能发生在同一模拟步。`c.mouse` 是最新光标位置。`c.mousePresses()` 给出本步每次按下的 `button, x, y`，按发生顺序排列。`c.mousePresses("LEFT")` 只保留左键。按住不会重复，抬起不会清掉已经收到的按下，下一步和失焦会清空记录。请在 `update` 中读取。
 
+## 用鼠标自由环视
+
+在 `game.json` 的 `player` 对象中设置 `"relativeMouse": true`，Windows 游戏获得焦点后会隐藏并锁定指针，可以连续转身。按 **Esc** 释放，单击游戏区左键重新锁定。失焦会解除锁定。隐藏试玩、暂停的工作台和 F8 反馈面板都保留系统光标。开关默认关闭。
+
+`c.mouseDelta()` 返回本模拟步的累计位移 `{dx, dy}`，向右、向下为正。锁定时，`c.held("POINTER_LOCK")` 为真，位移使用设备计数，不受窗口缩放影响。此时 `c.mouse` 累加虚拟坐标，可超出画布范围。重新锁定的第一步可能包括此前的光标移动，应跳过。未锁定时，位移采用画布逻辑像素。以下写法保留左键拖拽作为后备，适合第三人称相机。
+
+```lua
+local function update(c)
+    local d = c.drag("LEFT")
+    if c.held("POINTER_LOCK") then
+        if c.pressed("POINTER_LOCK") then return end
+        d = c.mouseDelta()
+    end
+    c.state.yaw = ((c.state.yaw or 0) - d[1] * .10) % 360
+end
+return {update = update}
+```
+
+C++ 可读取 `c.input.delta` 和 `c.input.held("POINTER_LOCK")`。录制用普通 `key` 和 `mouse` 事件保存锁定状态与轨迹。回放中的按键只会改变游戏读到的输入，不会锁定桌面光标。
+
 ## 对准一个球
 
 `c.pointerRay3D(x, y)` 接受游戏逻辑像素，原点在左上角。窗口缩放和 DPI 已由玩家处理。黑边和画布外返回 `nil`。透视与正交相机都从近裁剪面开始，沿 `direction` 前进 `distance` 米抵达远裁剪面。需要穿过画布外的无限射线时仍可用 `c.cameraRay`。

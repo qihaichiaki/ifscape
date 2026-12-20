@@ -17,6 +17,7 @@
 #endif
 #include "windows_paths.hpp"
 #include "window_controls.hpp"
+#include "relative_mouse.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -98,6 +99,8 @@ std::string keyName(int key) {
 }
 class Window {
     WindowControls controls_;
+    RelativeMouse mouse_;
+    bool relativeMouse_{};
     std::unique_ptr<render::dx12::Host> direct_;
     Runtime* running_{};
 public:
@@ -125,6 +128,7 @@ public:
     }
     void open(const Json& config, bool scripted, const fs::path& photos, std::string path = {}) {
         controls_.setup(config,photos);
+        relativeMouse_ = config.value("player", Json::object()).value("relativeMouse", false);
         if (path.empty())
             path = config.value("player", Json::object()).value("windowsRenderer", "auto");
         if (path != "auto" && path != "gl43" && path != "d3d12")
@@ -221,6 +225,9 @@ public:
     }
 #endif
     static void move(GLFWwindow* w,double x,double y) {
+        // WM_BUTTON coordinates are in the client area even in raw mode.
+        // Never feed them into the unbounded virtual cursor.
+        if (owner(w).mouse_.captured()) return;
         int lw,lh,fw,fh;
         glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
         if (lw<=0 || lh<=0 || fw<=0 || fh<=0) return;
@@ -256,6 +263,7 @@ public:
         auto* w=handle;
         running_=&runtime;
         glfwSetWindowUserPointer(w,this);
+        mouse_.setup(w, relativeMouse_);
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
             if (action==GLFW_REPEAT) return;
             if (owner(window).controls_.key(key,action==GLFW_PRESS)) return;
@@ -263,6 +271,8 @@ public:
 #ifdef IFSCAPE_DEV
             if (auto* panel=app(window).playtest();panel && panel->key(k,action==GLFW_PRESS)) return;
 #endif
+            if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
+                owner(window).mouse_.release();
             if (!k.empty()) app(window).context().input.physicalKey(k,key,action==GLFW_PRESS);
         });
         glfwSetCursorPosCallback(w,move);
@@ -271,10 +281,17 @@ public:
         glfwSetMouseButtonCallback(w,[](GLFWwindow* window,int button,int action,int){
             if (button<0 || button>2) return;
             const auto* name=button==0?"LEFT":button==1?"RIGHT":"MIDDLE";
+            auto& mouse = owner(window).mouse_;
 #ifdef IFSCAPE_DEV
-            if (auto* panel=app(window).playtest();panel && panel->button(name,action==GLFW_PRESS)) return;
+            if (auto* panel=app(window).playtest(); panel && (!mouse.captured() || panel->opened()) &&
+                panel->button(name,action==GLFW_PRESS)) return;
 #endif
-            app(window).context().input.button(name,action==GLFW_PRESS);
+            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && app(window).acceptsGamepads() &&
+                glfwGetWindowAttrib(window, GLFW_FOCUSED) && mouse.resumeOnClick())
+                return;
+            auto& input = app(window).context().input;
+            mouse.sample(window, input);
+            input.button(name,action==GLFW_PRESS);
         });
         glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){
 #ifdef IFSCAPE_DEV
@@ -284,6 +301,9 @@ public:
         });
         glfwSetWindowFocusCallback(w,[](GLFWwindow* window,int focused){
             if (!focused) {
+                auto& mouse = owner(window).mouse_;
+                mouse.release();
+                mouse.poll(window, app(window).context().input, false);
 #ifdef IFSCAPE_DEV
                 if (auto* panel=app(window).playtest()) panel->blur();
 #endif
@@ -335,7 +355,9 @@ public:
             presented = true;
 #endif
 #endif
-            if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
+            const bool minimized = glfwGetWindowAttrib(w,GLFW_ICONIFIED) != 0;
+            mouse_.poll(w, runtime.context().input, !hidden && !minimized && runtime.acceptsGamepads());
+            if (minimized) {
                 pads.suspend();
                 glfwWaitEventsTimeout(.2);
                 last=glfwGetTime();

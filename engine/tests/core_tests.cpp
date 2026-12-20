@@ -288,6 +288,18 @@ return {
     check(app.control({{"op","reloadData"}}).at("ok")==true,"repaired script accepted");
     app.tick();
     check(app.context().state.at("new")==true,"fresh VM executes");
+    write("return {update=function(c) c.state.delta=c.mouseDelta() c.state.lock=c.held('POINTER_LOCK') end}");
+    check(app.control({{"op","reloadData"}}).at("ok")==true,"relative mouse script");
+    auto& look = app.context();
+    look.input.key("POINTER_LOCK", true);
+    look.input.move({1, 6});
+    look.input.move({-446, 41});
+    app.tick();
+    check(look.state.at("lock") && look.state.at("delta") == Json::array({-446, 41}), "unbounded Lua mouse delta");
+    look.input.move({350, 700});
+    look.input.clear();
+    app.tick();
+    check(!look.state.at("lock") && look.state.at("delta") == Json::array({0, 0}), "blur clears mouse delta");
     app.stop();
     check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
 }

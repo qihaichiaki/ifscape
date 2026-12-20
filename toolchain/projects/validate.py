@@ -245,7 +245,7 @@ class Check:
                 self.issue("/" + key, "expected an integer in 1..16384")
         if type(game.get("pixelArt", False)) is not bool:
             self.issue("/pixelArt", "expected a boolean")
-        self.fields("/player", self.obj("", game, "player"), flags="fullscreen screenshots")
+        self.fields("/player", self.obj("", game, "player"), flags="fullscreen screenshots relativeMouse")
         if (
             isinstance(game.get("player"), dict)
             and game["player"].get("windowsRenderer", "auto") not in WINDOWS_RENDERERS

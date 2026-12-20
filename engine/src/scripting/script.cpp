@@ -945,6 +945,7 @@ struct Script::Impl {
             return result(points);
         }
         if (op == "mouseReleased") return boolean(input.mouseReleased(str(1, "LEFT")));
+        if (op == "mouseDelta") return result(vector(input.delta));
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "joint3D") {
@@ -1504,7 +1505,7 @@ struct Script::Impl {
                   "stream3D",      "cells3D",
                   "contacts3D",    "force3D",       "impulse3D",   "torque3D",    "angularImpulse3D", "joint3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
-                  "mousePresses",  "pointerRay3D",  "hitSphere3D",
+                  "mousePresses",  "pointerRay3D",  "hitSphere3D", "mouseDelta",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",
                   "menu",          "destroy",       "reset",        "scene",        "arrival",    "post", "save",
