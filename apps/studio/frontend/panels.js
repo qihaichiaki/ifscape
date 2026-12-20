@@ -6,6 +6,7 @@ import {acceptMedia} from './asset-desk.js';
 import {references} from './material-values.js';
 import {showSurface} from './surface.js';
 import {stats as jointStats} from './joint-fields.js';
+import {canSculpt} from './terrain-sculpt.js';
 const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',irradiance:'sun',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
@@ -277,7 +278,8 @@ export class Panels{
       html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${doc.rawEntityCount??scene.entities.length}</span></div>`+
         (s.dimension==='3d'?btn('fillLight','sun','选取受光面，在镜头中布置新灯','新增补光','stage-link')+
           btn('partition','globe','查看与编辑场景分区','场景分区','stage-link')+
-          btn('terrain','scene','从高度图生成新场景','地形','stage-link'):''));
+          btn('terrain','scene','从高度图生成新场景','地形','stage-link')+
+          (canSculpt(this.app)?btn('sculpt','grid','在视口调整起伏与地表材质','雕刻地形','stage-link'):''):''));
     }
     const config=[];
     const params=(vals,source,path)=>Object.entries(vals).forEach(([k,v])=>{

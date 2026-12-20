@@ -3,6 +3,7 @@
 import {$,$$,esc,icon,num,btn,errorLabel} from './ui.js';
 import {TerrainFields} from './terrain-fields.js';
 import {TerrainMap} from './terrain-map.js';
+import {sculpt} from './terrain-sculpt.js';
 
 const percent=n=>(100*n).toFixed(1)+'%';
 const metric=n=>Number(n.toFixed(2));
@@ -38,12 +39,16 @@ async function mount(app,result){
   if(await app.scenes.open(entry))app.toast(message+'。工程入口未变。');
 }
 
-export async function showTerrain(app,path){
+export async function showTerrain(app,path,editing=false){
   await app.scenes.pause();
   await app.queue;
   await app.sync(true);
   if(app.scenes.foreign||app.review.active)return app.toast('请先结束回看，返回编辑场景。',true);
   const s=app.state;
+  if(editing){
+    const prior=recent.get(app);
+    return sculpt(app,mount,prior?.copy===s.copy&&prior.entry===s.editorScene?prior.recipe:null);
+  }
   app.modal('地形　·　从高度图生成新场景',`<div class="terrain">
     <div class="terrain-source">
       <label for="terrainSource">原稿</label>
