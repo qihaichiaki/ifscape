@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from apps.studio.document import Document
 from apps.studio.session import Session
+from apps.studio.service import browser_state
 from apps.studio.transforms import world_fields
 from apps.studio import writeback
 from apps.studio.tests.environment import studio_home
@@ -50,6 +51,40 @@ class Documents(unittest.TestCase):
         self.assertEqual(doc.diff(), [])
         doc.travel(False)
         self.assertEqual(len(doc.diff()), 3)
+
+    def test_pristine_baseline_is_shared_only_until_an_edit(self):
+        model = Session(self.project)
+        doc = model.doc
+        original = self.scene.read_bytes()
+        with mock.patch("apps.studio.writeback.patched", side_effect=AssertionError("rewrote a pristine file")):
+            copy = doc.preview()
+            copy.clear()
+            self.assertEqual(doc.preview()[doc.scene], original)
+        full = model.state(True)
+        compact = browser_state(full)["document"]
+        self.assertTrue(compact["sharedBaseline"])
+        self.assertNotIn("source", compact)
+        self.assertNotIn("originalWorld", compact)
+        initial = full["document"]
+        self.assertEqual(initial["originalWorld"], compact["world"])
+        self.assertEqual(initial["source"], compact["values"])
+        self.assertNotIn("sharedBaseline", initial)
+        doc.edit({"path": "/entities/two/position", "value": [8, 9, 10]}, "cli")
+        changed = browser_state(model.state(True))["document"]
+        self.assertNotIn("sharedBaseline", changed)
+        self.assertEqual(changed["originalWorld"], initial["world"])
+        self.assertNotEqual(changed["world"], initial["world"])
+        self.assertEqual(changed["source"], initial["values"])
+        self.assertNotEqual(changed["values"], initial["values"])
+        self.assertEqual(self.scene.read_bytes(), original)
+        model.save({"stamp": model.stamp, "content": doc.content}, "cli")
+        self.assertTrue(browser_state(model.state(True))["document"]["sharedBaseline"])
+        self.assertEqual(doc.preview()[doc.scene], self.scene.read_bytes())
+        doc.travel(True)
+        reverted = browser_state(model.state(True))["document"]
+        self.assertNotIn("sharedBaseline", reverted)
+        self.assertEqual(reverted["originalWorld"], changed["world"])
+        self.assertEqual(doc.preview()[doc.scene], original)
 
     def test_lossless_save_and_revert_across_save(self):
         before = self.config.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")

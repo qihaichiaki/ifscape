@@ -48,8 +48,11 @@ def pose(entities, key, cache):
         origin, parent, orientation = pose(entities, e.get("parent"), cache)
         pos = [a+b for a, b in zip(origin, mul(parent, e["position"]))]
         turn = rotation(e["rotation"])
-        axes = [[x * scale for x in axis] for axis, scale in zip(matrix(parent, turn), e["scale"])]
-        cache[key] = pos, axes, matrix(orientation, turn)
+        rotated = matrix(parent, turn)
+        axes = [[x * scale for x in axis] for axis, scale in zip(rotated, e["scale"])]
+        # Both matrices are the identity for a root. Keep the full parent
+        # basis and the unscaled orientation separate for nested transforms.
+        cache[key] = pos, axes, rotated if parent is orientation else matrix(orientation, turn)
     return cache[key]
 
 
