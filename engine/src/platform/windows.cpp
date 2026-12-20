@@ -104,6 +104,13 @@ public:
         }
         if (initialized) glfwTerminate();
     }
+    static void fitWorkarea(int& width, int& height) {
+        int w, h, x, y;
+        glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &w, &h);
+        const float factor = std::min({1.f, .94f * w / width, .90f * h / height});
+        width = std::max(1, int(width * factor));
+        height = std::max(1, int(height * factor));
+    }
     void open(const Json& config,bool scripted,const fs::path& photos) {
         controls_.setup(config,photos);
         initialized=glfwInit()==GLFW_TRUE;
@@ -113,11 +120,8 @@ public:
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         glfwWindowHint(GLFW_SAMPLES,4);
         int width=config.at("width"),height=config.at("height");
-        if (!scripted) {
-            int w,h,x,y; glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(),&x,&y,&w,&h);
-            const float factor=std::min({1.f,.94f*w/width,.90f*h/height});
-            width=int(width*factor);height=int(height*factor);
-        }
+        if (!scripted)
+            fitWorkarea(width, height);
         handle=glfwCreateWindow(width,height,config.at("title").get<std::string>().c_str(),nullptr,nullptr);
         if (!handle) throw std::runtime_error("cannot create OpenGL 3.3 window");
         glfwMakeContextCurrent(handle);
@@ -258,6 +262,24 @@ public:
 #ifndef IFSCAPE_RELEASE
             live.poll(runtime);
             if (!runtime.active()) break;
+#ifdef IFSCAPE_DEV
+            if (live.takeShowRequest()) {
+                if (hidden) {
+                    hidden = false;
+                    int width, height;
+                    glfwGetWindowSize(w, &width, &height);
+                    fitWorkarea(width, height);
+                    glfwSetWindowSize(w, width, height);
+                    glfwSwapInterval(1);
+                    runtime.reveal();
+                    glfwShowWindow(w);
+                }
+                if (glfwGetWindowAttrib(w, GLFW_ICONIFIED))
+                    glfwRestoreWindow(w);
+                glfwFocusWindow(w);
+                last = glfwGetTime();
+            }
+#endif
 #endif
             if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
                 pads.suspend();

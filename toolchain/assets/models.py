@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from toolchain.projects.project import Problem, parse_object, read_object
 from toolchain.workspace.workspace import guard
 from .materials import problems
+from . import root_motion
 
 
 def _metadata(file: Path) -> tuple[dict, int | None]:
@@ -53,13 +54,7 @@ def _resource_length(file: Path, assets: Path, uri: str) -> int:
             return len(base64.b64decode(payload, validate=True))
         except binascii.Error as exc:
             raise ValueError("invalid embedded base64") from exc
-    relative = unquote(uri, errors="strict")
-    if relative.startswith("/") or any(c in relative for c in "\\:\0"):
-        raise ValueError("expected a project-local relative path")
-    # Resolve only after checking lexical containment and rejecting redirects.
-    ref = Path(os.path.abspath(file.parent / relative))
-    if not ref.is_relative_to(assets):
-        raise ValueError("dependency outside the asset directory")
+    ref = local_model_path(file, assets, uri)
     try:
         target = guard(ref).resolve()
     except (OSError, Problem) as exc:
@@ -70,6 +65,19 @@ def _resource_length(file: Path, assets: Path, uri: str) -> int:
     if ref.as_posix() != target.as_posix():
         raise ValueError(f"non-canonical path or case mismatch {uri!r}")
     return target.stat().st_size
+
+
+def local_model_path(file: Path, assets: Path, uri: str) -> Path:
+    """Decode a glTF URI lexically. This function never opens a referenced path."""
+    if not isinstance(uri, str) or not uri:
+        raise ValueError("expected a relative file URI")
+    relative = unquote(uri, errors="strict")
+    if relative.startswith("/") or any(c in relative for c in "\\:\0"):
+        raise ValueError("expected a project-local relative path")
+    ref = Path(os.path.abspath(file.parent / relative))
+    if not ref.is_relative_to(assets):
+        raise ValueError("dependency outside the asset directory")
+    return ref
 
 
 def check_model(file: Path, assets: Path, issue, *, collision=False):
@@ -90,11 +98,15 @@ def check_model(file: Path, assets: Path, issue, *, collision=False):
             yield i, path, item
 
     # Check element types even for arrays whose detailed decoding belongs to cgltf.
-    for name in ("nodes", "textures", "animations"):
+    for name in ("nodes", "textures"):
         if not isinstance(data.get(name, []), list):
             issue("/" + name, "expected an array")
         elif not all(isinstance(item, dict) for item in data.get(name, [])):
             issue("/" + name, "expected object elements")
+    for _, path, item in objects("animations"):
+        extras = item.get("extras")
+        if isinstance(extras, dict) and root_motion.FIELD in extras:
+            root_motion.check(extras[root_motion.FIELD], path + "/extras/" + root_motion.FIELD, issue)
     for _, path, item in objects("materials"):
         extras = item.get("extras")
         if isinstance(extras, dict) and "ifscape" in extras:

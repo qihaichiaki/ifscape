@@ -1,13 +1,12 @@
 """Opt-in, file-based live control of a local Windows game. No listening socket."""
 from __future__ import annotations
-import ctypes
 from pathlib import Path
-import subprocess
 import sys
 import time
 import uuid
 
 from toolchain.sessions import live_status
+from toolchain.sessions.player import WindowsPlayer, alive, read_reply as read_reply, wait_for as wait_for
 from toolchain.workspace import workspace
 from toolchain.projects.project import Project, Problem, ROOT, build, check_id, parse_object, read_object, recording_path, write_json
 from toolchain.inspection.replay import diagnostics, lookup, register_trace, validate_replay
@@ -23,7 +22,11 @@ def register(command):
     sub.add_argument("--paused",action="store_true",help="Start at frame zero and wait for control operations")
     sub.add_argument("--record",metavar="NEW.json",help="Save consumed game inputs on exit")
     sub.add_argument("--no-build",action="store_true",help="Reuse an existing build when starting")
-    sub.add_argument("--op",action="append",help="JSON operation, repeatable. For example '{\"op\":\"step\",\"frames\":1}'")
+    sub.add_argument(
+        "--op",
+        action="append",
+        help='JSON operation, repeatable. For example \'{"op":"step","frames":1}\'. With --dev, send one session status, hold, seek, observe or resume.',
+    )
     sub.add_argument("--script",help="Batch of steps, or - for stdin. No implicit reset.")
     sub.add_argument("--select",action="append",metavar="POINTER",help="Output only selected fields from final")
     sub.add_argument("--timeout",type=float,default=30)
@@ -31,60 +34,21 @@ def register(command):
     register_trace(sub)
 
 
-def alive(pid):
-    if not isinstance(pid,int) or not 0<pid<2**32:
-        return False
-    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
-    kernel.OpenProcess.restype=ctypes.c_void_p
-    process=kernel.OpenProcess(0x100000,False,pid)
-    if not process:
-        return False
-    try:
-        return kernel.WaitForSingleObject(ctypes.c_void_p(process),0)==258
-    finally:
-        kernel.CloseHandle(ctypes.c_void_p(process))
-
-
-def read_reply(path:Path,deadline:float):
-    # On NTFS a newly renamed answer may already be visible to directory scans
-    # while its writer's rename handle still prevents the first open.
-    while True:
-        try:
-            return parse_object(path.read_bytes(),str(path))
-        except PermissionError as exc:
-            if time.monotonic()>=deadline:
-                raise Problem("live_busy","Player reply was locked until timeout.",file=str(path)) from exc
-            time.sleep(.01)
-
-
-def wait_for(folder:Path,path:Path,deadline:float,pid:int):
-    while True:
-        if path.exists():
-            return read_reply(path,deadline)
-        failed=folder/"failed.json"
-        if failed.is_file():
-            # Startup failure is written directly just before the child exits.
-            while alive(pid) and time.monotonic()<deadline:
-                time.sleep(.01)
-            raise Problem("player_error","The live player reported an error.",**read_reply(failed,deadline))
-        if (folder/"stopped.json").exists() or not alive(pid):
-            if path.exists():
-                return read_reply(path,deadline)
-            raise Problem("stopped","Player exited before replying.",pid=pid)
-        if time.monotonic()>deadline:
-            raise Problem("live_timeout","No reply before timeout. An accepted operation may still complete.",pid=pid)
-        time.sleep(.02)
-
-
 def request_for(args,project):
     steps=[]
     data={}
     if args.script:
         data=parse_object(sys.stdin.buffer.read(),"stdin") if args.script=="-" else read_object(project.script(args.script))
+        if data.get("op") == "session":
+            if args.op:
+                raise Problem("bad_request", "Send a single session action separately from other steps.")
+            return session_request(args, project, data)
         if not isinstance(data,dict) or not isinstance(data.get("steps"),list) or "scene" in data or "seed" in data:
             raise Problem("bad_request","Live scripts accept a steps array. Change scene with the scene operation.")
         steps.extend(data["steps"])
     steps.extend(parse_object(raw,"--op") for raw in args.op or [])
+    if len(steps) == 1 and isinstance(steps[0], dict) and steps[0].get("op") == "session":
+        return session_request(args, project, steps[0])
     if not steps:
         steps.append({"op":"inspect"})
     checked=[s for s in steps if not isinstance(s,dict) or s.get("op")!="inspect"]
@@ -93,6 +57,35 @@ def request_for(args,project):
     if args.close:
         steps.append({"op":"quit"})
     return {"steps":steps,**options}
+
+
+def session_request(args, project, command):
+    actions = {
+        "status": set(),
+        "hold": {"closePanel"},
+        "seek": {"recording"},
+        "resume": {"show", "releaseInput"},
+        "observe": {"query"},
+    }
+    action = command.get("action")
+    if not args.dev or not isinstance(action, str) or action not in actions:
+        raise Problem("bad_request", "Choose status, hold, seek, observe or resume with --dev.")
+    if command.keys() - {"op", "action"} - actions[action] or diagnostics(args, {}):
+        raise Problem("bad_request", "Unexpected fields for this session action.")
+    if any(type(command.get(k, False)) is not bool for k in ("show", "closePanel", "releaseInput")):
+        raise Problem("bad_request", "show, closePanel and releaseInput must be booleans.")
+    if action == "observe" and not isinstance(command.get("query"), dict):
+        raise Problem("bad_request", "An observation requires a query object.")
+    if action == "seek":
+        recording = command.get("recording")
+        if not isinstance(recording, dict) or "initial" in recording:
+            raise Problem("bad_request", "Provide a recording from frame zero.")
+        validate_replay(project, recording, "live session")
+        if any(
+            row["op"] not in ("key", "mouse", "pad", "advance", "clear", "step", "tap") for row in recording["steps"]
+        ):
+            raise Problem("bad_request", "The recording must contain only replayable inputs.")
+    return command
 
 
 def current_project(args, rules=None):
@@ -154,51 +147,41 @@ def control(args):
     if args.start:
         token=uuid.uuid4().hex
         folder=sessions/token
-        folder.mkdir(parents=True)
-        command=[str(binary/(project.id+".exe")),"--project",str(project.path),
-                 "--engine",str(ROOT/"engine"),"--control-dir",str(folder)]
-        if args.hidden:
-            command.append("--hidden")
-        if args.paused:
-            command.append("--paused")
         recording=recording_path(args.record) if args.record else None
-        if recording:
-            command.extend(["--record",recording])
-        with (folder/"player.log").open("wb") as log:
-            proc=subprocess.Popen(command,cwd=binary,stdin=subprocess.DEVNULL,stdout=log,stderr=log)
-        record={"session":token,"pid":proc.pid}
+        player = WindowsPlayer.launch(
+            binary / (project.id + ".exe"),
+            folder,
+            project=project.path,
+            engine=ROOT / "engine",
+            hidden=args.hidden,
+            paused=args.paused,
+            record=recording,
+        )
+        record = {"session": token, "pid": player.pid}
         if recording:
             record["recording"]=recording
         write_json(current, live_status.registration(project, directory, args.dev, record))
-        wait_for(folder,folder/"ready.json",deadline,proc.pid)
-    folder=sessions/token
-    request=uuid.uuid4().hex
-    pending=folder/(request+".writing")
-    write_json(pending,batch)
-    pending.replace(folder/(request+".request"))
-    response=folder/(request+".response")
-    result=wait_for(folder,response,deadline,record["pid"])
-    response.unlink()
-    result.update(record,project=project.id)
+        player.ready(deadline)
+    else:
+        player = WindowsPlayer(sessions / token, record["pid"])
+    result = player.request(batch, deadline)
+    session_action = batch.get("op") == "session"
+    if session_action:
+        # A session reply already uses session and recording for structured data.
+        result.update(connection=record, project=project.id, pid=record["pid"])
+    else:
+        result.update(record, project=project.id)
     if args.close:
-        if not result.get("ok") and result.get("final", {}).get("running"):
+        if session_action or not result.get("ok") and result.get("final", {}).get("running"):
             # Batch processing stops at the first rejected command, before quit.
-            key = uuid.uuid4().hex
-            pending = folder / (key + ".writing")
-            write_json(pending, {"op":"quit"})
-            pending.replace(folder / (key + ".request"))
-            reply = folder / (key + ".response")
-            wait_for(folder, reply, deadline, record["pid"])
-            reply.unlink()
-        result["released"]=wait_for(folder,folder/"stopped.json",deadline,record["pid"])
-        # Ensure a build launched immediately after --close can replace the executable.
-        while alive(record["pid"]):
-            if time.monotonic()>=deadline:
-                raise Problem("live_timeout","Player released resources but has not exited yet.",pid=record["pid"])
-            time.sleep(.01)
+            player.request({"op": "quit"}, deadline)
+        result["released"] = player.released(deadline)
     if args.select and result.get("ok"):
-        state=result.pop("final")
+        state = result if session_action else result.pop("final")
         result["selected"]={k:lookup(state,k) for k in args.select}
+        if session_action:
+            for field in ("recording", "final", "image", "sessionTicks", "sessionScenes"):
+                result.pop(field, None)
     elif "trace" in result or "audioEvents" in result:
         result.pop("final",None)
     return result

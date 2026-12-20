@@ -1,14 +1,49 @@
 """Exercise NTFS reply sharing with a real exclusive file handle."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 
 from tests.support.workspace import block_reads
-from toolchain.sessions.live import read_reply, wait_for
+from toolchain.sessions.live import read_reply, request_for, wait_for
 from toolchain.projects.project import Problem, scratch_dir, write_json
+
+
+class DevelopmentSession(unittest.TestCase):
+    def request(self, command, **flags):
+        options = {"dev": True, "op": [json.dumps(command)], "script": None, "close": False, **flags}
+        return request_for(SimpleNamespace(**options), None)
+
+    def test_single_session_control_passes_through_without_becoming_an_input_step(self):
+        for command in (
+            {"op": "session", "action": "status"},
+            {"op": "session", "action": "hold", "closePanel": True},
+            {"op": "session", "action": "seek", "recording": {"steps": [{"op": "tap", "key": "K"}]}},
+            {"op": "session", "action": "observe", "query": {"point": [10, 20]}},
+            {"op": "session", "action": "resume", "show": True, "releaseInput": True},
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.request(command, close=True), command)
+
+    def test_development_session_refuses_batches_state_edits_and_unrelated_fields(self):
+        base = {"op": "session", "action": "status"}
+        for command in (
+            {**base, "show": True},
+            {**base, "action": "hold", "closePanel": 1},
+            {**base, "action": "observe"},
+            {**base, "action": "seek", "recording": {"steps": [{"op": "quit"}]}},
+            {**base, "action": "seek", "recording": {"initial": [], "steps": []}},
+        ):
+            with self.subTest(command=command), self.assertRaises(Problem):
+                self.request(command)
+        with self.assertRaises(Problem):
+            self.request(base, dev=False)
+        with self.assertRaises(Problem):
+            self.request(base, op=[json.dumps(base), '{"op":"inspect"}'])
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")

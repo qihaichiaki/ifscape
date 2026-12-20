@@ -86,6 +86,13 @@ public:
     void develop(std::unique_ptr<PlaytestIO> io);
     void endDevelop() { playtest_.reset(); }
     Playtest* playtest() const { return playtest_.get(); }
+#ifndef __EMSCRIPTEN__
+    void reveal() {
+        silentMonitor_ = false;
+        live_->sound.leaveMonitor();
+        clock_.reset();
+    }
+#endif
 #endif
     Json recording() const;
     enum class ReplayMedia { fresh, mounted };

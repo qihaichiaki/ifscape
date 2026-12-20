@@ -141,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error(404)
                 file = pending.binary / name
             elif path.startswith("game/"):
+                if session.target != "web":
+                    return self.send_error(404)
                 name = path[5:] or 'index.html'
                 if name not in GAME:
                     return self.send_error(404)
@@ -173,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(409)
         # Match the mounted player while the source is being replaced in an
         # external tool. Some portable builds retain only the packed data.
-        for root in (source.binary.parent / "staging/data", source.project.path):
+        for root in (source.binary / "data", source.binary.parent / "staging/data", source.project.path):
             path = root / name
             if not path.resolve().is_relative_to(root.resolve()) or locations.linked(path) or not path.is_file():
                 continue
@@ -341,6 +343,9 @@ def check_component():
 
 def start(args, emit):
     args.begin = time.monotonic()
+    target = getattr(args, "target", "web")
+    require(target == "windows" or not getattr(args, "hidden", False), "--hidden 仅适用于 Windows 玩家。", "usage")
+    require(target == "web" or not args.proposal, "双工程并排复验暂时需要 --target web。", "unsupported_target")
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
             "检查端口和编译并发数。", "usage")
     require(args.serve_seconds is None or args.serve_seconds > 0, "服务总时长必须为正整数秒。", "usage")
@@ -348,9 +353,14 @@ def start(args, emit):
     check_component()
     project = Project.load(args.project)
     if not getattr(args, "json", False):
-        print(f"若境 Studio {VERSION}    {project.game['title']}\n"
-              + ("正在检查 Web 玩家…" if args.no_build else "正在准备 Web 玩家，首次编译需要几分钟。")
-              + "\n进入工作台后请保留这个窗口。在「文件」中关闭工作台即可退出。", file=sys.stderr, flush=True)
+        player = "Windows 原生" if target == "windows" else "Web"
+        print(
+            f"若境 Studio {VERSION}    {project.game['title']}\n"
+            + (f"正在检查 {player} 玩家…" if args.no_build else f"正在准备 {player} 玩家，首次编译需要几分钟。")
+            + "\n进入工作台后请保留这个窗口。在「文件」中关闭工作台即可退出。",
+            file=sys.stderr,
+            flush=True,
+        )
     session = Session(project, args)
     with StudioServer(session, args.port) as server:
         if args.feedback:

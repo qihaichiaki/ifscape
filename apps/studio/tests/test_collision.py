@@ -1,9 +1,12 @@
 """Body-only placement, fitting in body coordinates and sparse undo."""
 
+import base64
 import shutil
+import struct
 import unittest
 
 from apps.studio.session import Session
+from apps.studio.tests.collision_fixture import ramp
 from apps.studio.tests.environment import ROOT, studio_home, template
 from toolchain.projects.project import Problem, Project, read_object, write_json
 
@@ -68,6 +71,100 @@ class Collision(unittest.TestCase):
 
     def save(self):
         self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+
+    def test_mesh_proxy_is_sparse_and_switching_shape_drops_its_source(self):
+        ramp(self.project.path / "assets")
+        self.s = Session(self.project)
+        ids = ["a/~"]
+        file = "assets/road.gltf"
+        self.apply(ids=ids, fit="mesh", set={"model": file})
+        item = self.op("colliders", query="mesh road")["items"][0]
+        self.assertEqual((item["collisionModel"], item["scale"], item["center"]), (file, [2, 1, 4], [1, 0, 2]))
+        self.assertEqual(item["body3d"]["type"], "static")
+        with self.assertRaises(Problem):
+            self.op("colliders", ids=ids, set={"type": "kinematic"})
+        self.save()
+        saved = read_object(self.scene)
+        self.assertEqual(saved["prefabs"]["gate"], self.prefab)
+        self.assertEqual(saved["entities"][0]["body3d"]["note"], "keep")
+        self.assertEqual(saved["entities"][0]["body3d"]["model"], file)
+        self.apply(ids=ids, fit="box")
+        self.assertNotIn("model", self.op("colliders", ids=ids)["items"][0]["body3d"])
+        self.op("undo")
+        self.assertEqual(self.op("colliders", ids=ids)["items"][0]["collisionModel"], file)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
+    def test_source_faces_are_paginated_transformed_and_version_checked(self):
+        assets = self.project.path / "assets"
+        ramp(assets)
+        self.s = Session(self.project)
+        file = "assets/road.gltf"
+        result = self.op("colliders.mesh", model=file, offset=1, limit=2)
+        self.assertEqual((result["total"], result["sampled"]), (4, False))
+        a, b = result["triangles"]
+        self.assertEqual((a["face"], a["node"], b["primitive"], b["material"]), (1, 1, 1, "青铜"))
+        self.assertEqual(b["points"], [[0, 0, -3], [-8, 2, 3], [0, 0, 3]])
+        summary = self.op("colliders.mesh", model=file, sample=True, limit=2)
+        self.assertTrue(summary["sampled"])
+        self.assertEqual([r["face"] for r in summary["triangles"]], [0, 3])
+        self.assertEqual(self.op("colliders.mesh", model=file, offset=5)["triangles"], [])
+        for args in (
+            {"limit": 513},
+            {"limit": True},
+            {"sample": True, "offset": 1},
+            {"stamp": "expired"},
+            {"model": "assets/../bad.glb"},
+            {"model": "assets/slope grid.bin"},
+        ):
+            with self.subTest(args=args), self.assertRaises(Problem):
+                self.op("colliders.mesh", **{"model": file, **args})
+        part = assets / "slope grid.bin"
+        part.write_bytes(part.read_bytes() + b"\x00")
+        with self.assertRaises(Problem) as error:
+            self.op("colliders.mesh", model=file)
+        self.assertEqual(error.exception.code, "source_conflict")
+        self.assertEqual(self.s.revision, 0)
+
+    def test_shape_change_masks_an_inherited_proxy_on_just_one_instance(self):
+        ramp(self.project.path / "assets")
+        scene = read_object(self.scene)
+        body = scene["prefabs"]["gate"]["body3d"]
+        body.update(type="static", shape="mesh", model="assets/road.gltf")
+        write_json(self.scene, scene)
+        original = self.scene.read_bytes()
+        self.s = Session(self.project)
+        self.apply(ids=["a/~"], set={"shape": "box"})
+        self.save()
+        saved = read_object(self.scene)
+        self.assertEqual(saved["prefabs"], scene["prefabs"])
+        self.assertIsNone(saved["entities"][0]["body3d"]["model"])
+        self.assertNotIn("collisionModel", self.op("colliders", ids=["a/~"])["items"][0])
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), original)
+
+    def test_sparse_positions_and_embedded_buffers(self):
+        assets = self.project.path / "assets"
+        doc = ramp(assets)
+        sparse = struct.pack("<B3x3f", 4, 8, 3, 3)
+        doc["buffers"].append(
+            {
+                "byteLength": len(sparse),
+                "uri": "data:application/octet-stream;base64," + base64.b64encode(sparse).decode(),
+            }
+        )
+        doc["bufferViews"].extend([{"buffer": 1, "byteLength": 1}, {"buffer": 1, "byteOffset": 4, "byteLength": 12}])
+        doc["accessors"][0].update(
+            max=[8, 3, 3],
+            sparse={"count": 1, "indices": {"bufferView": 2, "componentType": 5121}, "values": {"bufferView": 3}},
+        )
+        write_json(assets / "road.gltf", doc)
+        self.s = Session(self.project)
+        rows = self.op("colliders.mesh", model="assets/road.gltf", offset=2)["triangles"]
+        self.assertEqual(rows[0]["points"][1], [-8, 3, 3])
+        self.assertIn([-8, 2, -3], rows[1]["points"])
 
     def test_suggestions_include_children_once_and_leave_prefabs_sparse(self):
         bodies = self.op("colliders", limit=1)

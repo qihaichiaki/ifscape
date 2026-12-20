@@ -39,17 +39,40 @@ def cli(*args, env=None, code=0, wait=1200, entry=None):
 
 
 class Running:
-    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None,
-                 jobs=None, entry=None, serve_seconds=None):
+    def __init__(
+        self,
+        project,
+        home,
+        *,
+        share=True,
+        use_build=False,
+        build_dir=None,
+        feedback=None,
+        proposal=None,
+        jobs=None,
+        entry=None,
+        serve_seconds=None,
+        target="web",
+    ):
         self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
         self.entry = entry
         self.begin = time.perf_counter()
-        args = [*command(entry), "studio", "open", str(project),
-                "--no-open", "--json", *(["--collaborate"] if share else []),
-                *(["--serve-seconds", str(serve_seconds)] if serve_seconds else []),
-                *(["--feedback",str(feedback)] if feedback else []), *(["--proposal",str(proposal)] if proposal else []),
-                *(["--jobs", str(jobs)] if jobs is not None and not use_build else []),
-                *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]
+        args = [
+            *command(entry),
+            "studio",
+            "open",
+            str(project),
+            *(["--target", "windows", "--hidden"] if target == "windows" else []),
+            "--no-open",
+            "--json",
+            *(["--collaborate"] if share else []),
+            *(["--serve-seconds", str(serve_seconds)] if serve_seconds else []),
+            *(["--feedback", str(feedback)] if feedback else []),
+            *(["--proposal", str(proposal)] if proposal else []),
+            *(["--jobs", str(jobs)] if jobs is not None and not use_build else []),
+            *(["--no-build"] if use_build else []),
+            *(["--build-dir", str(build_dir)] if build_dir else []),
+        ]
         self.proc = subprocess.Popen(args, cwd=entry.parent if entry else ROOT, env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, encoding="utf-8")
         first = self.proc.stdout.readline()

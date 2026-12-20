@@ -34,6 +34,7 @@ add_library(ifscape_core STATIC
   src/animation/footing3d.cpp
   src/animation/document.cpp
   src/animation/morph.cpp
+  src/animation/root_motion.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
   src/audio/acoustics.cpp
@@ -69,6 +70,9 @@ if(NOT IFSCAPE_RELEASE)
 endif()
 if(IFSCAPE_DEV)
   target_sources(ifscape_core PRIVATE src/playtest/panel.cpp src/playtest/feedback.cpp src/playtest/observe.cpp)
+  if(NOT EMSCRIPTEN)
+    target_sources(ifscape_core PRIVATE src/playtest/session.cpp)
+  endif()
 endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
 target_compile_features(ifscape_core PUBLIC cxx_std_20)

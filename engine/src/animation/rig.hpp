@@ -39,10 +39,12 @@ struct MorphTrack {
     std::vector<float> times,values;
     void sample(float time,std::span<float> out) const;
 };
+struct RootCurve;
 struct Clip {
     std::vector<Track> tracks;
     float duration{};
     std::vector<MorphTrack> morphs;
+    std::shared_ptr<const RootCurve> root;
 };
 struct Pose {
     std::vector<Mat4> matrices;

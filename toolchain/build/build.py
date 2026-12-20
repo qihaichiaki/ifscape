@@ -249,7 +249,7 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
             folder = {".sequence": "sequences", ".input": "inputs"}.get(sequence.parent.name)
             if (
                 not dev
-                or platform != "web"
+                or platform not in ("windows", "web")
                 or release
                 or not sequence.name.endswith(".json")
                 or sequence.name.startswith(".")

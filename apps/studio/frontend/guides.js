@@ -1,5 +1,6 @@
 import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad,bodyFrame} from './geometry.js';
 import {bounds} from './staging.js';
+import {meshGeometry,meshModel,drawSurface,faceInfo} from './collision-mesh.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
 const select='#65f1d4';
@@ -7,11 +8,12 @@ const edge='#0e1419c9';
 const square=(p,r)=>[[p[0]-r,p[1]-r],[p[0]+r,p[1]-r],[p[0]+r,p[1]+r],[p[0]-r,p[1]+r]];
 const circle=(fn,n=64)=>Array.from({length:n},(_,i)=>fn(Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)));
 
-// Physics bodies are roots. Neither dimensions nor pivot offsets inherit
-// visual scale. Only localOffset turns with the 3D body.
-export function colliderGeometry(entity,preview){
+// Physics bodies are roots. Mesh geometry follows scale, while primitive
+// dimensions and pivot offsets are always measured in metres.
+export function colliderGeometry(entity,preview,wire){
   const row=Array.isArray(preview)?preview.find(e=>e.id===entity.id):preview;
   const e=row?.id===entity.id?{...entity,...row}:entity,b=e.body2d||e.body3d;
+  if(b.shape==='mesh')return meshGeometry(e,wire);
   const {origin,axes}=e.body2d?{axes:rotation([0,0,e.rotation[2]]),origin:add(e.position,[...b.offset,0])}:bodyFrame(e);
   const point=p=>world({origin,axes},p);
   const s=mul(b.size||[1,1,1],.5),r=s[0];
@@ -131,13 +133,21 @@ export class Guides {
   }
   colliders(entities,hidden,selected=[],preview=this.scene.preview){
     this.bodyCenters=[];
+    const wires=this.scene.meshWires.collect(entities,hidden,selected);
     for(const [k,e] of Object.entries(entities)){
       const b=e.body2d||e.body3d;
       if(!b||hidden.has(k))continue;
       const active=e.body3d&&selected.includes(k);
       const color=b.sensor?(active?'#ffce73':'#ffd880c5'):(active?'#81ffe4':'#8ff455db');
-      const {loops,box}=colliderGeometry(e,preview),w=e.body2d?1.3:active?2.4:1.2;
-      if(box)this.box(box,color,w);
+      const geometry=colliderGeometry(e,preview,wires.get(k));
+      const {loops,box,faces,envelope}=geometry,w=e.body2d?1.3:active?2.4:1.2;
+      if(faces){
+        drawSurface(this,geometry,color,active,this.focusMesh?.id===k?this.focusMesh:null);
+      }else if(box){
+        if(envelope)this.ctx.setLineDash([6*this.u,4*this.u]);
+        this.box(box,color,w);
+        if(envelope)this.ctx.setLineDash([]);
+      }
       else for(const points of loops){
         const projected=points.map(this.lens.project);
         if(projected.some(p=>!p))points.forEach((p,i)=>this.line(p,points[(i+1)%points.length],color,w));
@@ -157,22 +167,29 @@ export class Guides {
   colliderAt(point,entities,hidden){
     if(this.lens.flat)return;
     let best=6*this.u,depth=Infinity,hit;
+    const wires=this.scene.meshWires.collect(entities,hidden,this.scene.app.state.selectedIds);
     for(const [id,e] of Object.entries(entities)){
       if(!e.body3d||hidden.has(id))continue;
       const center=bodyFrame(e).origin,p=this.lens.project(center);
-      let d=!e.mesh&&p?dist(point,p):Infinity;
-      const edge=(a,b)=>{
+      let d=!e.mesh&&p?dist(point,p):Infinity,nearest;
+      const edge=(a,b,face)=>{
         const s=this.segment(a,b);
-        if(s)d=Math.min(d,distanceToLine(point,...s));
+        const distance=s?distanceToLine(point,...s):Infinity;
+        if(distance<d){d=distance;nearest=face;}
       };
-      const {loops,box}=colliderGeometry(e);
+      const {loops,box,faces,envelope}=colliderGeometry(e,null,wires.get(id));
       if(box){
         for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit))edge(box[i],box[i|bit]);
-      }else for(const loop of loops)loop.forEach((q,i)=>edge(q,loop[(i+1)%loop.length]));
+      }else loops.forEach((loop,j)=>loop.forEach((q,i)=>edge(q,loop[(i+1)%loop.length],j)));
       if(d>best)continue;
       const z=this.lens.depth(center);
       if(d<best||z<depth){
         hit={id,center,body3d:e.body3d,kind:'collider'};
+        if(faces&&nearest!=null){
+          const {face,material}=faces[nearest];
+          Object.assign(hit,{model:meshModel(e),sourceFace:face,material,...faceInfo(loops[nearest])});
+        }
+        if(envelope)hit.approximate=true;
         best=d;depth=z;
       }
     }

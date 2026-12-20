@@ -76,6 +76,7 @@ STUDIO_SCENES = (
 )
 STUDIO_CHECKS = {
     "studio",
+    "studio_native",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -138,6 +139,12 @@ def all_checks(work, reports, jobs, base):
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     yield Check(
+        "native_session",
+        "tests/regression/native_session.py",
+        "windows",
+        ("--work", work / "native_session", "--reports", reports / "native_session", *parallel),
+    )
+    yield Check(
         "web_bundle",
         "tests/regression/web_bundle.py",
         "web",
@@ -158,6 +165,12 @@ def all_checks(work, reports, jobs, base):
     for name in STUDIO_SCENES:
         args = ("--work", work / name, "--reports", reports / name, *parallel)
         yield Check(name, f"apps/studio/tests/{name}.py", "web", args)
+    yield Check(
+        "studio_native",
+        "apps/studio/tests/native_player.py",
+        "windows",
+        ("--work", work / "studio_native", "--reports", reports / "studio_native", *parallel),
+    )
     yield Check(
         "templates",
         "tests/cli/integration.py",
@@ -314,6 +327,9 @@ AREAS = {
     "apps/studio/frontend/motion": "motion",
     "apps/studio/frontend/resources.js": "refresh sequence controllers",
     "apps/studio/frontend/player.js": "refresh rooms",
+    "apps/studio/frontend/native-player.js": "studio_native",
+    "apps/studio/native.py": "studio_native",
+    "toolchain/sessions/player.py": "studio_native cli.live native_session",
     "apps/studio/frontend/material": "materials",
     "apps/studio/frontend/scene": "staging rooms collision",
     "apps/studio/frontend/catalog.js": "atelier illumination motion",
@@ -329,6 +345,8 @@ AREAS = {
     "apps/studio/composition.py": "atelier collision",
     "apps/studio/collision.py": "collision",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
+    "engine/src/playtest/session.cpp": "native_session",
+    "engine/src/platform/live.hpp": "native_session cli.live",
     "engine/src/playtest/sequence.hpp": "sequence",
     "engine/src/scene/sequence3d.cpp": "sequence",
     "toolchain/build/build.py": "sequence controllers web_bundle cli.staging",
@@ -337,14 +355,20 @@ AREAS = {
     "engine/src/playtest/motion.hpp": "motion",
     "engine/src/animation/": "motion",
     "engine/src/animation/animation3d.cpp": "animation3d",
+    "engine/src/animation/root_motion": "animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
     "engine/shaders/world.vert": "animation3d",
     "engine/tests/animation3d.hpp": "animation3d",
+    "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
+    "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
+    "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget",
+    "toolchain/assets/models.py": "cli.root_motion cli.dcc",
+    "docs/animation3d.md": "animation3d cli.root_motion",
     "tests/fixtures/media/models/quaternius.glb": "animation3d",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
     "apps/studio/tests/browser.py": "navigation locations audio_changes shortcuts regions preview",
     "toolchain/projects/": "cli.projects cli.scripts cli.workspace cli.locations templates",
-    "toolchain/assets/": "cli.art cli.ibl tutorial probes",
+    "toolchain/assets/": "cli.art cli.audit cli.ibl tutorial probes",
     "toolchain/build/": "cli.staging cli.distribution build_identity build_cache",
     "toolchain/sessions/": "cli.sessions cli.live cli.live_status cli.budget cli.capture_guard",
     "toolchain/inspection/": "cli.compare cli.paired_reports cli.feedback cli.intervals cli.timing cli.motion trace_coverage",

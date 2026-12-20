@@ -31,6 +31,13 @@ def register(command):
             p.add_argument("--session", required=True)
             p.add_argument("--copy", help="Require the expected project copy")
         if action == "open":
+            p.add_argument(
+                "--target",
+                choices=("windows", "web"),
+                default="web",
+                help="Run an independent native Windows player or the embedded Web player",
+            )
+            p.add_argument("--hidden", action="store_true", help="Keep the Windows player hidden during automation")
             p.add_argument("-j", "--jobs", type=int)
             p.add_argument("--build-dir")
             p.add_argument("--no-build", action="store_true")

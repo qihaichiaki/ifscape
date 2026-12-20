@@ -96,12 +96,14 @@ class Rig:
         return np.ndarray((rows.count, width), dtype="<f4", buffer=rows.data, offset=rows.offset,
                           strides=(rows.stride, 4)).astype(np.float64)
 
-    def sample(self, name, times):
+    def sample(self, name, times, *, transform_nodes=None):
         self.length(name)
         clip = self.clips[name]
         result, clocks = {}, {}
         for channel, sampler in zip(clip["channels"], self._samplers(clip)):
             node, path = channel["target"]["node"], channel["target"]["path"]
+            if transform_nodes is not None and (node not in transform_nodes or path == "weights"):
+                continue
             clock = sampler["input"]
             if clock not in clocks:
                 clocks[clock] = self._rows(clock, "SCALAR")[:, 0]

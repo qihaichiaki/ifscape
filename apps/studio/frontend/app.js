@@ -1,5 +1,6 @@
 import {$,$$,esc,icon,btn,titles,clock,api,clientId,errorLabel,clamp} from './ui.js';
 import {Player} from './player.js';
+import {NativePlayer} from './native-player.js';
 import {Preview} from './preview.js';
 import {Monitor} from './sound.js';
 import {Panels} from './panels.js';
@@ -33,10 +34,11 @@ class Workbench{
   connected=true;
   done=[];
   seen=new Set();
-  constructor(){
+  constructor(target){
     this.mix=new Monitor(this);
     this.scenes=new Scenes(this);
-    this.docks=new Docks(this);this.player=new Player(this);this.panels=new Panels(this);
+    const Host=target==='windows'?NativePlayer:Player;
+    this.docks=new Docks(this);this.player=new Host(this);this.panels=new Panels(this);
     this.review=new Review(this);
     this.preview=new Preview(this);
     this.wire(document);
@@ -53,9 +55,8 @@ class Workbench{
     this.review.compare.close(false);
     this.player.close();this.mix.close();
   }
-  async start(){
+  async start(state){
     try {
-      const state=await api('bootstrap');
       this.session=state.session;
       await this.install(state);
       if(state.launch){
@@ -88,7 +89,7 @@ class Workbench{
     this.panels.refresh(prev);
     if(changed){
       this.review.reset();
-      this.busy('载入 '+s.title+' · WebGL 2');
+      this.busy('载入 '+s.title+(this.player.native?' · Windows 原生':' · WebGL 2'));
       try{
         await this.player.load(s,'game/',prepared);
         this.busy();
@@ -97,8 +98,8 @@ class Workbench{
         if(this.player.failure||prepared)return;
         if(s.draft?.stamp===s.stamp&&s.draft.content===s.content){
           await this.review.restore(s.draft,s.interval);
-        }else if(s.trace?.recordedTicks&&s.trace.content===s.content){
-          this.player.replay(s.trace);
+        }else if(!this.player.attached&&s.trace?.recordedTicks&&s.trace.content===s.content){
+          await this.player.replay(s.trace);
           this.player.release();
           this.log('已从开局恢复到累计第 '+this.player.ticks+' 步。');
         }
@@ -107,7 +108,7 @@ class Workbench{
       const opened=prev.sceneEpoch!==s.sceneEpoch;
       if(prev.content!==s.content||opened){
         if(this.review.active){this.review.reset();this.toast('工程已修改。请用新内容重播再标注。');}
-        this.player.setDocument(s,opened);
+        await this.player.setDocument(s,opened);
         this.scenes.header();
       }
       if(prev.scene!==s.scene||JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool)this.player.paint();
@@ -150,7 +151,7 @@ class Workbench{
     try{
       if(this.player.failure)payload.previewError={content:this.state.content,message:this.player.failure};
       else if(this.player.last&&this.player.copy===this.state.copy){
-        if(routeOnly||this.fresh||this.player.playing||this.player.traceDirty){
+        if(routeOnly||this.fresh||this.player.playing&&!this.player.native||this.player.traceDirty){
           const sample=this.player.needsSnapshot;
           payload.runtime=this.player.current();
           if(sample)this.panels.time(payload.runtime);
@@ -187,7 +188,10 @@ class Workbench{
   }
   operate(op,args={}){
     if(op==='resources.reload')return reloadResources(this,args);
-    if(op==='preview.limit')return this.preview.limit(args.limit);
+    if(op==='preview.limit'){
+      if(this.player.native)throw Error('原生玩家在独立窗口运行，工作台的预览帧率仅用于 Web。');
+      return this.preview.limit(args.limit);
+    }
     if(this.player.failure){
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
     }
@@ -265,9 +269,14 @@ class Workbench{
   }
   showTime(r){
     this.preview.refresh();
+    if(this.player.native){
+      $('#gameLabel').textContent=this.player.playing?'独立窗口试玩中 · F8 暂停并取回画面':
+        this.player.stopped?'Windows · 已停止':'Windows · 原生画面';
+    }
     if(this.review?.active)r={...r,playing:this.review.playing};
     $('#currentTicks').textContent=clock(r.ticks)+'  ·  第 '+r.frame+' 帧';
-    $('#connection').textContent=!this.connected?'连接已断开':r.playing?'运行中':r.ticks?'已暂停':'就绪';
+    $('#connection').textContent=!this.connected?'连接已断开':(this.player.native?'Windows · ':'')+
+      (r.playing?'运行中':this.player.stopped?'已停止':r.ticks?'已暂停':'就绪');
     $('#studio').classList.toggle('playing',r.playing);
     $('#studio').classList.toggle('paused',!r.playing&&r.ticks>0);
   }
@@ -662,5 +671,12 @@ class Workbench{
     });
   }
 }
-const app=new Workbench();
-app.start();
+try{
+  const initial=await api('bootstrap');
+  const app=new Workbench(initial.target);
+  app.start(initial);
+}catch(error){
+  const message=document.createElement('p');
+  message.textContent='无法载入工程 · '+errorLabel(error);
+  document.body.replaceChildren(message);
+}

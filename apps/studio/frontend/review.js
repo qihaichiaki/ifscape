@@ -54,22 +54,22 @@ export class Review{
     if(this.compare.takeover)return this.compare.control(op,args);
     if(this.meta&&['event','choose','mark','unmark','feedback.save'].includes(op))
       throw failure('read_only','原件只读。接管试玩后可标注新意见。');
-    if(op==='freeze')this.freeze();
+    if(op==='freeze')await this.freeze();
     else if(op==='feedback.open')await this.open(args.ref);
     else {
       if(!this.active)throw failure('no_interval','请先按 F8 暂停回看。');
       if(op==='interval')this.range(args);
-      else if(op==='seek')this.seek(args.tick);
-      else if(op==='mark')this.mark(args);
+      else if(op==='seek')await this.seek(args.tick);
+      else if(op==='mark')await this.mark(args);
       else if(op==='event')this.event(args);
       else if(op==='choose')this.choose(args.index,args.id);
       else if(op==='unmark')this.remove(args.index);
       else if(op==='feedback.save')return await this.save(args.note??this.note);
       else if(op==='play'){this.options(args);this.play();}
       else if(op==='pause')this.pause();
-      else if(op==='step'){this.pause();this.seek(this.p.ticks+(args.frames??1));}
-      else if(op==='stop'){this.pause();this.seek(this.iv.start);}
-      else if(op==='resume')this.resume();
+      else if(op==='step'){this.pause();await this.seek(this.p.ticks+(args.frames??1));}
+      else if(op==='stop'){this.pause();await this.seek(this.iv.start);}
+      else if(op==='resume')await this.resume();
       else throw failure('review_active','先接管或结束回看，再输入新的操作。');
     }
     return this.summary();
@@ -109,7 +109,7 @@ export class Review{
     }else this.begin(draft.clip,draft.original);
     this.iv=draft.iv;this.note=draft.note;this.views=draft.views;this.receipt=draft.receipt;
     this.speed=summary?.speed||1;this.loop=!!summary?.loop;
-    this.seek(summary?.compare?.returnTick??summary?.tick??this.iv.focus,true);this.panel();
+    await this.seek(summary?.compare?.returnTick??summary?.tick??this.iv.focus,true);this.panel();
     if(draft.compare&&draft.compare.revision===this.packet?.revision?.id){
       try{
         const cursor=summary?.compare?.returnTick??summary?.tick??this.iv.focus;
@@ -131,11 +131,11 @@ export class Review{
     this.active=true;this.verified=false;
     this.iv={start:Math.max(0,this.limit()-300),end:this.limit(),focus:this.limit(),events:[],markers:[]};
   }
-  freeze(dock=true){
+  async freeze(dock=true,held=false){
     this.p.observer.exitFlight();
     if(!this.p.last)throw Error('等待玩家载入。');
     if(!this.active){
-      this.p.operate('pause');
+      if(!held)await this.p.operate('pause');
       const clip=this.p.trace();
       this.begin(clip,{snapshot:clean(this.p.last),generation:this.p.last.generation});
       this.panel();
@@ -196,6 +196,12 @@ export class Review{
     if(this.compare.takeover)throw Error('返回意见后可以拖动游标。');
     if(!auto)this.app.preview.reset();
     const p=this.p,t=performance.now(),from=p.displayed;
+    if(p.native)return p.jump(this.clip,tick).then(()=>{
+      if(!this.active||p.ticks!==tick)return;
+      if(!auto)this.ms=performance.now()-t;
+      this.app.frame(p.current(),true);this.annotations.render();
+      sample(auto?'single.step':'seek',t,{from,tick,mode:'native',force});
+    });
     p.jump(this.clip,tick,force,draw);
     this.compare.seek(tick,force,draw);
     if(this.playing)this.compare.listen();
@@ -238,11 +244,12 @@ export class Review{
     for(const item of $$('[data-mark]',this.root))item.classList.toggle('on',tool===item.dataset.mark);
     for(const node of $$('.view'))node.classList.toggle('annotating',!!tool);
   }
-  mark(args){
+  async mark(args){
     if(this.iv.markers.length>=56)throw Error('此区间已达到 56 个标注的上限。');
     this.pause();
-    if(args.tick!==undefined)this.seek(args.tick);
-    const m=this.annotations.make(args),iv=this.iv;
+    if(args.tick!==undefined)await this.seek(args.tick);
+    const iv=this.iv,m=await this.annotations.make(args);
+    if(!this.active||iv!==this.iv||m.tick!==this.p.ticks)throw Error('标注时刻已变化，请重新取样。');
     iv.start=Math.min(iv.start,m.tick);iv.end=Math.max(iv.end,m.tick);iv.markers.push(m);
     this.setTool('');this.changed();
   }
@@ -273,7 +280,7 @@ export class Review{
     this.pause();this.setTool('');
     const m=this.iv.markers[index],view=this.views[m.view];
     if(this.compare.active&&view.origin==='scene')this.compare.close();
-    this.seek(m.tick);
+    await this.seek(m.tick);
     if(this.p.last.scene!==view.scene||!await this.app.scenes.ready(view.scene))
       throw failure('anchor_mismatch','标注与当前场景不匹配。');
     const mode=this.app.state.view.mode==='split'?'split':view.origin;
@@ -285,11 +292,15 @@ export class Review{
     if(id)await this.app.op('select',{id});
     this.annotations.render();
   }
-  resume(){
+  async resume(){
     if(this.compare.active)return this.compare.take('original');
     this.pause();
     const p=this.p;
     this.reset();
+    if(p.native){
+      if(this.app.state.view.mode==='scene')await this.app.op('view',{mode:'game'});
+      return p.operate('play',{releaseInput:true});
+    }
     // Cut the recording at this instant and explicitly release historical
     // holds before handing the controls back to a person.
     p.pending.push({op:'clear'});p.step(0);
@@ -311,12 +322,13 @@ export class Review{
     this.note=note;this.dirty=true;
     this.app.busy('核对录制和关键帧…');
     try{
-      const {report,checkpoints}=rebuild(this.p,this.clip,instants(this.iv));
+      const {report,checkpoints}=await rebuild(this.p,this.clip,instants(this.iv));
       const snapshot=clean(report.final);
       if(!same(snapshot,this.original.snapshot)||report.sessionTicks.length!==this.original.generation)
         throw failure('state_drift','重播未回到录制现场。原输入和标注仍保留，请检查是否换过内容。');
+      if(this.p.native)await this.seek(this.limit(),true);
       const screenshot=this.p.canvas.toDataURL('image/png');
-      this.seek(this.iv.focus,true);
+      await this.seek(this.iv.focus,true);
       const views=this.views.slice();
       if(!views.some(v=>v.origin==='game'&&v.tick===this.iv.focus))views.push(this.annotations.capture('game'));
       const payload={stamp:state.stamp,content:state.content,note,screenshot,recording:this.clip,
@@ -331,7 +343,7 @@ export class Review{
       return this.receipt;
     }finally{
       this.app.busy();
-      this.seek(cursor,true);
+      await this.seek(cursor,true);
     }
   }
   async open(ref,dock=true){
@@ -340,20 +352,20 @@ export class Review{
     const packet=data.record,iv=packet.interval;
     if(data.blocked){this.evidence(packet,data.blocked);throw failure(data.blocked.code,data.blocked.message);}
     this.compare.close();
-    this.p.operate('pause');
+    await this.p.operate('pause');
     const old=this.p.trace();
     const clip={...packet.recording,content:this.app.state.content};
     let result;
-    try{result=rebuild(this.p,clip,iv?instants(iv):[]);}
+    try{result=await rebuild(this.p,clip,iv?instants(iv):[]);}
     catch(err){
-      this.p.replay(old,true);
+      await this.p.replay(old,true);
       this.evidence(packet,{code:err.info?.code||'replay_failed',message:err.message});
       throw err;
     }
     const {report,checkpoints,ms}=result;
     const changed=checkpoints.find((v,i)=>!same(v,iv.checkpoints[i]));
     if(!same(clean(report.final),packet.snapshot)||!same(report.sessionTicks,packet.history.map(s=>s.ticks))||changed){
-      this.p.replay(old,true);
+      await this.p.replay(old,true);
       const err={code:'state_drift',message:changed?'累计第 '+changed.tick+' 步的状态不一致。':'重播与原始现场不一致。'};
       this.evidence(packet,err);throw failure(err.code,err.message);
     }
@@ -381,7 +393,7 @@ export class Review{
             ...(s.kind==='region'?{region:{layer:s.layer,order:s.order}}:{})},uncertain:'legacy'});
       }
     }
-    this.seek(this.iv.focus,true);this.panel();
+    await this.seek(this.iv.focus,true);this.panel();
     if(dock){
       await this.app.scenes.ready();
       this.app.docks.show('timeline','feedback');
@@ -462,13 +474,13 @@ export class Review{
     if(this.compare.takeover)return this.compare.control(name,{});
     if(this.meta&&['event','remove','removeEvent','marker'].includes(name))throw Error('当前为只读复验。');
     if(!this.active&&name==='toggle')return this.app.action(this.p.playing?'pause':'play');
-    if(!this.active)this.freeze(name!=='next'&&name!=='back');
+    if(!this.active)await this.freeze(name!=='next'&&name!=='back');
     const iv=this.iv,t=this.p.ticks;
     if(name==='toggle'){if(this.playing)this.pause();else this.play();return;}
     if(name==='fit'){this.strip.zoom=!this.strip.zoom;this.changed(false,false);return;}
     if(name==='loop'){this.loop=!this.loop;this.changed(false,false);return;}
     if(name==='save'){await this.save(this.note);return;}
-    if(name==='resume'){this.resume();return;}
+    if(name==='resume'){await this.resume();return;}
     this.pause();
     if(name==='next'||name==='back')this.seek(clamp(t+(name==='next'?1:-1),0,this.limit()));
     else if(name==='in')this.range({start:t,end:Math.max(iv.end,t)});

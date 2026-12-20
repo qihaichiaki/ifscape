@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import inputs
+from . import collision_mesh, inputs
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -32,6 +32,7 @@ READS = {
     "materials",
     "lighting",
     "colliders",
+    "colliders.mesh",
     "resources.scan",
     "sequence.read",
     "input.read",
@@ -214,10 +215,11 @@ def save_preference(path, value, read, label):
 
 
 def project_host(project, args):
-    folder = project.build_dir("web", args.build_dir, True)
-    binary = build(project, "web", folder, clean=False, no_build=args.no_build, quiet=True, jobs=args.jobs, dev=True)
+    target = getattr(args, "target", "web")
+    folder = project.build_dir(target, args.build_dir, True)
+    binary = build(project, target, folder, clean=False, no_build=args.no_build, quiet=True, jobs=args.jobs, dev=True)
     versions = identify(project)
-    verify_build(project, folder, "web", versions)
+    verify_build(project, folder, target, versions)
     return binary, versions
 
 
@@ -227,6 +229,8 @@ class Session:
         self.revision = 0
         self.lock = threading.RLock()
         self.args = args
+        self.target = getattr(args, "target", "web")
+        self.native = None
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
         # or refreshing the page keeps this process and its in-flight drafts alive.
@@ -258,9 +262,13 @@ class Session:
     def load(self, project):
         document = Document(project)
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
-        self.program = resources.program(binary)
+        self.program = resources.program(binary, project.id if self.target == "windows" else None)
         self.release_resources()
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
+        if self.target == "windows":
+            from .native import NativeHost
+
+            self.native = NativeHost(self)
         self.library = SceneLibrary(self)
         self.route = self.doc.scene
         self.editor_arrival = {}
@@ -433,6 +441,7 @@ class Session:
             "session": self.id,
             "revision": self.revision,
             "version": VERSION,
+            "target": self.target,
             "stamp": self.stamp,
             "project": self.project.id,
             "title": self.project.game["title"],
@@ -512,11 +521,31 @@ class Session:
                         "request": {"v": PROTOCOL, "session": self.id, "copy": self.project.copy_id,
                                     "base": self.revision, "op": "select", "args": {"id": ""}}}
             if op == "state":
-                return self.state(bool(a.get("full")))
+                state = self.state(bool(a.get("full")))
+                if self.native and self.runtime.get("playing"):
+                    status = self.native.status()
+                    state["player"] = status
+                    if status["running"]:
+                        state.update(frame=status["frame"], ticks=status["ticks"], playing=not status["paused"])
+                        if a.get("full"):
+                            frame = self.native.inspect()
+                            state.update(
+                                runtime=frame, frame=frame["frame"], ticks=frame["ticks"], playing=frame["playing"]
+                            )
+                return state
+            if op == "player" and actor == "ui" and self.native:
+                require(
+                    a.get("content") == self.doc.content and a.get("stamp") == self.stamp,
+                    "播放器对应的草稿已更新。",
+                    "stale_revision",
+                )
+                return self.native.command(a)
             if op == "sequence.read":
                 return sequences.read(self, a)
             if op == "input.read":
                 return inputs.read(self, a)
+            if op == "colliders.mesh":
+                return collision_mesh.inspect_mesh(self, a)
             if op == "resources.scan":
                 return resources.scan(self, a)
             if op == "scenes":
@@ -590,7 +619,7 @@ class Session:
             if op == "inspect":
                 return {
                     "revision": self.revision,
-                    "runtime": self.runtime,
+                    "runtime": self.native.inspect() if self.native and self.runtime.get("playing") else self.runtime,
                     "trace": self.trace,
                     "previewError": self.preview_error,
                 }
@@ -887,6 +916,9 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        if self.native:
+            self.native.close()
+            self.native = None
         if self.pending_resources:
             self.pending_resources.work.cleanup()
             self.pending_resources = None

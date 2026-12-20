@@ -10,7 +10,11 @@ export const failure=(code,message)=>Object.assign(Error(message),{info:{code}})
 export function rebuild(player,clip,times){
   const t=performance.now();
   const script={scene:clip.scene,seed:clip.seed,arrival:clip.arrival,steps:sampled(clip.steps,times),trackSessions:true,trackAudio:true};
+  if(player.native)return player.call('rebuild',{script}).then(report=>verified(report,t));
   const report=player.api.control({op:'replayTo',script});
+  return verified(report,t);
+}
+function verified(report,t){
   if(!report.ok)throw failure('replay_failed',report.errors?.join(' ')||'重播失败。');
   if(report.audioOverflow)throw failure('missing_audio','声音事件超过上限，无法核对。');
   const base=report.final.generation-report.sessionTicks.length;

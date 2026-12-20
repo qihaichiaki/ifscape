@@ -28,6 +28,11 @@
 .body-setting>span{width:65px}
 .body-shape .body-setting>span{width:34px}
 .body-shape .body-setting{flex:1}
+.body-desk select[data-field=model],#bodyMaterial{width:100%;max-width:100%;text-overflow:ellipsis}
+#bodyMeshInfo{margin:6px 0 0;font:11px/1.5 var(--mono)}
+#bodyMeshInfo:not(.error){color:var(--mint)}
+#bodyMaterial{margin-top:8px}
+#bodyFace{margin:7px 0;padding:6px 8px;background:#171b21;color:#c4d4ea;border-radius:4px;font:11px/1.6 var(--mono)}
 .body-flags{margin:10px 0;gap:12px}
 .body-flag{display:flex;align-items:center;gap:5px}
 .body-flag:has(:checked){color:var(--gold)}

@@ -1,12 +1,14 @@
 """Fit a gate, place invisible triggers and check real contacts in a running WebGL game."""
 
 import argparse
+import base64
 from pathlib import Path
 
 from browser import ROOT, browser, page_for, require, server, shot, write_json
 from editing import command, drag, inspect, point, press, save, same
 from fixtures import build_web
 from apps.studio.examples import copy_game
+from apps.studio.tests.collision_fixture import ramp
 from toolchain.projects.project import read_object
 
 SCRIPT = """
@@ -19,6 +21,8 @@ return {
         c.state.distance = door and door.distance or -1
         local zones = c.overlap3D({center={1.65,1,0},radius=.1},{mode="sensors",mask=4})
         c.state.trigger = zones[1] and zones[1].id or "-"
+        local surface = c.raycast({.6,10,0}, {0,-1,0}, 20, "", 128)
+        c.state.surface = surface and {id=surface.id, material=surface.material, y=surface.point[2]} or false
     end
 }
 """
@@ -34,6 +38,7 @@ def fixture(work):
     mesh.box((0, 0.75, 0), (0.6, 1.5, 0.6), "5e7585")
     mesh.box((0, 1.6, 0), (0.52, 0.2, 0.52), "ffca83")
     (game.path / model).write_bytes(BinaryScene(mesh).bytes())
+    ramp(game.path / "assets")
     scene = read_object(game.path / game.game["scene"])
     scene["camera3d"] = {"eye": [4.8, 3.8, 8.4], "target": [0, 1.2, 0], "fov": 41}
     scene["environment"].update(sky="#567caa", horizon="#fdcead", shadows=True, shadowSoftness=0.4)
@@ -86,9 +91,94 @@ def fixture(work):
     return game
 
 
+def mesh_edit(page, run, game, reports):
+    source = game.path / game.game["scene"]
+    original = source.read_bytes()
+    view = inspect(run)["view"]
+    direct = run.op("colliders.mesh", {"model": "assets/beacon.glb", "limit": 2, "sample": True})
+    require(direct["total"] == 24 and [r["face"] for r in direct["triangles"]] == [0, 23], "Wrong GLB sample")
+    # No visual model and no warmed UI cache: an immediate capture waits
+    # for the proxy, including when the body is a surface trigger.
+    command(page, run, "view", {"mode": "game", "colliders": False})
+    plan = run.op("colliders", {"ids": ["zone"], "fit": "mesh", "set": {"model": "assets/road.gltf"}})
+    command(page, run, "edit", {"changes": plan["changes"]})
+    layer = run.op("capture", {"view": "collision"})["result"]
+    require(layer["meshes"][0]["id"] == "zone" and layer["meshes"][0]["shown"] == 4, layer["meshes"])
+    command(page, run, "undo")
+    # Changing a dynamic primitive to a mesh must explain the missing
+    # source and prevent Apply. Switching back restores dynamic motion.
+    command(page, run, "select", {"id": "weight"})
+    press(page, "collision")
+    page.select_option('[data-field="shape"]', "mesh")
+    page.wait_for_function("()=>document.querySelector('.lighting-notice').textContent.includes('请选择有效')")
+    require(page.is_disabled("#lightApply"), "A builtin sphere was accepted as a collision mesh")
+    page.select_option('[data-field="model"]', "assets/road.gltf")
+    page.wait_for_selector("#lightApply:enabled")
+    page.select_option('[data-field="shape"]', "sphere")
+    page.click('[data-light-tab="motion"]')
+    require(page.input_value('[data-field="type"]') == "dynamic", "A trial permanently changed the motion type")
+    press(page, "dismiss")
+    page.wait_for_selector("#modal", state="hidden")
+    # X is reflected both in the nested glTF node and on this root.
+    # Non-uniform Y changes the true pitch to atan(3/4).
+    command(page, run, "select", {"id": "beacon"})
+    command(page, run, "edit", {"path": "/entities/beacon/scale", "value": [-0.5, 1.5, 0.5]})
+    press(page, "collision")
+    page.select_option('[data-field="shape"]', "mesh")
+    page.wait_for_function("()=>document.querySelector('#bodyMeshInfo').textContent.includes('24 个源面')")
+    require(not page.locator('[data-field="size"]').count(), "Primitive sizes were offered for a mesh")
+    require(page.input_value('[data-field="localOffset"][data-axis="1"]') == "0", "Box pivot displaced the mesh")
+    page.select_option('[data-field="model"]', "assets/road.gltf")
+    page.wait_for_function("()=>document.querySelector('#bodyMeshInfo').textContent.includes('青铜')")
+    page.fill('[data-field="localOffset"][data-axis="0"]', "1")
+    page.click('[data-light-tab="filter"]')
+    page.fill('[data-field="category"]', "128")
+    page.click('[data-light-tab="motion"]')
+    require(not page.locator('[data-field="type"]').count(), "Dynamic mesh setting was available")
+    page.click('[data-light-tab="shape"]')
+    page.click("#bodySolo")
+    page.click('[data-axis-view="top"]')
+    page.select_option("#bodyMaterial", label="青铜")
+    page.wait_for_selector("#lightApply:enabled")
+    area = page.locator("#lightFrame").bounding_box()
+    page.mouse.move(area["x"] + area["width"] * 0.68, area["y"] + area["height"] * 0.5)
+    page.wait_for_function("()=>document.querySelector('#bodyFace').textContent.includes('青铜 · 坡度 36.9° · 朝上')")
+    shot(page, reports / "mesh-slope.png")
+    page.click("#lightApply")
+    page.wait_for_selector("#modal", state="hidden")
+    command(page, run, "drive", {"steps": [{"op": "advance", "frames": 1}]})
+    runtime = inspect(run)["runtime"]
+    actual = runtime["state"]["surface"]
+    require(actual["id"] == "beacon" and actual["material"] == "青铜" and abs(actual["y"] - 1.5) < 1e-5, actual)
+    stats = runtime["resources"]["collision"]["models"]["assets/road.gltf"]
+    require(stats["triangles"] == 4 and stats["vertices"] == 6, stats)
+    camera = {"eye": [0.6, 8, 0], "target": [0.6, 1.5, 0], "up": [0, 0, -1], "ortho": True, "height": 6}
+    command(page, run, "view", {"mode": "scene", "camera": camera, "colliders": True})
+    layer = run.op("capture", {"view": "collision"})["result"]
+    mesh = next(m for m in layer["meshes"] if m["id"] == "beacon")
+    require(mesh["mode"] == "faces" and mesh["shown"] == 4, mesh)
+    (reports / "mesh-layer.png").write_bytes(base64.b64decode(layer["png"].split(",")[1], validate=True))
+    pixel = [game.game["width"] // 2, game.game["height"] // 2]
+    picked = run.op("pick", {"view": "collision", "point": pixel})["result"]
+    require(picked["id"] == "beacon" and picked["sourceFace"] in (2, 3) and picked["material"] == "青铜", picked)
+    require(abs(picked["normal"][1] - 0.8) < 1e-5 and abs(picked["slope"] - 36.8699) < 1e-4, picked)
+    command(page, run, "stop")
+    command(page, run, "view", view)
+    press(page, "collision")
+    page.select_option('[data-field="shape"]', "box")
+    page.click("#lightApply")
+    page.wait_for_selector("#modal", state="hidden")
+    row = inspect(run)["document"]["values"]["entities"]["beacon"]
+    require("model" not in row["body3d"] and row["mesh"]["model"] == "assets/beacon.glb", "Proxy leaked into box")
+    for _ in range(3):
+        command(page, run, "undo")
+    require(not inspect(run)["dirty"] and source.read_bytes() == original, "Mesh edit survived undo")
+
+
 def exercise(page, run, game, reports):
     source = game.path / game.game["scene"]
     original = source.read_bytes()
+    mesh_edit(page, run, game, reports)
 
     def close():
         press(page, "dismiss")

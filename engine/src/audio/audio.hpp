@@ -46,6 +46,12 @@ public:
     void stopMusic(float fadeSeconds) override;
     void volume(float master) override;
     bool activate(bool silentMonitor=false,Output prepared={});
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+    void leaveMonitor() {
+        const std::lock_guard guard(lock_);
+        silentMonitor_ = false;
+    }
+#endif
     void transferDevice(Sound& previous);
     static size_t liveDecodedBytes();
     size_t clipCount() const { return clips_.size(); }

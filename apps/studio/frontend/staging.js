@@ -1,6 +1,7 @@
 // All group edits go back to the root instances in the source document.
 // A child of another selected instance already inherits that transform.
 import {ptr} from './ui.js';
+import {meshModel,meshCorners} from './collision-mesh.js';
 import {add,sub,mul,unit,dot,cross,len,pose,world,boxCorners,midpoint,round,
         inverseVec,rotate,angles,mm,transpose,bodyFrame,bodyExtent} from './geometry.js';
 
@@ -28,6 +29,10 @@ export function bounds(scene,entities,ids,preview=null){
       include(add(tr.origin,extent));include(sub(tr.origin,extent));
     }else if(box){
       for(const p of boxCorners(box))include(world(tr,p));
+    }else if(e.body3d?.shape==='mesh'){
+      const envelope=scene.meshWires.source(meshModel(e))?.box;
+      for(const p of meshCorners(e,envelope,tr))include(p);
+      approximate||=!envelope;
     }else if(e.body3d){
       const body=bodyFrame(e,tr),extent=bodyExtent(e.body3d,body.axes);
       include(add(body.origin,extent));include(sub(body.origin,extent));
