@@ -1,0 +1,96 @@
+"""An adapter chooses programs locally. Optional commands require player support."""
+
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from apps.studio.hosts import for_target
+from apps.studio.native import NativeHost
+from apps.studio.tests.environment import studio_home
+from toolchain.projects.project import Problem
+from toolchain.sessions.player import WindowsPlayer
+
+
+SESSION = {
+    "protocol": "ifscape.session",
+    "version": 1,
+    "capture": "png",
+    "actions": ["describe", "status", "hold", "seek", "resume", "observe"],
+    "observe": ["gameOnly", "point"],
+    "ownerPreview": [],
+}
+
+
+class ProcessAdapter(unittest.TestCase):
+    def setUp(self):
+        home = studio_home(self)
+        self.project = SimpleNamespace(id="bridge")
+        self.player = WindowsPlayer(home / "mail", 1, Mock())
+        self.player.ready = Mock()
+        self.player.close = Mock()
+        self.player.request = Mock(return_value={"ok": True, "host": SESSION})
+        self.driver = Mock()
+        self.driver.launch.return_value = self.player
+        self.host = NativeHost(SimpleNamespace(project=self.project), self.driver)
+        self.host.binary = home / "bin"
+        self.host.binary.mkdir()
+
+    def test_local_program_selection(self):
+        win = for_target("windows")
+        web = for_target("web")
+        self.assertEqual(win.programs(self.project), ("bridge.exe",))
+        self.assertEqual(web.programs(self.project), ("game.js", "game.wasm"))
+        self.assertNotIn("compare", win.describe()["features"])
+        self.assertIn("compare", web.describe()["features"])
+        with self.assertRaises(Problem):
+            for_target("../player.exe")
+
+    def test_png_only_host_avoids_unsupported_calls(self):
+        player = self.host.launch()
+        self.assertIs(player, self.player)
+        self.assertEqual(self.driver.launch.call_args.args[:2], (self.host.binary, self.project))
+        player.request.assert_called_once_with({"op": "session", "action": "describe", "versions": [1]})
+        self.assertFalse(player.supports_preview("remount"))
+        self.host.player = player
+        self.host.held = True
+        self.host.content = "draft"
+        player.running = Mock(return_value=True)
+        self.assertFalse(self.host.can_remount(self.host.s, None))
+        player.request = Mock(return_value={"ok": True, "image": "png"})
+        with patch("toolchain.sessions.player.mmap.mmap", side_effect=AssertionError("unexpected mapping")):
+            self.assertEqual(player.preview("observe", (1280, 720), query={})["image"], "png")
+        player.request.assert_called_once_with({"op": "session", "action": "observe", "query": {}})
+        self.host.validate = Mock(return_value={"steps": []})
+        self.driver.replay.return_value = {"ok": True, "final": {"frame": 0}}
+        self.assertEqual(self.host.rebuild({})["final"], {"frame": 0})
+        self.driver.replay.assert_called_once()
+
+    def test_legacy_discovery_falls_back_without_claiming_new_features(self):
+        self.player.request.return_value = {"ok": False, "errors": ["unknown session action"]}
+        player = self.host.launch()
+        self.assertTrue(player.descriptor["legacy"])
+        self.assertFalse(player.supports_preview("rgba8"))
+
+    def test_incompatible_players_are_closed_before_first_mount(self):
+        for overrides in (
+            {"version": True},
+            {"version": 2},
+            {"protocol": "other"},
+            {"actions": ["seek"]},
+            {"observe": []},
+            {"ownerPreview": True},
+        ):
+            with self.subTest(overrides=overrides):
+                self.player.request.return_value = {"ok": True, "host": {**SESSION, **overrides}}
+                self.player.close.reset_mock()
+                with self.assertRaises(Problem) as caught:
+                    self.host.launch()
+                self.assertEqual(caught.exception.code, "unsupported_host")
+                self.player.close.assert_called_once()
+
+    def test_revealing_player_revokes_owner_preview(self):
+        self.player.request.return_value = {"ok": True, "host": {**SESSION, "ownerPreview": ["rgba8", "remount"]}}
+        self.assertTrue(self.player.supports_preview("remount"))
+        self.player.request.return_value = {"ok": True}
+        self.player.session("resume", show=True)
+        self.assertFalse(self.player.supports_preview("remount"))

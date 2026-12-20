@@ -69,6 +69,7 @@ class WindowsPlayer:
         self.folder = folder
         self.pid = pid
         self._process = process
+        self.descriptor = None
 
     @classmethod
     def launch(
@@ -124,12 +125,47 @@ class WindowsPlayer:
         return result
 
     def session(self, action, **params):
-        return self.request({"op": "session", "action": action, **params})
+        reply = self.request({"op": "session", "action": action, **params})
+        if action == "resume" and params.get("show") and reply.get("ok") and self.descriptor:
+            self.descriptor = {**self.descriptor, "ownerPreview": []}
+        return reply
+
+    def negotiate(self):
+        """Discover the dev player's controls without holding it or changing its input."""
+        self.descriptor = None
+        reply = self.session("describe", versions=[1])
+        if not reply.get("ok") and reply.get("errors") == ["unknown session action"]:
+            # Earlier players have no discovery. Use only established controls
+            # and PNG, never an optional operation with side effects.
+            self.descriptor = {"legacy": True, "ownerPreview": [], "capture": "png"}
+            return self.descriptor
+        host = reply.get("host")
+        valid = (
+            reply.get("ok") is True
+            and isinstance(host, dict)
+            and host.get("protocol") == "ifscape.session"
+            and type(host.get("version")) is int
+            and host["version"] == 1
+            and host.get("capture") == "png"
+            and all(
+                isinstance(host.get(field), list) and all(isinstance(v, str) for v in host[field])
+                for field in ("actions", "observe", "ownerPreview")
+            )
+        )
+        if not valid:
+            raise Problem(
+                "unsupported_host", "The player did not accept session protocol 1.", errors=reply.get("errors", [])
+            )
+        self.descriptor = host
+        return host
+
+    def supports_preview(self, feature):
+        return self._process is not None and feature in (self.descriptor or self.negotiate())["ownerPreview"]
 
     def preview(self, action, size, **params):
         """Offer one private RGBA8 frame. Older hosts still return a PNG."""
         w, h = size
-        if self._process is None or not (0 < w <= 4096 and 0 < h <= 4096):
+        if not (0 < w <= 4096 and 0 < h <= 4096) or not self.supports_preview("rgba8"):
             return self.session(action, **params)
         key = uuid.uuid4().hex
         name = f"Local\\Ifscape.Studio.Frame.{self.pid}.{key}"

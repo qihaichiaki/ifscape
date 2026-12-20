@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from apps.studio.session import Session
 from apps.studio.native import NativeHost
+from apps.studio.hosts import WindowsProcess
 from apps.studio.service import FIRST_PAGE_SECONDS, StudioServer
 from apps.studio.tests.environment import studio_home, template
 from toolchain.workspace import locations
@@ -110,7 +111,7 @@ class Remount(unittest.TestCase):
         self.preview = {"game.json": b"new game", "scene.json": b"new scene"}
         doc = SimpleNamespace(content="new", scene="scene.json", preview=lambda: self.preview)
         session = SimpleNamespace(doc=doc, project=project, editor_arrival={}, versions={"resources": {}})
-        host = self.host = NativeHost(session)
+        host = self.host = NativeHost(session, WindowsProcess)
         host.prepare = mock.Mock()
         host.data = home
         host.content = "old"
