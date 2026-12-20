@@ -36,6 +36,24 @@ void footing3DTests() {
     solve(boot, rise);
     check(near(target(), boot.joint + Vec3(0, ground, 0)), "swing clearance fades out at contact");
 
+    f = boot;
+    f.heel.y = .045f;
+    const auto tread = [](Vec2 p) -> std::optional<float> { return p.y < -.015f ? 0.f : -.18f; };
+    solve(f, tread);
+    check(fit.constraints.empty(), "a lifted heel keeps its authored pose without an explicit plant");
+    f.plant = 1;
+    solve(f, tread);
+    const float rimHeight = f.heel.y * (1 - (-.015f - f.heel.z) / (f.ball.z - f.heel.z));
+    const float gap = target().y - f.joint.y + rimHeight;
+    check(gap >= -.0001f && gap < .002f, "bearing heel touches the upper tread with the toe over the edge");
+    solve(f, [](Vec2 p) -> std::optional<float> {
+        if (p.y > -.05f && p.y < .08f)
+            return {};
+        return p.y < -.015f ? 0.f : -.18f;
+    });
+    check(fit.constraints.empty(), "missing ground under the rim keeps the whole-sole bound");
+    fit.locks.clear();
+
     Mat4 m(1);
     m[0]={0,0,-2,0}; m[1]={0,2,0,0}; m[2]={2,0,0,0}; m[3]={3,1,-4,1};
     f=boot;
