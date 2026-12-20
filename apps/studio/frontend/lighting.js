@@ -4,6 +4,7 @@ import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {Guides} from './guides.js';
 import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
+import {Irradiance,fieldRows,validateField} from './irradiance.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -83,7 +84,7 @@ export class Lighting extends Trial{
   beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map,look}={}){
+  constructor(app,{tab,map,look,irradiance}={}){
     super(app);
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
@@ -91,6 +92,8 @@ export class Lighting extends Trial{
     this.values=structuredClone(this.original);
     if(map)this.values.environment.ibl=map;
     if(look)this.values.environment.look=look;
+    if(irradiance)this.values.environment.irradiance=irradiance;
+    this.openField=!!irradiance||(!map&&!environment.ibl&&!!environment.irradiance);
     this.canFrame=!!(entity&&this.live.entities[this.id]);
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
@@ -102,11 +105,15 @@ export class Lighting extends Trial{
   reset(){
     this.values=structuredClone(this.original);
     this.sun=this.startSun;
+    if(this.field)this.field.saved=null;
     this.optics.reset();
   }
   bindFields(){
     this.optics=new Optics(this);
-    if(this.writeCamera)this.grade=new Grading(this);
+    if(this.writeCamera){
+      this.grade=new Grading(this);
+      this.field=new Irradiance(this,this.openField);
+    }
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -140,7 +147,8 @@ export class Lighting extends Trial{
   }
   fields(tab){
     this.tab=tab;
-    const [,,section,rows]=this.tabs.find(([id])=>id===tab);
+    const [,,section,entries]=this.tabs.find(([id])=>id===tab);
+    const rows=this.field?.active?fieldRows:entries;
     this.section=section;
     const set=this.values[section];
     for(const button of $$('[data-light-tab]')){
@@ -176,7 +184,8 @@ export class Lighting extends Trial{
         '<button id="spotPreset">转为聚光灯</button></p>';
       else html+='<p class="hint">盒投影适合室内。实体原点是采集中心，尺寸随实体缩放。</p>';
     }
-    if(tab==='ibl')html+=[...this.files.values()].some(f=>f.probe)?
+    if(tab==='ibl'&&this.field)html+=this.field.tabs();
+    if(tab==='ibl'&&!this.field?.active)html+=[...this.files.values()].some(f=>f.probe)?
       '<p class="hint">光照图替代半球环境光。背景混合为 0 时，光照依旧生效。</p>':
       '<p class="hint">将烘焙好的 .ibl 光照图放入工程 assets 目录，即可试用全景照明。</p>';
     this.panel.innerHTML=html+rows.map(row=>{
@@ -186,11 +195,12 @@ export class Lighting extends Trial{
       let input;
       if(key==='samples')input=`<select ${target}><option value="1">关闭</option>
         <option value="2">2× MSAA</option><option value="4">4× MSAA</option></select>`;
-      else if(['ibl','map','cookie','look'].includes(key)){
+      else if(['ibl','map','cookie','look','irradiance'].includes(key)){
         const image=key==='cookie';
-        const options=[...this.files.values()].filter(f=>key==='look'?f.look:image?
+        const asset=key==='look'||key==='irradiance';
+        const options=[...this.files.values()].filter(f=>asset?f[key]:image?
           f.path.startsWith('assets/')&&['png','jpg','jpeg'].includes(f.type):f.probe);
-        const empty=key==='map'?'':`<option value="">${key==='look'?'不使用':image?'无灯片':'半球环境光'}</option>`;
+        const empty=key==='map'?'':`<option value="">${asset?'不使用':image?'无灯片':'半球环境光'}</option>`;
         input=`<select ${target}>${empty}${options.map(f=>
           `<option value="${esc(f.path)}">${esc(f.path.slice(7))}</option>`).join('')}</select>`;
       }else if(typeof set[key]==='boolean')input=`<input type="checkbox" ${target}>`;
@@ -204,7 +214,8 @@ export class Lighting extends Trial{
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
-    this.mirror.mount(tab==='ibl'&&this.editPlane!==false);
+    this.field?.mount();
+    this.mirror.mount(tab==='ibl'&&!this.field?.active&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
   }
@@ -248,6 +259,7 @@ export class Lighting extends Trial{
     }
     const spot=$('#spotPreset',this.panel);
     this.grade?.refresh();
+    this.field?.refresh();
     if(spot)spot.hidden=this.value('cone')>=.1;
     const extent=$('#probeExtent',this.panel);
     if(extent&&this.live.entities[this.id]){
@@ -300,10 +312,10 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.grade?.reference(plan);}
+  referenceRequest(plan){return this.field?.reference(plan)??this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.grade.isolating){
+      if(this.grade.isolating||this.field.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -341,11 +353,13 @@ export class Lighting extends Trial{
     const show=this.volumeOn&&['light','probe'].includes(this.tab)&&this.live.entities[this.id]?.[this.tab];
     this.guides.canvas.hidden=!show;
     if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
+    this.field?.render(stats);
     return result;
   }
   proposal(){
     const changes=[],request=this.baseRequest(),env=this.values.environment;
     validateGrade(env);
+    validateField(env);
     request.lightingStats=['light','probe','ibl'].includes(this.tab);
     const {light,probe}=this.values;
     if(light&&(light.shadows||light.cookie)&&(light.cone<.1||light.range<.01))

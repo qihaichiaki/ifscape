@@ -5,29 +5,12 @@ from hashlib import sha256
 from pathlib import PurePosixPath
 
 from toolchain.assets.instances import HEADER, LIMIT, RECORD, compile_instances, inspect_instances
-from toolchain.build.package import sha256 as file_hash
 from toolchain.projects.project import Problem
 from toolchain.projects.validate import Check
-from toolchain.workspace.workspace import guard_project
 
+from .asset_source import mounted
 from .document import require
 from .instance_bounds import bound
-
-
-def mounted(session, name, *, limit=None):
-    expected = session.versions["resources"].get(name)
-    require(name.startswith("assets/") and expected, "请选择已加载的工程资源。", "missing_resource", file=name)
-    file = guard_project(session.project.path / name)
-    require(
-        file.is_file()
-        and file.resolve() == file
-        and (limit is None or file.stat().st_size <= limit)
-        and file_hash(file) == expected,
-        "文件已更改，请检查资源更新。",
-        "source_conflict",
-        file=name,
-    )
-    return file, expected
 
 
 def model_envelope(session, models):
