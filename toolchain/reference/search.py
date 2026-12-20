@@ -41,6 +41,7 @@ TOPICS = {
     ),
     "材质 贴图 纹理 material texture": ("scene:mesh.materials", "lua:material3D", "cli:asset swatch", "doc:materials"),
     "样球 样片 材质库 试色 swatches": ("cli:asset swatch", "doc:materials"),
+    "星仪 陈列室 玻璃 折射 焦散 optics refraction caustics": ("doc:template/optics", "doc:materials", "doc:lighting"),
     "导入过期 过期模型 团队清单 资源审计 --imports": (
         "cli:asset audit",
         "cli:package",

@@ -58,6 +58,8 @@ def preview(data, key, target):
     item = data["items"][key]
     examples = _examples(data, key, target)
     row = {"id": key, "source": item["source"], "title": _clip(item["title"], 140), "examples": len(examples)}
+    if "requirements" in item:
+        row["requirements"] = item["requirements"]
     if "signature" in item:
         row["signature"] = item["signature"]
         if item.get("optional"):

@@ -36,6 +36,10 @@ TEMPLATE_STEMS = {
     "platformer": "platform",
     "thirdperson": "courier",
     "locomotion": "mover",
+    "optics": "orrery",
+}
+TEMPLATE_REQUIREMENTS = {
+    "optics": {"platform": "windows", "windowsRenderer": "d3d12", "discreteGPU": True, "dxr": "1.1"},
 }
 TEMPLATES = (*TEMPLATE_STEMS, *BUNDLED_EXAMPLES)
 # Full inventories come from Git. Fail even before assembly if an entry
@@ -45,6 +49,10 @@ STARTER_FILES = (
     *(f"examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
     "templates/locomotion/NOTICE.txt",
     "templates/locomotion/art/SOURCE.md",
+    "templates/optics/README.md",
+    "templates/optics/PLAY.md",
+    "templates/optics/cover.png",
+    "templates/optics/art/rebuild.py",
 )
 
 

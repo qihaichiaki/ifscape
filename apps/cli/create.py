@@ -8,9 +8,12 @@ def options(command, *, hub=False):
     starters.add_argument(
         "--template",
         choices=TEMPLATES,
-        help="installed scene, gameplay starter or art study"
-        if hub
-        else "defaults to basic3d in Lua kits, 2d in source builds",
+        help=(
+            "installed scene, gameplay starter or art study"
+            if hub
+            else "defaults to basic3d in Lua kits, 2d in source builds"
+        )
+        + ". See hub templates for hardware requirements (optics requires Windows and a discrete DXR 1.1 GPU).",
     )
     starters.add_argument(
         "--from",
