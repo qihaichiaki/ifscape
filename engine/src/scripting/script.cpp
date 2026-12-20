@@ -1009,6 +1009,8 @@ struct Script::Impl {
         if (op=="overlap3D") return result(script3d::sweep(c,json(1),Vec3(0),optionalData(2),true));
         if (op=="character3D") return result(script3d::character(c,json(1),optionalData(2),optionalData(3)));
         if (op=="footing3D") return result(script3d::footing(c,str(1),json(2),optionalData(3)));
+        if (op == "footContact3D")
+            return nullable(script3d::footContact(c, str(1), json(2), optionalData(3)));
         if (op == "contactFit3D")
             return result(script3d::contactFit(c, str(1), json(2), optionalData(3)));
         if (op == "contactPair3D")
@@ -1324,7 +1326,7 @@ struct Script::Impl {
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
-                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
+                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "footContact3D","morph3D",    "animation3D",
                   "nodes3D", "nodeVisible3D", "cloth3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",

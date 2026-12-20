@@ -18,6 +18,7 @@ Json sweep(const Context&, const Json& shape, Vec3 delta, const Json& filter, bo
 Json contact(const Json& startA, const Json& endA, const Json& startB, const Json& endB);
 Json character(const Context&, const Json& state, const Json& input, const Json& tuning);
 Json footing(const Context&, const std::string& actor, const Json& feet, const Json& options);
+Json footContact(const Context&, const std::string& actor, const Json& foot, const Json& options);
 Json contactFit(const Context&, const std::string& actor, const Json& contacts, const Json& options);
 Json contactPair(const Context&, const Json& first, const Json& second, const Json& options);
 Json reaction(const Context&, const std::string& actor, const Json& chain, const Json& options);

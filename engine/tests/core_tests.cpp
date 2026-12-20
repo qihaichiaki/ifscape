@@ -520,8 +520,15 @@ return {
     local sole={hip="hip",knee="knee",ankle="boot",stride={from={-1,-1},to={-1,-2},swing=0}}
     local ground=c.footing3D("actor",{sole},{drop=0})
     assert(ground.drop==0 and #ground.constraints==1 and c.constraint3D("actor",1)==nil)
+    assert(c.footContact3D("actor",sole)==nil)
     c.constraint3D("actor",1,ground.constraints[1])
     assert(math.abs(c.socket("actor","boot").position[2]-4.08)<.0001)
+    local step=c.footContact3D("actor",sole)
+    assert(step.id=="ledge" and step.probe=="ball" and math.abs(step.gap)<.0001)
+    assert(step.normal[2]>.99 and math.abs(step.point[2]-4)<.0001 and math.abs(step.localPoint[2]-.1)<.0001)
+    assert(c.footContact3D("actor",sole,{mask=2})==nil)
+    assert(c.footContact3D("actor",{ankle="boot",ball={0,.1,0}}).probe=="heel")
+    assert(c.footContact3D("actor",{ankle="boot",ball={0,-.1,0},heel={0,.2,0}}).probe=="tip")
     c.constraint3D("actor",1,false)
     assert(ground.locks==nil)
     sole.plant=1
@@ -579,6 +586,10 @@ return {
                            "c.environment({caustics={at={1,2,3},radius=2,resolution=400}})",
                            "c.environment({caustics={at={0,0,0},radius=0}})",
                            "c.footing3D('actor',{})",
+                           "c.footContact3D('actor',{ankle='boot'},{mask=0})",
+                           "c.footContact3D('actor',{ankle='boot'},{below=-1})",
+                           "c.footContact3D('actor',{ankle='boot'},{slope=90})",
+                           "c.footContact3D('actor',{ankle='boot'},{sloep=45})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot',plant=-1}})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{locks={boot={shift={0,0}}}})",

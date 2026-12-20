@@ -221,9 +221,15 @@ def walking(project, binary, reports, incline=None, label="walking"):
     require(not slow or all(e["tick"] > 240 for e in markers), markers)
     if reverse:
         require(any(e["eventPhase"] == 0.495327 for e in markers), markers)
-    if not native:
-        require(observed["markerNear"] == len(markers) and all(e["floor"] == "ground" for e in markers), markers)
+    require(observed["markerNear"] == len(markers) and all(e["floor"] == "ground" for e in markers), markers)
     state = run["snapshots"][0]["state"]["state"]
+    steps = state["locked"]["steps"]
+    write_json(reports / label / "steps.json", steps)
+    require([(e["tick"], e["tag"]) for e in steps] == [(e["tick"], e["tag"]) for e in markers], steps)
+    for step in steps:
+        hit = step.get("contact", {})
+        require(hit.get("id") == "ground" and hit["probe"] in ("ball", "tip", "heel"), step)
+        require(abs(hit["gap"]) < 0.035 and abs(hit["sole"][1] - hit["point"][1] - hit["gap"]) < 1e-5, step)
     summary = {}
     for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
         row = state[key]

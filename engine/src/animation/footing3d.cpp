@@ -589,6 +589,37 @@ FootPose3D Foot3D::sample(const Context& c,const std::string& id) const {
             clearance};
 }
 
+std::optional<FootContact3D> Foot3D::contact(const Context& c, const std::string& id,
+                                             const FootContactQuery3D& query) const {
+    if (ankle.empty() || !finite(heel) || !finite(ball) || !finite(tip))
+        throw std::invalid_argument("footContact3D requires an ankle and finite heel, ball and tip offsets");
+    const float range = query.above + query.below;
+    if (!(query.above > 0 && query.below >= 0 && std::isfinite(range)))
+        throw std::invalid_argument("footContact3D requires positive above and non-negative below distances");
+    if (!(query.slope >= 0 && query.slope < 90 && query.mask))
+        throw std::invalid_argument("footContact3D requires a slope in [0,90) and nonzero ground mask");
+    const float minY = std::cos(glm::radians(query.slope));
+    const auto m = c.socket(id, ankle);
+    const auto front = toe.empty() ? m : c.socket(id, toe);
+    std::optional<FootContact3D> best;
+    const auto probe = [&](std::string_view name, Vec3 p) {
+        auto hit = c.raycast(p + up * query.above, -up, range, id, query.mask);
+        if (!hit || hit->normal.y < minY || !c.world.entities().contains(hit->id))
+            return;
+        const float gap = p.y - hit->point.y;
+        // Prefer the nearest physical surface. A buried toe below the
+        // next stair should not steal a step from the planted heel.
+        if (!best || std::abs(gap) + epsilon < std::abs(best->gap))
+            best = FootContact3D{std::move(*hit), name, p, Vec3(0), gap};
+    };
+    probe("ball", point(m, ball));
+    probe("heel", point(m, heel));
+    probe("tip", point(front, tip));
+    if (best)
+        best->localPoint = c.world.localPoint(best->hit.id, best->hit.point);
+    return best;
+}
+
 void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {
     if (!finite(from) || !finite(travel) || !std::isfinite(yaw))
         throw std::invalid_argument("footing3D support needs a finite origin, displacement and yaw");
