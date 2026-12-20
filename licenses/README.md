@@ -4,6 +4,7 @@
 
 | 来源与版本 | 使用方式 | 许可文本 |
 |---|---|---|
+| [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer/tree/v1.3) | 静态资产离线分块和分级简化。保留 [clusterlod.h](https://github.com/zeux/meshoptimizer/blob/v1.3/demo/clusterlod.h) 和依赖的源码子集，未改动上游文件 | [MIT](meshoptimizer.txt) |
 | [Lua 5.5.1](https://www.lua.org/ftp/lua-5.5.1.tar.gz) | 玩法虚拟机与受限标准库。源压缩包 SHA-256 为 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | [MIT](Lua.txt) |
 | [GLFW 3.4](https://github.com/glfw/glfw/tree/3.4) | Windows 窗口、输入和原生上下文 | [zlib/libpng](glfw.txt) |
 | [GLAD 2.0.8](https://github.com/Dav1dde/glad/tree/v2.0.8) | 生成桌面 OpenGL 3.3 Core 加载器 | [生成器及生成代码](glad.txt) · [Khronos](Khronos.txt) |
