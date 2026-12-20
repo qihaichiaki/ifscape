@@ -106,6 +106,12 @@ Json Joint3D::toJson(bool withState) const {
         result["broken"] = state.broken;
         result["force"] = xyz(state.force);
         result["torque"] = xyz(state.torque);
+        if (state.active || state.broken) {
+            result["worldAnchor"] = xyz(state.worldAnchor);
+            result["worldAnchorB"] = xyz(state.worldAnchorB);
+            if (driven(*this))
+                result["worldAxis"] = xyz(state.worldAxis);
+        }
         if (type == "hinge")
             result["angle"] = state.angle;
         if (type == "slider")

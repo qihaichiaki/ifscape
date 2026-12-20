@@ -87,6 +87,10 @@ return {
     step(29);
     near(joint("turn").state.angle, 45, .02f, "half-second rotation");
     near(joint("lift").state.translation, .5f, .001f, "half-second travel");
+    const auto& pose = joint("lift").state;
+    near(glm::distance(pose.worldAnchor, slider.anchor), 0, .0001f, "slider starts at post");
+    near(glm::distance(pose.worldAnchorB - pose.worldAnchor, pose.worldAxis * .5f), 0, .001f,
+         "slider endpoint in motion");
     check(c.contacts.empty(), "connected bodies ignore each other");
     script.call("update", c);
     step(15);
@@ -149,4 +153,23 @@ return {
     w.destroy("stand");
     step();
     check(w.joints3D().empty(), "no dangling links on shared endpoint deletion");
+    w.create("drive").body3d.emplace().type = "kinematic";
+    auto& driver = w.get("drive");
+    driver.body3d->lockRotation = false;
+    driver.body3d->velocity = {0, 1, 0};
+    driver.body3d->angularVelocity = {0, 90, 0};
+    auto& follower = make("follower", 1);
+    follower.body3d->localOffset = {.1f, 0, 0};
+    Joint3D gear;
+    gear.type = "hinge";
+    gear.a = "drive";
+    gear.b = "follower";
+    gear.anchor = {1, 0, 0};
+    gear.axis = {3, 0, 0};
+    w.setJoint3D("gear", gear);
+    step(60);
+    const auto& target = joint("gear").state;
+    near(glm::distance(target.worldAnchor, Vec3(0, 1, -1)), 0, .001f, "moving hinge frame");
+    near(glm::distance(target.worldAnchorB, target.worldAnchor), 0, .001f, "rotating off-center follower");
+    near(glm::distance(target.worldAxis, Vec3(0, 0, -1)), 0, .001f, "unit axis follows first body");
 }

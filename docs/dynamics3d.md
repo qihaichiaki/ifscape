@@ -99,6 +99,8 @@ c.state.open=hinge.active and math.abs(hinge.angle)>70
 - 在 `afterPhysics` 或运行时检查结果的 `joints3d[id]` 读取 `active`、`broken` 以及作用在 b 的世界反力 `force` 和反力矩 `torque`。`breakForce`、`breakTorque` 默认为 0，表示不检查。设为正值后超过任一阈值会断开，保留触发时的样本，`broken` 保持为真，直到显式重建或重新启用。若误触发，先检查重叠、质量差异、每步的位移和直接写入速度的代码。
 - [分区](partition.md)文件内的连接只引用该文件内的实体。加载时关节和对象 ID 一起加分区前缀，锚点加分区原点。删除任一端或卸载它所在的分区都会清除连接。自动拆分场景时，已有连接的两端都保留在常驻场景。
 
+运行时的 `anchor` 和 `axis` 表示建立连接时的定义。完成物理步后，`worldAnchor` 与 `worldAnchorB` 分别给出 a、b 两端此刻的世界坐标。铰链与滑轨还有随 a 转动的单位方向 `worldAxis`。滑轨的两个实时锚点应沿轴分开，其他类型的两个点应接近重合。断开后保留最后的样本。
+
 ## 机械精度
 
 可以在主场景中设置 `"solver3d":{"velocityIterations":18,"positionIterations":3}`。两个迭代次数都是 1 到 64 的整数，默认分别为 6 和 3。与重力一样，分区内的物体共享主场景的求解参数。改变精度会影响同一物理世界中的其他物体和回放结果。

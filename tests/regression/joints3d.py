@@ -165,6 +165,7 @@ def run(work, reports, jobs):
             require(state["state"]["error"] < 0.001, (tick, state["state"]))
             for key, degrees in expected.items():
                 j = joints[key]
+                require(math.dist(j["worldAnchor"], j["worldAnchorB"]) < 0.001 and j["worldAxis"] == [0, 0, 1], j)
                 require(degrees is None or math.isclose(j["angle"], degrees, abs_tol=0.02), (tick, key, degrees, j))
             if tick >= 110:
                 require("motor" not in joints["west/pivot"] and "limits" not in joints["west/pivot"], joints)

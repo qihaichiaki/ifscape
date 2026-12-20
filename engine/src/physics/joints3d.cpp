@@ -65,7 +65,12 @@ void Physics::Space::attach(const World& world) {
         auto [it, created] = constraints.try_emplace(id);
         auto& link = it->second;
         if (created) {
-            link.handle = connect(*backend, items.at(j.a).handle, items.at(j.b).handle, j);
+            const auto a = items.at(j.a).handle;
+            const auto b = items.at(j.b).handle;
+            link.handle = connect(*backend, a, b, j);
+            link.localA = a->getLocalPoint(rpVector(j.anchor));
+            link.localB = b->getLocalPoint(rpVector(j.anchor));
+            link.axisA = a->getLocalVector(rpVector(glm::normalize(j.axis)));
             link.instance = j.state.instance;
         }
         const bool limits = link.limits != j.limits, motor = link.motor != j.motor;
@@ -84,6 +89,11 @@ void Physics::Space::measure(World& world) {
         auto& j = world.joints_.at(id);
         auto& s = j.state;
         s.active = true;
+        const auto a = link.handle->getBody1();
+        const auto b = link.handle->getBody2();
+        s.worldAnchor = vector(a->getWorldPoint(link.localA));
+        s.worldAnchorB = vector(b->getWorldPoint(link.localB));
+        s.worldAxis = vector(a->getWorldVector(link.axisA));
         s.force = vector(link.handle->getReactionForce(dt));
         s.torque = vector(link.handle->getReactionTorque(dt));
         if (j.type == "hinge") {
@@ -93,7 +103,8 @@ void Physics::Space::measure(World& world) {
         }
         if (j.type == "slider")
             s.translation = static_cast<rp::SliderJoint*>(link.handle)->getTranslation();
-        if (!finite(s.force) || !finite(s.torque) || !std::isfinite(s.angle) || !std::isfinite(s.translation))
+        if (!finite(s.worldAnchor) || !finite(s.worldAnchorB) || !finite(s.worldAxis) || !finite(s.force) ||
+            !finite(s.torque) || !std::isfinite(s.angle) || !std::isfinite(s.translation))
             throw std::runtime_error("non-finite joint reaction: " + id);
         if ((j.breakForce > 0 && glm::length(s.force) > j.breakForce) ||
             (j.breakTorque > 0 && glm::length(s.torque) > j.breakTorque)) {
