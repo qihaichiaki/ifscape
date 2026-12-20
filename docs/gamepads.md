@@ -6,7 +6,7 @@
 
 用 `InputTrack` 可以把一次操作交给演示角色、教学伙伴或关卡中的第二个人物。作品只需打包控制器事件，正式播放器里也可使用。它不会替换玩家的输入、修改世界、写入存档或自动切场。演示中的伤害、计分、存档策略、暂停和退出均由游戏决定。若想复现相同结果，需同时固定初始场景、配置、随机种子及每一步更新的先后顺序。
 
-下面的 `assets/demo.json` 让角色按住 W 向前，40 步时按下 E，下一步松开。前后共 60 步。
+下面的 `assets/inputs/demo.json` 让角色按住 W 向前，40 步时按下 E，下一步松开。前后共 60 步。也可从 [Studio 试玩中剪出一段操作](studio-3d.md#剪出一段可重用的输入)。
 
 ```json
 [
@@ -22,7 +22,7 @@
 ```lua
 return {
   start=function(c)
-    c.state.duration=c.inputTrack("guide",c.readJson("assets/demo.json"))
+    c.state.duration=c.inputTrack("guide",c.readJson("assets/inputs/demo.json"))
   end,
   update=function(c)
     if c.held("P") then return end
@@ -37,9 +37,27 @@ return {
 
 每次 `c.playInput("guide")` 前进一个模拟步。传第二个参数可直接取指定步，例如 `c.playInput("guide",0)` 恢复未开始状态。第 1 步开始时接收首批按键。最后一步之后再前进会返回 `ended=true` 和中立输入。只在需要推进控制器时调用一次，暂停期间跳过。返回字段包括 `held`、`pressed`、`released`（按键名、`PAD:A`、`MOUSE:LEFT` 等作键）、`mouse`、`delta`、`drag`、`wheel`、`gamepads["1"]`、`frame`、`duration`、`cancelled` 和 `ended`。布尔表只写入值为真的键。
 
-C++ 引入 `<ifscape/input_track.hpp>`，在开始时用 `InputTrack(c.readJson("assets/demo.json"))` 构造并保存对象。每次 `track.step()` 成功后从 `track.input()` 读取同一个 `Input` 接口，也可以调用 `track.seek(frame)` 只移动输入游标。硬件始终从 `c.input` 读取。
+C++ 引入 `<ifscape/input_track.hpp>`，在开始时用 `InputTrack(c.readJson("assets/inputs/demo.json"))` 构造并保存对象。每次 `track.step()` 成功后从 `track.input()` 读取同一个 `Input` 接口，也可以调用 `track.seek(frame)` 只移动输入游标。硬件始终从 `c.input` 读取。
 
-支持数组或带 `steps` 数组的录制文件。仅接受 `key`、`pad`、`mouse`、`clear`、`tap`、`advance` 和 `step`。两种推进操作等价，末尾没有推进的按键不会多算一步。带断言、改状态或切场命令的开发脚本需要先提取操作。每条轨道最多 1000 万步时长和 12 万条指令，Lua 每场景所有轨道共用 8192 条指令额度。重复移动到很早的步数需要从头应用事件，运行时顺序播放只处理当步的变化。完整双控制器示例见 `tests/regression/input_tracks.py`。
+### 剪辑时保留按住状态
+
+`track.slice(39, 41)` 返回独立 JSON，取上例第 40、41 步。此时 W 早已按住，片段开头应保持前进，但不能凭空触发一次起跑。因此剪辑结果将起点状态放入 `initial`，按顺序保留 E 的按下与松开。
+
+```json
+{
+  "initial": [{"op":"key","key":"W","down":true}],
+  "steps": [
+    {"op":"key","key":"E","down":true},
+    {"op":"advance","frames":1},
+    {"op":"key","key":"E","down":false},
+    {"op":"advance","frames":1}
+  ]
+}
+```
+
+`initial` 可以省略，只接受 `key`、`mouse`、`pad` 和 `clear`。第 0 步读取到按住状态及指针位置，按下、松开、位移、滚轮和清除标记均为空。剪在拖拽中途时，首步拖拽量只计算起点之后的移动。若扳机从高位回落到按下和松开阈值之间，可能连续出现两条同一玩家的 `pad` 指令，先建立按住状态再恢复真实轴值。不要合并这两条指令。
+
+支持数组或带 `steps` 数组的录制文件。仅接受 `key`、`pad`、`mouse`、`clear`、`tap`、`advance` 和 `step`。两种推进操作等价，末尾没有推进的按键不会多算一步。带断言、改状态或切场命令的开发脚本需要先提取操作。每条轨道最多 1000 万步时长和 12 万条指令，Lua 每场景所有轨道共用 8192 条指令额度，计入 `initial`。剪辑会展开 `tap`，需按结果重新计数。重复移动到很早的步数需要从头应用事件，运行时顺序播放只处理当步的变化。完整双控制器示例见 `tests/regression/input_tracks.py`。
 
 ## 用同一套动作支持多种输入
 

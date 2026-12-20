@@ -1,10 +1,11 @@
 import {$,$$,icon,errorLabel,clamp} from './ui.js';
 import {ControllerPlayer} from './controller-preview.js';
+import {TrimRail} from './controller-trim.js';
 import {controllerBody,controllerActions,inspector,graph,nearby,left,right} from './controller-pane.js';
-import {directory,commandLimit,recordingOf,count,sampleInput,controls,roomSlice,roomsOf,defaultRange} from './controller-data.js';
+import {directory,commandLimit,recordingOf,count,sampleInput,controls,roomSlice,roomsOf,defaultRange,
+  capacity,destinationIssue,timeline,adjacent} from './controller-data.js';
 
 const leaf=file=>file.slice(directory.length,-5);
-const bytes=n=>new TextEncoder().encode(n).length;
 const step=tick=>tick+' 步';
 
 export async function showController(app,file=''){
@@ -46,7 +47,10 @@ class ControllerDesk{
     this.select=$('#inputSource');this.name=$('#inputName');this.apply=$('#inputApply');
     this.status=$('#inputStatus');
     this.dialog.addEventListener('close',()=>this.close(),{once:true});
-    this.dialog.addEventListener('cancel',e=>{if(this.saving)e.preventDefault();},{signal:this.events.signal});
+    this.rail=new TrimRail(this);
+    this.dialog.addEventListener('cancel',e=>{
+      if(this.saving||this.rail.drag){e.preventDefault();this.rail.cancel();}
+    },{signal:this.events.signal});
     this.observe=new ResizeObserver(()=>this.plot());
     this.observe.observe(this.graph);
     this.bind();
@@ -94,11 +98,11 @@ class ControllerDesk{
       if(b)this.jump(+b.dataset.inputJump);
     };
     for(const id of ['inputStart','inputEnd']){
-      $('#'+id).onchange=()=>this.trim($('#inputStart').valueAsNumber,$('#inputEnd').valueAsNumber);
+      $('#'+id).onchange=()=>this.rail.commit($('#inputStart').valueAsNumber,$('#inputEnd').valueAsNumber);
     }
-    $('#inputIn').onclick=()=>this.trim(this.start+this.tick,this.end);
-    $('#inputOut').onclick=()=>this.trim(this.start,this.start+this.tick);
-    $('#inputFull').onclick=()=>this.trim(this.source.min,this.source.max);
+    $('#inputIn').onclick=()=>this.rail.commit(this.start+this.tick,this.end);
+    $('#inputOut').onclick=()=>this.rail.commit(this.start,this.start+this.tick);
+    $('#inputFull').onclick=()=>this.rail.commit(this.source.min,this.source.max);
     this.name.oninput=()=>{this.disarm();this.availability();};
     $('#inputApply').onclick=()=>this.save();
     $('#inputCopy').onclick=()=>this.copy();
@@ -114,16 +118,30 @@ class ControllerDesk{
     };
     this.graph.onpointermove=e=>{if(this.graph.hasPointerCapture(e.pointerId))scrub(e);};
     this.dialog.addEventListener('keydown',e=>{
-      if(!this.cut||this.saving||e.isComposing)return;
-      if((e.metaKey||e.ctrlKey)&&e.code==='KeyS'){
-        e.preventDefault();e.target.blur();if(!this.apply.disabled)this.save();return;
+      if(!this.cut||this.saving||this.loading||this.rail.drag||e.isComposing)return;
+      const meta=e.metaKey||e.ctrlKey;
+      if(meta&&e.code==='KeyS'){
+        e.preventDefault();
+        if(!e.repeat){
+          const invalid=e.target.matches('input[type=number]')&&(!e.target.validity.valid||!e.target.value);
+          e.target.blur();if(!invalid&&!this.apply.disabled)this.save();
+        }
+        return;
       }
       if(e.target.closest('input,textarea,select')){
         if(e.code==='Enter')e.target.blur();
         return;
       }
-      if(e.code==='Space')this.play();
-      else if(e.code==='ArrowRight'||e.code==='ArrowLeft')this.jump(this.tick+(e.code==='ArrowLeft'?-1:1));
+      if(meta&&(e.code==='KeyZ'||e.code==='KeyY'))this.rail.restore(e.code==='KeyY'||e.shiftKey);
+      else if(meta||e.altKey)return;
+      else if(e.code==='Space'){if(!e.repeat)this.play();}
+      else if(e.code==='Home'||e.code==='End')this.jump(e.code==='Home'?0:this.duration);
+      else if(e.code==='KeyI')$('#inputIn').click();
+      else if(e.code==='KeyO')$('#inputOut').click();
+      else if(e.code==='ArrowRight'||e.code==='ArrowLeft'){
+        const dir=e.code==='ArrowLeft'?-1:1;
+        this.jump(e.shiftKey?adjacent(this.sliced.actions,this.tick,dir,this.duration):this.tick+dir);
+      }
       else return;
       e.preventDefault();
     },{signal:this.events.signal});
@@ -135,13 +153,14 @@ class ControllerDesk{
       if(file.size>512*1024)throw Error('导入文件不能超过 512 KiB。');
       const data=JSON.parse(await file.text());
       if(this.guard())return;
+      if(!Array.isArray(data)&&!Array.isArray(data?.steps))throw Error('需要输入指令数组，或含 steps 的录制文件。');
       const recording=Array.isArray(data)?data:{initial:data.initial,steps:data.steps};
       if(count(recording)>commandLimit)throw Error('请输入最多 8192 条指令。');
       sampleInput(this.p.api,recording);
       this.upload={name:file.name,recording};
       this.choices();
       await this.choose('upload');
-    }catch(error){this.notice(errorLabel(error),true);}
+    }catch(error){this.notice(error instanceof SyntaxError?'无法解析 JSON，请检查文件格式。':errorLabel(error),true);}
     finally{if(this.desk.isConnected)$('#inputUpload').value='';}
   }
   async choose(key){
@@ -177,7 +196,7 @@ class ControllerDesk{
       this.name.value=source.file?leaf(source.file):key==='last'?this.cached.name:this.availableName();
       this.availability();
       this.notice(room?'片段包含起点之后至终点的更新。初始按住的键不会再次触发按下。':
-        '从当前编辑场景开局试播。只提取输入，原文件、开局参数和存档不会写入轨道。');
+        '从当前编辑场景开局试播。只保留控制指令，原文件的其他字段、开局参数和存档不会写入轨道。');
     }catch(error){
       this.select.value=this.source?.key||'';
       this.notice(errorLabel(error),true);
@@ -185,7 +204,7 @@ class ControllerDesk{
       this.loading=false;this.desk.inert=false;
     }
   }
-  load(source,start,end){
+  load(source,start,end,cursor=0){
     const {min,max,room}=source;
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<min||end>max||start>=end)
       throw Error('请选择 '+min+' 到 '+max+' 之间的非空区间。');
@@ -194,30 +213,33 @@ class ControllerDesk{
     this.original=!!room&&(this.source!==source||this.original);
     this.source=source;
     this.cut=recording;
-    this.sliced=controls(recording.steps);
     this.start=start;this.end=end;this.duration=end-start;
+    this.sliced=timeline(recording,this.duration);
+    this.issue=capacity(recording);
     this.cache=new Map();
     this.disarm();
     this.mode();
     $('#inputAt').max=this.duration;
     $('#inputCount').textContent=count(recording)+' 条指令';
-    $('#inputCount').classList.toggle('error',count(recording)>commandLimit);
+    $('#inputCount').classList.toggle('error',!!this.issue);
+    $('#inputCapacity').textContent=this.issue;
+    $('#inputCapacity').hidden=!this.issue;
+    $('#inputJSON').hidden=true;
     $('#inputDuration').textContent='/ '+this.duration+' · '+(this.duration/60).toFixed(2)+' s';
     $('#inputLimit').textContent=min+' – '+max+' 步';
-    Object.assign($('#inputStart'),{min,max:end-1,value:start});
-    Object.assign($('#inputEnd'),{min:start+1,max,value:end});
+    this.rail.refresh();
     this.availability();
-    const original=room&&this.app.review.active?this.range.start-start:0;
-    this.seek(clamp(original,0,this.duration));
+    this.seek(clamp(cursor,0,this.duration));
   }
-  trim(start,end){
+  trim(start,end,cursor=this.start+this.tick-start){
     this.pause();
     try{
       if(!this.source||this.guard())return;
-      this.load(this.source,start,end);
+      this.load(this.source,start,end,cursor);
       this.notice('已截取原第 '+start+' 步之后至第 '+end+' 步。原件未变。');
+      return true;
     }catch(error){
-      $('#inputStart').value=this.start;$('#inputEnd').value=this.end;
+      this.rail.refresh();
       this.notice(errorLabel(error),true);
     }
   }
@@ -233,13 +255,22 @@ class ControllerDesk{
     const usable=!!this.cut;
     const disabled=!usable||this.saving||this.stale;
     for(const node of $$('#inputTools button,#inputAt,.ctrl-trim button,.ctrl-trim input',this.desk))node.disabled=!!disabled;
+    this.rail.enable(!disabled);
+    $('#inputMode').disabled=!!disabled;
+    $('#inputImport').disabled=!!this.stale;
+    if(this.stale)this.select.disabled=true;
     $('#inputCopy').disabled=$('#inputKeep').disabled=!usable;
     const blocked=this.blocked=this.app.review.active||this.app.scenes.foreign;
     const same=this.source?.file===this.destination;
     const unchanged=same&&this.start===this.source.min&&this.end===this.source.max;
-    this.apply.disabled=!!disabled||blocked||!this.name.value.trim()||count(this.cut)>commandLimit||unchanged;
+    const problem=usable?destinationIssue(this.name.value.trim(),this.source.file,this.s.assets):'';
+    const reason=problem||(usable&&blocked?'此处仅可暂存。结束回看并回到编辑场景后即可保存。':'');
+    this.name.setAttribute('aria-invalid',!!problem);
+    const hint=$('#inputDestination');
+    hint.hidden=!reason;hint.textContent=reason;hint.classList.toggle('error',!!problem);
+    this.apply.disabled=!!disabled||blocked||!!problem||!!this.issue||unchanged;
     this.apply.textContent=this.armed?'确定更新':same?(unchanged?'已保存':'更新轨道'):'保存轨道';
-    this.apply.title=blocked?'请暂存片段，结束回看并回到编辑场景后再打开输入轨道。':'在独立播放器中试载资源后更新工程';
+    this.apply.title=reason||this.issue||'在独立播放器中试载资源后更新工程';
     const code=$('#inputCode textarea');
     code.value='-- start(c)\nc.inputTrack("intro", c.readJson('+JSON.stringify(this.destination)+'))\n\n'+
       '-- update(c)\nlocal a = c.playInput("intro")\nif not a.ended and a.pressed.E then c.post("reach") end';
@@ -349,16 +380,18 @@ class ControllerDesk{
     this.raf=requestAnimationFrame(next);
   }
   keep(){
-    this.app.lastInput={copy:this.s.copy,recording:this.cut,name:this.name.value.trim()||this.availableName()};
-    this.notice('已暂存在本页。结束回看后打开「运行 → 输入轨道」即可保存。刷新页面会清除暂存。');
+    if(!this.cut)return;
+    this.cached=this.app.lastInput={copy:this.s.copy,recording:this.cut,name:this.name.value.trim()||this.availableName()};
+    this.choices();this.select.value=this.source.key;
+    this.notice('已暂存在本页。可在来源列表中恢复，也可结束回看后再打开「运行 → 输入轨道」。刷新页面会清除暂存。');
   }
   async copy(){
     const text=JSON.stringify(this.cut);
     try{await navigator.clipboard.writeText(text);this.notice('已复制输入轨道 JSON。');}
     catch{
       if(!this.desk.isConnected)return;
-      const details=$('#inputCode');
-      details.open=true;
+      const details=$('#inputJSON');
+      details.hidden=false;details.open=true;
       const area=$('textarea',details);
       area.value=text;area.focus();area.select();
       this.notice('剪贴板不可用，已选中轨道 JSON。请按 Ctrl + C。');
@@ -373,19 +406,22 @@ class ControllerDesk{
       this.notice('将更新 '+file+'（'+this.source.digest.slice(0,10)+'），保留历史备份。请再次确认。');
       return;
     }
-    if(bytes(JSON.stringify(this.cut))>512*1024){this.notice('请缩短片段，轨道不能超过 512 KiB。',true);return;}
     this.pendingFile=file;this.saving=true;this.dialog.inert=true;
     this.notice('正在试载并核对原输入…');
     this.viewer.close();
     try{
       const expected={scene:this.anchor.scene,generation:this.anchor.generation,ticks:this.p.ticks};
       const request={file,source:replace?this.source.digest:null,recording:this.cut,stamp:this.s.stamp,...expected};
-      const result=await this.app.op('input.save',request,this.s.revision,e=>this.notice(errorLabel(e),true));
+      const result=await this.app.op('input.save',request,this.s.revision,e=>{
+        const reason=e.info?.code==='source_conflict'?
+          '工程或文件已在外部变更。请暂存当前片段并检查资源更新，也可改名后重试。':errorLabel(e);
+        this.notice('未保存 '+file+'。'+reason,true);
+      });
       if(!result)return;
       this.s=this.app.state;this.anchor=this.p.last;
       this.clip=recordingOf(this.app);
       this.sourceEvents=controls(this.clip.steps);this.rooms=roomsOf(this.clip);
-      if(this.source.key==='last'){this.cached=null;this.app.lastInput=null;}
+      if(this.source.key==='last'||this.cached?.recording===this.cut){this.cached=null;this.app.lastInput=null;}
       this.source={file,key:file,min:0,max:this.duration,digest:result.result.source,recording:this.cut};
       this.start=0;this.end=this.duration;
       this.choices();this.select.value=file;
@@ -395,7 +431,7 @@ class ControllerDesk{
       if(this.desk.isConnected){
         this.viewer=new ControllerPlayer(this.app);
         if(!this.guard()){
-          this.load(this.source,this.start,this.end);
+          this.load(this.source,this.start,this.end,this.tick);
           this.availability();
         }
       }

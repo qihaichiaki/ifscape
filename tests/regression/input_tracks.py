@@ -15,14 +15,26 @@ def booth(path):
     write_json(path/"game.json",dict(id="duet",title="Duet",width=640,height=360,
                                      scene="scenes/stage.json",script="assets/scripts/duet.lua"))
     write_json(path/"scenes/stage.json",dict(name="stage",entities=[]))
-    steps=[dict(op="key",key="W",down=True),dict(op="pad",buttons=["B"],left=[.33,-.15]),
-           dict(op="mouse",button="LEFT",down=True,x=2,y=73),dict(op="mouse",x=11,y=75,wheel=-1.25),
-           dict(op="tap",key="E"),dict(op="advance",frames=6),
-           dict(op="clear"),dict(op="advance",frames=2)]
-    initial=[dict(op="key",key="H",down=True),dict(op="mouse",x=1,y=71),
-             dict(op="pad",player=2,rt=1),dict(op="pad",player=2,rt=.5)]
+    steps = [
+        dict(op="key", key="W", down=True),
+        dict(op="pad", buttons=["B"], left=[0.33, -0.15]),
+        dict(op="mouse", button="LEFT", down=True, x=2, y=73),
+        dict(op="mouse", x=11, y=75, wheel=-1.25),
+        dict(op="tap", key="E"),
+        dict(op="pad", player=2, rt=0.3),
+        dict(op="advance", frames=6),
+        dict(op="clear"),
+        dict(op="advance", frames=2),
+    ]
+    initial = [
+        dict(op="key", key="H", down=True),
+        dict(op="mouse", x=1, y=71, button="RIGHT", down=True),
+        dict(op="pad", player=2, rt=1),
+        dict(op="pad", player=2, rt=0.5),
+    ]
     write_json(path/"assets/lead.json",dict(initial=initial,steps=steps))
-    script.write_text("""return {
+    script.write_text(
+        """return {
     start=function(c)
         c.state.duration=c.inputTrack("lead",c.readJson("assets/lead.json"))
         c.inputTrack("echo",{{op="tap",key="S"}})
@@ -42,9 +54,12 @@ def booth(path):
         s.ended=f.ended
         if f.frame==1 then
             s.prepared=f.held.H and f.held["PAD2:RT"] and not f.pressed.H and not f.pressed["PAD2:RT"] and f.delta[1]==10
+            s.carried=f.held["MOUSE:RIGHT"] and not f.pressed["MOUSE:RIGHT"] and f.drag.RIGHT[1]==10 and f.drag.RIGHT[2]==4
             s.delta=f.drag.LEFT[1]
             s.stick=f.gamepads["1"].left[1]
             s.wheel=f.wheel
+        elseif f.frame==3 then
+            s.triggerUp=f.released["PAD2:RT"] and not f.held["PAD2:RT"]
         elseif f.ended then
             local z=c.playInput("lead",0)
             s.primed=z.held.H and z.held["PAD2:RT"] and not z.pressed.H and z.mouse[1]==1 and z.delta[1]==0
@@ -52,16 +67,32 @@ def booth(path):
             s.restart=a.pressed.E and a.held["PAD:B"] and a.held["MOUSE:LEFT"]
         end
     end
-}""",encoding="utf-8")
+}""",
+        encoding="utf-8",
+    )
     replay=[]
     def sample(frames,**expected):
         replay.append(dict(op="advance",frames=frames))
         replay.extend(dict(op="assert",path="/state/"+key,eq=value) for key,value in expected.items())
-    sample(1,step=1,duration=10,move=True,held=False,down=True,player=False,echo=True,delta=9,wheel=-1.25,prepared=True)
+
+    sample(
+        1,
+        step=1,
+        duration=10,
+        move=True,
+        held=False,
+        down=True,
+        player=False,
+        echo=True,
+        delta=9,
+        wheel=-1.25,
+        prepared=True,
+        carried=True,
+    )
     replay.append(dict(op="assert",path="/state/stick",near=.33,tolerance=.001))
     replay.append(dict(op="key",key="S",down=True))
     sample(1,down=False,up=True,player=True,echo=False,held=False)
-    sample(6,step=8,length=8,move=True,up=False)
+    sample(6, step=8, length=8, move=True, up=False, triggerUp=True)
     sample(1,step=9,length=8,move=False,stopped=True)
     sample(1,step=10,stopped=False,ended=False)
     sample(1,step=10,restart=True,ended=True,primed=True)

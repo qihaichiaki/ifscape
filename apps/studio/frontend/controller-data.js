@@ -7,12 +7,41 @@ export const inputName=e=>e.op==='key'?e.key+(e.down?' 按下':' 松开'):e.op==
   e.op==='pad'?'手柄 '+(e.player??1)+' · '+(e.connected===false?'已断开':
     [e.buttons?.join('+'),e.left&&'左 '+e.left.map(num).join(','),e.right&&'右 '+e.right.map(num).join(','),
      e.lt&&'LT '+num(e.lt),e.rt&&'RT '+num(e.rt)].filter(Boolean).join(' ')||'回中'):
-  e.op==='mouse'?(e.button?e.button+(e.down?' 按下':' 松开'):e.wheel?'滚轮':'指针移动'):e.op;
+  e.op==='mouse'?[
+    e.button&&e.button+(e.down?' 按下':' 松开'),e.wheel&&'滚轮 '+num(e.wheel),
+    (e.button||e.wheel?'':'指针移动 ')+num(e.x)+', '+num(e.y)
+  ].filter(Boolean).join(' · '):e.op;
 
 export const directory='assets/inputs/';
 export const commandLimit=8192;
 export const count=r=>(r.initial?.length||0)+(r.steps||r).length;
 export const recordingOf=p=>p.review.active?p.review.clip:p.player.trace();
+
+// A short recording with dense gamepad state may hit the JSON value
+// limit before it hits the command limit. Report the first fitting action.
+export function capacity(recording){
+  if(count(recording)>commandLimit)return '超过 8192 条指令，请缩短选区。';
+  let values=0;
+  const visit=v=>{
+    ++values;
+    if(v&&typeof v==='object')for(const child of Object.values(v))visit(child);
+  };
+  visit(recording);
+  if(values>30000)return '超过 30000 个数据值，请缩短选区。';
+  if(new TextEncoder().encode(JSON.stringify(recording)+'\n').length>512*1024)return '超过 512 KiB，请缩短选区。';
+  return '';
+}
+
+export function destinationIssue(name,source,assets){
+  if(!name)return '请填写轨道文件名。';
+  if(!/^[\p{L}\p{N}_-][\p{L}\p{N}_ .-]{0,79}$/u.test(name)||/\.(json|iffeedback)$/i.test(name)||
+     /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name))
+    return '请填简短的文件名，省略扩展名。可用文字、数字、横线、下划线和内部的空格或点。';
+  const file=directory+name+'.json';
+  if(file!==source&&assets.some(a=>a.path.toLowerCase()===file.toLowerCase()))
+    return '同名轨道已存在。请选择新名称，或从来源列表打开要更新的文件。';
+  return '';
+}
 
 export function invalid(message,code='invalid_input'){
   const error=Error(message);error.info={code};throw error;
@@ -34,6 +63,46 @@ export function controls(steps){
     else events.push({tick,command});
   }
   return events;
+}
+
+// These bands indicate physical activity, not the thresholded logical
+// buttons. Only native InputTrack decides edges and trigger hysteresis.
+export function timeline(recording,duration){
+  const events=controls(recording.steps);
+  const actions=events.filter(e=>e.command.op!=='mouse'||e.command.button||e.command.wheel);
+  const bands=[],held=[new Set(),new Set(),new Set()],since=[0,0,0];
+  const update=(lane,id,on,at)=>{
+    const keys=held[lane],active=keys.size>0;
+    if(id===null)keys.clear();else if(on)keys.add(id);else keys.delete(id);
+    if(!active&&keys.size)since[lane]=at;
+    if(active&&!keys.size&&at>since[lane])bands.push({lane,start:since[lane],end:at});
+  };
+  const apply=(c,at)=>{
+    if(c.op==='key')update(0,c.key,c.down,at);
+    if(c.op==='mouse'&&c.button)update(1,c.button,c.down,at);
+    if(c.op==='pad')update(2,c.player??1,
+      c.buttons?.length||c.left?.some(Boolean)||c.right?.some(Boolean)||c.lt||c.rt,at);
+    if(c.op==='clear')for(let i=0;i<3;i++)update(i,null,false,at);
+  };
+  for(const c of recording.initial||[])apply(c,0);
+  for(const {command,tick} of events)apply(command,tick+1);
+  apply({op:'clear'},duration);
+  return {events,actions,bands};
+}
+
+export function eventIndex(actions,tick){
+  let lo=0,hi=actions.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(actions[mid].tick+1<tick)lo=mid+1;else hi=mid;
+  }
+  return lo;
+}
+
+export function adjacent(actions,tick,direction,duration){
+  const lo=eventIndex(actions,tick+(direction>0?1:0));
+  const row=actions[direction>0?lo:lo-1];
+  return row?row.tick+1:direction>0?duration:0;
 }
 
 export function batch(events,start,end){
@@ -113,8 +182,14 @@ export function extractInput(app,args){
   for(const room of rooms){
     const row=roomSlice(app.player,events,room,Math.max(room.start,start),Math.min(room.end,end));
     total+=row.commands;
-    if(summary)delete row.recording;
-    else if(total>commandLimit)invalid('输入过长。可先传 summary:true 查看分段，随后缩短选区。','input_limit');
+    const issue=capacity(row.recording);
+    if(summary){
+      if(issue)row.issue=issue;
+      delete row.recording;
+    }else{
+      if(issue)invalid(issue,'input_limit');
+      if(total>commandLimit)invalid('输入过长。可先传 summary:true 查看分段，随后缩短选区。','input_limit');
+    }
     clips.push(row);
   }
   return {...state,start,end,clips};
@@ -126,7 +201,7 @@ export function sampleRecording(app,args){
   const {recording,start,end,times,image=false,at}=args;
   if(typeof image!=='boolean'||(at!==undefined&&!image))invalid('只有 image:true 才使用 at 指定预览步。');
   const data=sampleInput(app.player.api,recording,{start,end,times},app.player);
-  if(data.recording&&count(data.recording)>commandLimit)
-    invalid('剪辑后超过 8192 条输入指令，请缩短选区。','input_limit');
+  const issue=data.recording&&capacity(data.recording);
+  if(issue)invalid(issue,'input_limit');
   return {...state,...data};
 }
