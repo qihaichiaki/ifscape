@@ -60,16 +60,19 @@ def _rounded(v):
     return [round(float(value), 6) if math.isfinite(value) else None for value in v]
 
 
-def _pixel(x, y, info, data, draws, size, index=None):
+def _pixel(x, y, info, data, draws, size, index=None, *, packed=False):
     import numpy as np
 
     p = {"pixel": [x, y], "hit": False}
     if not data:
         return p
-    at = (y, x) if index is None else (y % 2, index * 2 + x % 2)
+    at = (y, x)
+    if index is not None:
+        at = (0, index) if packed else (y % 2, index * 2 + x % 2)
     sid, placement = map(int, data[0][at])
     if sid == 0:
         return p
+    _require(sid in draws)
     camera = info["camera"]
     jx, jy = camera["jitter"]
     w, h = size
@@ -96,6 +99,45 @@ def _pixel(x, y, info, data, draws, size, index=None):
     if placement:
         p["instance"] = placement - 1
     return p
+
+
+def point_samples(packet, points, image):
+    """Decode a live, plane-major stream using the same pixel math as offline study."""
+    _tools()
+    import numpy as np
+
+    _require(isinstance(packet, dict) and packet.get("schema") == RECORD)
+    _require((packet.get("width"), packet.get("height")) == image.size and packet.get("pixels") == points)
+    _require(
+        1 <= len(points) <= 16 and type(packet.get("readbackBytes")) is int and packet["readbackBytes"] in (0, 4096)
+    )
+    raw = packet.get("packed")
+    _require(isinstance(raw, list) and len(raw) <= 16 * 60 and all(type(v) is int and 0 <= v <= 255 for v in raw))
+    _require(isinstance(packet.get("draws"), list))
+    try:
+        rows = {row["id"]: row for row in packet["draws"]}
+        _require(len(rows) == len(packet["draws"]) and 0 not in rows)
+        data = []
+        if packet["readbackBytes"]:
+            _require(isinstance(packet.get("camera"), dict))
+            packed = bytes(raw)
+            offset = 0
+            for kind, count in LAYOUT:
+                values = np.frombuffer(packed, dtype=kind, offset=offset, count=count * len(points))
+                data.append(values.reshape(1, len(points), count))
+                offset += values.nbytes
+            _require(offset == len(packed))
+        else:
+            _require(not rows and not raw)
+        samples = []
+        for i, (x, y) in enumerate(points):
+            _require(0 <= x < image.width and 0 <= y < image.height)
+            item = _pixel(x, y, packet, data, rows, image.size, i, packed=True)
+            item["finalRGB"] = list(image.getpixel((x, y))[:3])
+            samples.append(item)
+        return samples
+    except (ValueError, TypeError, IndexError, KeyError, OverflowError) as exc:
+        raise Problem("bad_surfaces", "Invalid surface data in the player response.") from exc
 
 
 def _statistics(rows, data, selected):
@@ -222,7 +264,7 @@ def _save_data(folder, data):
             (folder / "tiles" / f"{key}.js").write_bytes(b"receive(" + str(key).encode() + b',"' + content + b'");\n')
 
 
-def recorder(out, request, selected):
+def _tools():
     local = str(TOOLS / "python")
     if local not in sys.path:
         sys.path.insert(0, local)
@@ -233,6 +275,11 @@ def recorder(out, request, selected):
         raise Problem(
             "missing_surface_tools", "Install NumPy and Pillow using python scripts/bootstrap.py --python."
         ) from exc
+    return np, Image
+
+
+def recorder(out, request, selected):
+    np, Image = _tools()
     layers_requested = request["layers"]
     pixels = request["pixels"]
     if layers_requested:

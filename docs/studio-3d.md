@@ -64,6 +64,26 @@ Direct3D 12 拾取复用动画、形变、风、远近模型和实例位置，�
 
 `studio state --full` 的 `runtime.resources.gpu.device.path` 标明实际渲染器。Direct3D 12 开发版的 `previewReadbackBytes` 记录复用的图像读回缓冲大小，上限 64 MiB。首次拾取后，`picking` 记录图块尺寸、目标字节和读回字节。它们随下一次游戏画面统计更新，暂停期间的观察保留原游戏帧统计。
 
+### 看一个像素的材质、光照和成片颜色
+
+连接支持取样的 D3D12 开发播放器后，在视口工具栏点「取样」，再点场景、游戏或两栏并排画面。工作台会暂停播放。方向键每次移动 1 像素，按住 Shift 移动 10 像素。Esc 退出。F8 回看也能取样，不会在时间轴上留下标记。取样只在点选或按键时执行。
+
+1. **成片 RGB** 取自同一暂停时刻重新绘制的 8 位画面。游戏镜头含游戏自身的 HUD，场景镜头使用布景隐藏设置。两者都排除工作台标记。若当前显示画布因缩放、压缩或时间采样与读数不同，面板会同时列出画布颜色。
+2. **不透明层** 显示该点的不透明或镂空网格、世界点、材质槽和草稿来源。展开「几何与纹理」可看节点、实例、法线、UV 和运行时贴图。透明层、水面、粒子、界面或后期可能遮盖这块表面，因此它可能与普通点击选中的对象不同。
+3. **雾效前** 的直接光、间接光、自发光使用线性 RGB，色条宽度按亮度占比。它们相加得到该网格的 `beforeFog`，不能直接当作屏幕 RGB。
+4. 选择「试调材质」可从当前镜头进入命中的槽。改动后点「复测」，比较当前镜头同一坐标在原材质与试调材质下的成片颜色、粗糙度和金属度。若更换镜头后命中了另一处表面，面板会提示。复测不含游戏 HUD。只有「应用到草稿」才提交更改。
+
+AI 使用同一个 `pixel` 操作。已连接会话的 `host.features` 包含 `pixel` 时可用。坐标为游戏设计画布上的整数，从左上角 `[0,0]` 开始。传 `point` 取一点，或传 `pixels` 一次取 1 至 16 点。下面的例子使用 1280 × 720 画布。无界面方式会在独立的临时进度目录中运行指定的 Windows 工程，`--out` 可选，只新建 PNG。
+
+```powershell
+python ifscape.py studio op --session ID --op pixel --args '{"view":"scene","point":[640,360]}' --json
+python ifscape.py studio project PATH --op pixel --args '{"view":"game","pixels":[[640,360],[352,208]]}' --out frame.png --json
+```
+
+`samples` 顺序与输入一致，字段与 `study --pixel` 共用同一解码。没有网格时仍会返回 `finalRGB`。命中可编辑草稿时，`source.inspect` 给出可直接继续查询的 `materials` 操作及参数，`source.path` 是槽位的编辑路径。分区或其他场景的同名实体不会得到当前草稿的编辑路径。
+
+需要对照时，把 `material.compare` 返回的 `changes` 传给 `pixel`，再加 `"compare":true`，原材质在 `before.samples`，试调材质在 `samples`。传入 `changes`、`camera3d`、`hidden` 或 `timeOffset` 时，`capture` 为 `preview`，不含游戏 HUD。在线查询可带 `stamp`、`content`、`scene`、`generation`、`frame` 和 `ticks` 防止跨帧误读。离线也可提供 `recording` 重演到目标步。
+
 ### 无编辑器的本地控制
 
 独立 `live` 会话可直接驱动 Windows 开发播放器，不需要浏览器或 Studio。以下 PowerShell 示例启动隐藏窗口，从初始状态重演按住 W 的四步输入，观察屏幕中心并释放播放器。

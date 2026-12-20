@@ -94,7 +94,7 @@ public:
     void renderStats(Json& frame) const;
     void beginRecording();
 #ifdef IFSCAPE_DEV
-    Json observe(const Json& request);
+    Json observe(const Json& request, const Json* pixels = nullptr);
     void develop(std::unique_ptr<PlaytestIO> io);
     void endDevelop() { playtest_.reset(); }
     Playtest* playtest() const { return playtest_.get(); }
