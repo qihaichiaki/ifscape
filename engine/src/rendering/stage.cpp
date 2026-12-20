@@ -386,7 +386,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     if (!mirror)
         timer_.mark("sky");
-    lights_.build(vp,target.width(),target.height());
+    lights_.build(assets_, vp, target.width(), target.height());
     if (!mirror)
         timer_.mark("lights");
     shader_.use();
@@ -507,6 +507,7 @@ Json Stage::stats() const {
             {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
             {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
             {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
+    lights_.describe(result);
     if (morphSlots) {
         result["morphTargets"]=morphSlots;
         result["morphGeometryBytes"]=morphBytes;

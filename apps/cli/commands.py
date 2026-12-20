@@ -225,6 +225,10 @@ def dispatch(args, emit):
             raise Problem("usage", "--budget-ms requires a finite positive time in milliseconds.")
         args.profile = True
         args.render = True
+    if getattr(args, "renderer", None):
+        if args.platform != "windows" or getattr(args, "headless", False):
+            raise Problem("usage", "--renderer requires Windows rendering.")
+        args.render = True
     plan = None
     if args.command == "timing":
         from toolchain.inspection import timing

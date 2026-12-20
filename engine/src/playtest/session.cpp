@@ -77,11 +77,27 @@ void Playtest::seek(const Json& track) {
     previousInput_ = rt_.context().input.toJson();
 }
 
-Json Playtest::session(const Json& request) {
+void Runtime::primeInput(const Input& initial) {
+    auto& input = context().input;
+    input = initial;
+    input.recording_ = recording_.get();
+}
+
+Json Playtest::session(const Json& request, bool allowPreview) {
     const auto action = request.at("action").get<std::string>();
     Json result = Json::object();
     try {
-        if (action == "resume") {
+        if (action == "primeInput") {
+            if (!allowPreview || !rt_.paused_ || open_ || rt_.generation_ != 1 || rt_.context().frame || ticks() ||
+                !previewControls_.is_null() || !rt_.recording().at("steps").empty())
+                throw std::invalid_argument("prime input only on a fresh paused hidden preview without --record");
+            const auto& recording = request.at("recording");
+            const InputTrack track(recording);
+            previewControls_ = recording.is_object() ? recording.value("initial", Json::array()) : Json::array();
+            rt_.primeInput(track.input());
+        } else if (action == "resume") {
+            if (!previewControls_.is_null())
+                throw std::invalid_argument("seek to a full recording before taking over from an isolated preview");
             if (!rt_.live_->scriptFault.empty())
                 throw std::invalid_argument("reload the failed script before resuming");
             const bool release = request.value("releaseInput", false);
@@ -93,12 +109,15 @@ Json Playtest::session(const Json& request) {
             rt_.clock_.reset();
             resetClock_ = true;
         } else if (action == "hold" || action == "seek") {
-            if (action == "seek")
+            if (action == "seek") {
                 seek(request.at("recording"));
-            else if (open_ && request.value("closePanel", false))
+                previewControls_ = nullptr;
+            } else if (open_ && request.value("closePanel", false))
                 setOpen(false);
             rt_.paused_ = true;
             result["recording"] = rt_.recording();
+            if (!previewControls_.is_null())
+                result["recording"]["initial"] = previewControls_;
             result["final"] = rt_.inspect();
             result["sessionScenes"] = sessionScenes_;
             auto& starts = result["sessionTicks"] = Json::array();
@@ -121,6 +140,8 @@ Json Playtest::session(const Json& request) {
     result["session"] = {{"scene", rt_.live_->scene}, {"seed", c.seed},         {"generation", rt_.generation_},
                          {"frame", c.frame},          {"ticks", ticks()},       {"paused", rt_.paused_},
                          {"opened", open_},           {"lastSaved", lastSaved_}};
+    if (!previewControls_.is_null())
+        result["session"]["primed"] = true;
     return result;
 }
 } // namespace ifscape

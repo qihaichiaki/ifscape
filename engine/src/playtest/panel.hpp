@@ -24,7 +24,7 @@ public:
     void draw();
     Json inspect() const;
 #ifndef __EMSCRIPTEN__
-    Json session(const Json& request);
+    Json session(const Json& request, bool allowPreview);
 #endif
   private:
     enum class Action { resume, step, slow, select, arrow, box, undo, side, fold,
@@ -77,6 +77,7 @@ public:
     void tryChange();
 #ifndef __EMSCRIPTEN__
     void seek(const Json& recording);
+    Json previewControls_;
 #endif
     void publish(Json document);
 };

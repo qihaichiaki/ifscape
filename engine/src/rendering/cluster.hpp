@@ -21,8 +21,17 @@ public:
     // Visit a conservative set of tiles for either a sphere (cosine < 0)
     // or the spherical sector of a finite spotlight. The latter is tighter
     // than a cone with a flat cap at range / cos(halfAngle).
-    template<class F>
-    void visit(Vec4 bounds,Vec3 direction,float cosine,F&& tile) const {
+    struct Slab {
+        int slice;
+        glm::ivec2 first, last;
+        Vec2 step;
+        float depth, reach, limit;
+        Vec3 center, axis;
+        float sine;
+    };
+    bool orthographic() const { return ortho_; }
+
+    template <class F> void slabs(Vec4 bounds, Vec3 direction, float cosine, F&& output) const {
         const Vec4 clip=vp_*Vec4(Vec3(bounds),1);
         const Vec3 p(Vec2(clip)/span_,clip.w);
         const float radius=bounds.w*1.0001f+1.e-4f;
@@ -62,20 +71,32 @@ public:
             // edge of the screen the projected motion is at most half/span.
             const float reach=glm::length(Vec3(.5f*step+half/span_,half))+radius*.0002f;
             const float limit=(radius+reach)*(radius+reach);
-            for (int y=begin.y;y<=endCell.y;++y) for (int x=begin.x;x<=endCell.x;++x) {
-                if (!ortho_) {
-                    const Vec3 delta(Vec2(x+.5f-columns*.5f,y+.5f-rows*.5f)*step-Vec2(p),depth-p.z);
-                    const float dd=glm::dot(delta,delta);
-                    if (dd>limit) continue;
-                    if (spot) {
-                        const float t=glm::dot(delta,axis), cap=reach+sine*t;
-                        if (t< -reach || cosine*cosine*(dd-t*t)>cap*cap) continue;
-                    }
-                }
-                tile((z*rows+y)*columns+x);
-            }
+            output(Slab{z, begin, endCell, step, depth, reach, limit, p, axis, sine});
         }
     }
+
+    template <class F> void visit(Vec4 bounds, Vec3 direction, float cosine, F&& tile) const {
+        slabs(bounds, direction, cosine, [&](const Slab& s) {
+            const auto& [z, begin, endCell, step, depth, reach, limit, p, axis, sine] = s;
+            for (int y=begin.y;y<=endCell.y;++y)
+                for (int x = begin.x; x <= endCell.x; ++x) {
+                    if (!ortho_) {
+                        const Vec3 delta(Vec2(x + .5f - columns * .5f, y + .5f - rows * .5f) * step - Vec2(p),
+                                         depth - p.z);
+                        const float dd = glm::dot(delta, delta);
+                        if (dd > limit)
+                            continue;
+                        if (cosine >= 0) {
+                            const float t = glm::dot(delta, axis), cap = reach + sine * t;
+                            if (t < -reach || cosine * cosine * (dd - t * t) > cap * cap)
+                                continue;
+                        }
+                    }
+                    tile((z * rows + y) * columns + x);
+                }
+        });
+    }
+
 private:
     Mat4 vp_;
     glm::mat3 axes_;

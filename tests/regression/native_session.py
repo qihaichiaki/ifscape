@@ -43,6 +43,27 @@ def fixture(folder):
 
 def exercise(exe, reports):
     reports.mkdir(exist_ok=True, parents=True)
+    track = {
+        "initial": [{"op": "key", "key": "W", "down": True}, {"op": "key", "key": "E", "down": True}],
+        "steps": [{"op": "advance", "frames": 3}],
+    }
+    with native(exe) as preview:
+
+        def session(action, **payload):
+            return preview.command({"op": "session", "action": action, **payload})
+
+        require(session("primeInput", recording=track)["ok"], "initial controls failed")
+        require(not session("primeInput", recording=track)["ok"], "reprimed the same scene")
+        preview.send({"op": "step", "frames": 3})
+        frame = session("hold")
+        require(
+            frame["session"]["generation"] == 1 and frame["final"]["state"]["distance"] == 3,
+            "held controls must survive without new presses",
+        )
+        require(frame["recording"]["initial"] == track["initial"], "missing initial state")
+        require(not session("resume")["ok"], "accepted preview takeover")
+        fresh = session("seek", recording={"steps": []})
+        require(fresh["ok"] and "initial" not in fresh["recording"], "failed to reset after preview")
     with native(exe, record=reports / "recorded.json") as player:
 
         def command(action, *, expect=True, **payload):
@@ -51,6 +72,7 @@ def exercise(exe, reports):
             return reply
 
         initial = command("status")
+        command("primeInput", expect=False, recording=track)
         require(initial["session"]["paused"] and "final" not in initial and "recording" not in initial, initial)
         # Input received before the first simulation step must remain a press.
         press = {"op": "key", "key": "W", "down": True}
