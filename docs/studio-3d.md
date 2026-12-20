@@ -427,6 +427,8 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 
 用 `ifscape studio op --session ID --op lighting --json` 查看编辑场景的全景设置、局部灯光和探针。`items` 包含源对象的局部变换、有效设置和转义后的 `path`。可用 `query` 按 ID、预制体名、`light`、`probe` 或资源路径查找，用 `offset` 和 `limit` 分页。已有该场景草稿的运行快照时，`runtime` 返回最近采样的游戏帧和渲染用量。试调窗里的数字跟随试调镜头，二者可能不同。`catalog` 的 `query` 可设为 `probe` 查找可放置的光照图。
 
+在灯光试调面板悬停渲染统计可查看候选光源、胶囊阴影与本帧上传字节数。`runtime.clusters.method` 区分计算着色器与纹理分区路径。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md)。
+
 例如，先用 `plan` 和 `compose` 放置 `{"source":"assets/light/window.ibl","id":"hall","position":[0,2.5,-4]}`，再对草稿提交以下 `changes`。已有对象可直接更改 `/entities/hall/probe/map`。全景引用改 `/environment/ibl`，灯片改 `/entities/灯具ID/light/cookie`。这两个字段允许空字符串，局部探针必须始终引用有效光照图。
 
 ```json

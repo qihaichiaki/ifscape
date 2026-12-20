@@ -71,6 +71,11 @@ def listing(session, args):
         fields = (
             "localLights",
             "lightOverflow",
+            "gridLights",
+            "clusters",
+            "lightUploadBytes",
+            "indirectShadows",
+            "indirectOverflow",
             "spotShadows",
             "projectors",
             "projectorOverflow",
