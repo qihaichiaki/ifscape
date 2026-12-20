@@ -155,6 +155,10 @@ def split(args, scene, library):
             raise Problem("unknown_entity", "Unknown scene entity.", entity=key)
     requested = {roots[k] for k in args.root}
     stay = {roots[k] for k in args.keep}
+    # Keep both sides of authored joint frames together. A static endpoint
+    # must not unload independently of its persistent dynamic partner.
+    for joint in scene.get("joints3d", ()):
+        stay.update((roots[joint["a"]], roots[joint["b"]]))
     if args.follow:
         stay.add(roots[args.follow])
     chosen = {}

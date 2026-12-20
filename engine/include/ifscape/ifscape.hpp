@@ -223,6 +223,29 @@ struct Body3D {
     float linearDamping = 0, angularDamping = 0;
     Vec3 displacement(Vec3 rotation) const;
 };
+// The world anchor and axis describe the frame at the time of attachment.
+// Motor or limit changes do not reset it. Hinge angles use degrees.
+struct Joint3D {
+    struct Motor {
+        float speed{}, maxForce{};
+        bool operator==(const Motor&) const = default;
+    };
+    std::string type = "fixed", a, b;
+    Vec3 anchor{0}, axis{0, 1, 0};
+    std::optional<Vec2> limits;
+    std::optional<Motor> motor;
+    bool collide = false, enabled = true;
+    float breakForce = 0, breakTorque = 0;
+    struct State {
+        bool active = false, broken = false;
+        Vec3 force{0}, torque{0};
+        float angle = 0, translation = 0;
+        uint64_t instance = 0;
+    } state; // read-only solver output, ignored on assignment
+    bool sameFrame(const Joint3D& rhs) const;
+    static Joint3D fromJson(const Json& value);
+    Json toJson(bool withState = false) const;
+};
 struct Entity : Transform {
     std::string id, parent;
     bool visible = true;
@@ -304,6 +327,9 @@ struct Ocean {
 };
 
 struct CollisionMesh3D;
+struct Solver3D {
+    uint16_t velocityIterations = 6, positionIterations = 3;
+};
 class World {
 public:
     std::string name;
@@ -313,6 +339,7 @@ public:
     std::optional<Ocean> ocean;
     Vec2 gravity2d{0};
     Vec3 gravity3d{0,-9.81f,0};
+    Solver3D solver3d;
     Json properties = Json::object(), prefabs = Json::object();
     // Stable references until that entity is destroyed or the scene is replaced.
     Entity& get(const std::string& id);
@@ -335,6 +362,8 @@ public:
     void impulse3D(const std::string& id, Vec3 impulse, std::optional<Vec3> point = {});
     void torque3D(const std::string& id, Vec3 torque);
     void angularImpulse3D(const std::string& id, Vec3 impulse);
+    const auto& joints3D() const { return joints_; }
+    void setJoint3D(const std::string& id, std::optional<Joint3D> joint);
     // Procedural colliders use a scene-local @name, file-backed ones load on demand.
     void defineCollisionMesh(std::string name, CollisionMesh3D geometry);
     const std::shared_ptr<const CollisionMesh3D>& collisionMesh(const Entity& entity) const;
@@ -362,6 +391,9 @@ private:
         Vec3 force{0}, torque{0};
     };
     std::map<std::string, Load3D> loads_;
+    std::map<std::string, Joint3D> joints_;
+    void loadJoints(const Json& source);
+    void validateJoint(const std::string& id, const Joint3D& joint) const;
     void accumulate3D(const std::string& id, Vec3 force, Vec3 torque, std::optional<Vec3> point);
     void loadAcoustics(const std::string& id,const Json& source);
     Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow);

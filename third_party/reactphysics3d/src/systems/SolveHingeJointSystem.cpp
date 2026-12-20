@@ -389,12 +389,13 @@ void SolveHingeJointSystem::solveVelocityConstraint() {
         // If the motor is enabled
         if (mHingeJointComponents.mIsMotorEnabled[i]) {
 
-            // Compute J*v for the motor
-            const decimal JvMotor = a1.dot(w1 - w2);
+            // Ifscape: the angular impulses applied below are -a1 and +a1.
+            // Use that same Jacobian for the relative speed of body 2.
+            const decimal JvMotor = a1.dot(w2 - w1);
 
             // Compute the Lagrange multiplier lambda for the motor
             const decimal maxMotorImpulse = mHingeJointComponents.mMaxMotorTorque[i] * mTimeStep;
-            decimal deltaLambdaMotor = mHingeJointComponents.mInverseMassMatrixLimitMotor[i] * (-JvMotor - mHingeJointComponents.mMotorSpeed[i]);
+            decimal deltaLambdaMotor = mHingeJointComponents.mInverseMassMatrixLimitMotor[i] * (mHingeJointComponents.mMotorSpeed[i] - JvMotor);
             decimal lambdaTemp = mHingeJointComponents.mImpulseMotor[i];
             mHingeJointComponents.mImpulseMotor[i] = clamp(mHingeJointComponents.mImpulseMotor[i] + deltaLambdaMotor, -maxMotorImpulse, maxMotorImpulse);
             deltaLambdaMotor = mHingeJointComponents.mImpulseMotor[i] - lambdaTemp;

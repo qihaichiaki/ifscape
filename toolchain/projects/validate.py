@@ -561,6 +561,11 @@ class Check:
         if not isinstance(data.get("name"), str) or not data.get("name"):
             self.issue("/name", "expected a scene name")
         self.fields("", data, vectors={"gravity2d": 2, "gravity3d": 3})
+        for key, value in self.obj("", data, "solver3d").items():
+            if key not in ("velocityIterations", "positionIterations"):
+                self.issue("/solver3d/" + pointer(key), "unknown solver parameter")
+            elif type(value) is not int or not 1 <= value <= 64:
+                self.issue("/solver3d/" + key, "expected 1..64 iterations")
         self.obj("", data, "properties")
         self.view(data)
         if library is None:
@@ -580,7 +585,7 @@ class Check:
         if not isinstance(data.get("entities"), list):
             self.issue("/entities", "expected an array")
             return
-        parents, locations = {}, {}
+        parents, locations, bodies = {}, {}, {}
         for i, item in enumerate(data["entities"]):
             path = f"/entities/{i}"
             if not isinstance(item, dict):
@@ -605,6 +610,12 @@ class Check:
                     self.issue(where + "/parent", "expected a parent id")
                     parent = ""
                 parents[name], locations[name] = parent, where
+                if "joints3d" in data and not parent and isinstance(part.get("body3d"), dict):
+                    bodies[name] = part["body3d"]
+        if "joints3d" in data:
+            from toolchain.projects.joints3d import check_joints
+
+            check_joints(self, data["joints3d"], bodies)
         if "partition" in data:
             check_partition(self, data["partition"], locations)
         if sounds.emitters or sounds.zones:

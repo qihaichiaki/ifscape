@@ -270,10 +270,14 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
-    } else if constexpr (std::is_same_v<Type,World>) {
+    } else if constexpr (std::is_same_v<Type, Solver3D>) {
+        a("velocityIterations", v.velocityIterations);
+        a("positionIterations", v.positionIterations);
+    } else if constexpr (std::is_same_v<Type, World>) {
         a("name",v.name); a("gravity2d",v.gravity2d); a("gravity3d",v.gravity3d);
         a("properties",v.properties); a("prefabs",v.prefabs);
-    } else static_assert(sizeof(T)==0, "Missing JSON schema");
+    } else
+        static_assert(sizeof(T) == 0, "Missing JSON schema");
 }
 template<class T> void read(const Json& j, const char* name, T& value) {
     if (!j.contains(name)) return;
@@ -523,6 +527,10 @@ void World::destroy(const std::string& id) {
     while (!pending.empty()) {
         auto key = std::move(pending.back()); pending.pop_back();
         if (!objects_.erase(key)) continue;
+        std::erase_if(joints_, [&](const auto& entry) {
+            const auto& j = entry.second;
+            return j.a == key || j.b == key;
+        });
         emitters_.erase(key);
         zones_.erase(key);
         loads_.erase(key);
@@ -553,6 +561,9 @@ Vec3 World::worldPoint(const std::string& id,Vec3 point) const {
 }
 std::pair<bool, bool> World::validatePhysics(bool mount) const {
     if (!finiteVector(gravity2d) || !finiteVector(gravity3d)) throw std::invalid_argument("invalid world gravity");
+    require(solver3d.velocityIterations >= 1 && solver3d.velocityIterations <= 64 && solver3d.positionIterations >= 1 &&
+                solver3d.positionIterations <= 64,
+            "solver3d iterations must be 1..64");
     bool plane = false, space = false;
     for (const auto& [id,e] : objects_) {
         if (e.body2d && e.body3d) throw std::invalid_argument(id+": conflicting physics dimensions");
@@ -567,6 +578,8 @@ std::pair<bool, bool> World::validatePhysics(bool mount) const {
                 collisionMesh(e);
         }
     }
+    for (const auto& [id, joint] : joints_)
+        validateJoint(id, joint);
     return {plane, space};
 }
 namespace {
@@ -864,6 +877,7 @@ World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
     read(description,"camera2d",w.camera2d); read(description,"camera3d",w.camera3d);
     read(description,"environment",w.environment);
     read(description,"ocean",w.ocean);
+    read(description, "solver3d", w.solver3d);
     const auto& entities = description.at("entities");
     require(entities.is_array(),"scene entities must be an array");
     for (const auto& source : entities) {
@@ -884,6 +898,8 @@ World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
         }
         catch (const std::exception& e) { throw std::invalid_argument("entity '" + id + "': " + e.what()); }
     }
+    if (description.contains("joints3d"))
+        w.loadJoints(description.at("joints3d"));
     w.validate();
     return w;
 }
@@ -891,6 +907,12 @@ Json World::toJson() const {
     Json j = write(*this);
     j["camera2d"] = write(camera2d); j["camera3d"] = write(camera3d); j["environment"] = write(environment);
     if (ocean) j["ocean"]=write(*ocean);
+    j["solver3d"] = write(solver3d);
+    for (const auto& [id, joint] : joints_) {
+        auto item = joint.toJson();
+        item["id"] = id;
+        j["joints3d"].push_back(std::move(item));
+    }
     auto& entities = j["entities"] = Json::array();
     for (const auto& [id,e] : objects_) {
         auto object = write(e);

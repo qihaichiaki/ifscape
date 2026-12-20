@@ -654,6 +654,10 @@ Json Runtime::inspect() const {
     auto& contacts=j["contacts"]=Json::array();
     for (const auto& pair : c.contacts)
         contacts.push_back(pair.toJson());
+    if (!c.world.joints3D().empty())
+        j["joints3d"] = Json::object();
+    for (const auto& [id, joint] : c.world.joints3D())
+        j["joints3d"][id] = joint.toJson(true);
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();

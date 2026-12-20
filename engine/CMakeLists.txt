@@ -56,6 +56,7 @@ add_library(ifscape_core STATIC
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
   src/physics/dynamics3d.cpp
+  src/physics/joints3d.cpp
   src/physics/mesh3d.cpp
   src/physics/physics.cpp
   src/physics/plane.cpp
@@ -76,6 +77,7 @@ add_library(ifscape_core STATIC
   src/scene/prefabs.cpp
   src/scene/sequence3d.cpp
   src/scene/world.cpp
+  src/scene/joints3d.cpp
   src/scripting/script.cpp
   src/scripting/script2d.cpp
   src/scripting/script3d.cpp

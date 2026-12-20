@@ -67,6 +67,16 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
             batch.emitters_.emplace(prefix + id, e);
         for (const auto& [id, z] : prototype.zones_)
             batch.zones_.emplace(prefix + id, z);
+        for (const auto& [local, source] : prototype.joints_) {
+            const auto id = prefix + local;
+            require(!w.joints_.contains(id), "joint ID already in use: " + id);
+            auto& joint = batch.joints_.emplace(id, source).first->second;
+            joint.a = prefix + source.a;
+            joint.b = prefix + source.b;
+            joint.anchor += cell.origin;
+            joint.state.instance = instance++;
+            require(finitePoint(joint.anchor), id + ": invalid translated joint anchor");
+        }
     }
     auto removing = [&](const std::string& id) {
         auto member = owner(id);
@@ -83,6 +93,9 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
     require(kept(w.emitters_) + batch.emitters_.size() <= World::maxEmitters3D, "too many active emitters");
     require(kept(w.zones_) + batch.zones_.size() <= World::maxAcousticZones, "too many active acoustic zones");
 
+    if (!departing.empty())
+        std::erase_if(w.joints_,
+                      [&](const auto& entry) { return removing(entry.second.a) || removing(entry.second.b); });
     for (auto key : departing) {
         const auto prefix = index_.cells[key].id + "/";
         auto it = w.objects_.lower_bound(prefix);
@@ -96,6 +109,7 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
     w.objects_.merge(batch.objects_);
     w.emitters_.merge(batch.emitters_);
     w.zones_.merge(batch.zones_);
+    w.joints_.merge(batch.joints_);
     w.nextInstance_ = instance;
     activations_ += arriving.size();
     departures_ += departing.size();
