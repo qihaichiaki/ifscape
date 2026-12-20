@@ -53,7 +53,20 @@ def texture(r, g, b):
 def fixture(root):
     assets = root / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
-    (assets / "scripts/main.lua").write_text("return {update=function(c) end}", encoding="utf8")
+    (assets / "scripts/main.lua").write_text(
+        """
+return {update=function(c)
+    local before=c.material3D("s9","satin")
+    if not before then return end
+    assert(before.clearcoatRoughness==0.5 and before.clearcoat==1)
+    assert(before.clearcoatMap=="assets/coat.png")
+    local reloaded=c.material3D("s9","satin",{source="assets/finish.material.json"})
+    assert(reloaded.clearcoatRoughness==0.25)
+    c.material3D("s9","satin",{clearcoatRoughness=0.5})
+end}
+""",
+        encoding="utf8",
+    )
     write_json(
         root / "game.json",
         dict(
@@ -145,9 +158,10 @@ def fixture(root):
     ]
     entities = grid([source(plate, f"panel{i}", v) for i, v in enumerate(panels)])
     (assets / "coat.png").write_bytes(texture(128, 255, 255))
-    entities[-1]["mesh"]["materials"] = {
-        "satin": {"clearcoat": 1, "clearcoatRoughness": 0.5, "clearcoatMap": "assets/coat.png"}
-    }
+    write_json(
+        assets / "finish.material.json", dict(clearcoat=1, clearcoatRoughness=0.25, clearcoatMap="assets/coat.png")
+    )
+    entities[-1]["mesh"]["materials"] = {"satin": dict(source="assets/finish.material.json", clearcoatRoughness=0.5)}
     write_json(
         root / "scenes/panels.json", dict(name="panels", camera3d=camera, environment=environment, entities=entities)
     )
@@ -189,6 +203,13 @@ def run(args):
 
         def load(item, temp):
             meta, planes = _read(item, temp, 0)
+            if scene == "panels":
+                sample = next(s for s in meta["draws"] if s.get("entity") == "s9")
+                require(sample["maps"]["source"] == "assets/finish.material.json", sample)
+                require(
+                    sample["maps"]["clearcoat"] == "assets/coat.png" and sample["finish"]["clearcoatRoughness"] == 0.5,
+                    sample,
+                )
             require(all(np.all(np.isfinite(x)) for x in planes), "nonfinite material")
             write_json(out / (scene + ".json"), meta)
             return planes

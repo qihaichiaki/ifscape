@@ -26,6 +26,7 @@
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
+#include "scene/components.hpp"
 #include "platform/glfw_gamepads.hpp"
 #include "core/hash.hpp"
 #include "rendering/cluster.hpp"

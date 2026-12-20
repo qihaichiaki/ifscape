@@ -41,6 +41,7 @@ def asset(name):
 def extension(name):
     for suffix in (
         ".prefab.json",
+        ".material.json",
         ".sound.json",
         ".sprite.json",
         ".graph.json",

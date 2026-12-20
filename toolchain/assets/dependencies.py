@@ -136,6 +136,8 @@ class Dependencies:
                                 kind = "soundBank"
                             elif name.endswith(".prefab.json"):
                                 kind = _prefab_kind(doc, at, target)
+                            elif name.endswith(".material.json"):
+                                kind = "material"
                             else:
                                 kind = "data"
                             self._add(name, at, target, kind)

@@ -60,13 +60,19 @@ void decode(const Json& value, NodeRules3D& rules) {
 Json encode(const NodeRules3D& rules) {
     return rules.values();
 }
-void decode(const Json& value, Materials& slots) {
+void decode(const Json& value, Materials& slots, scene::MaterialLibrary* library) {
     require(value.is_object(),"expected a material dictionary");
     slots.clear();
     for (const auto& [name,props]:value.items()) {
         require(!name.empty(),"missing material name");
-        try { scene::patch(slots[name],props); }
-        catch (const std::exception& e) { throw std::invalid_argument(name+": "+e.what()); }
+        try {
+            if (library)
+                library->apply(slots[name], props);
+            else
+                scene::patch(slots[name], props);
+        } catch (const std::exception& e) {
+            throw std::invalid_argument(name + ": " + e.what());
+        }
     }
 }
 Json encode(const Materials& slots) {
@@ -155,13 +161,17 @@ Json encode(const Occluders& volumes) {
 // Each component declares its fields once, for both scene loading and inspection.
 struct Reader {
     const Json& object;
+    scene::MaterialLibrary* library{};
     template<class T> void operator()(const char* name, T& value) const {
         if (!object.is_object()) throw std::invalid_argument("expected object");
         const auto it = object.find(name);
         if (it == object.end())
             return;
         try {
-            decode(*it, value);
+            if constexpr (std::is_same_v<T, Materials>)
+                decode(*it, value, library);
+            else
+                decode(*it, value);
         } catch (const std::exception& e) {
             throw std::invalid_argument(std::string(name) + ": " + e.what());
         }
@@ -340,22 +350,28 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else
         static_assert(sizeof(T) == 0, "Missing JSON schema");
 }
-template<class T> void read(const Json& j, const char* name, T& value) {
+template <class T> void read(const Json& j, const char* name, T& value, scene::MaterialLibrary* library = nullptr) {
     if (!j.contains(name)) return;
-    try { fields(Reader{j.at(name)},value); }
-    catch (const std::exception& e) { throw std::invalid_argument(std::string(name) + ": " + e.what()); }
+    try {
+        fields(Reader{j.at(name), library}, value);
+    } catch (const std::exception& e) {
+        throw std::invalid_argument(std::string(name) + ": " + e.what());
+    }
 }
-template<class T> void read(const Json& j, const char* name, std::optional<T>& value) {
-    if (j.contains(name)) read(j,name,value.emplace());
+template <class T>
+void read(const Json& j, const char* name, std::optional<T>& value, scene::MaterialLibrary* library = nullptr) {
+    if (j.contains(name))
+        read(j, name, value.emplace(), library);
 }
 template<class T> Json write(const T& value) {
     Json j = Json::object();
     fields(Writer{j},value);
     return j;
 }
-void loadEntity(Entity& entity, const Json& source) {
+void loadEntity(Entity& entity, const Json& source, scene::MaterialLibrary& library) {
     fields(Reader{source},entity);
-    read(source,"sprite",entity.sprite); read(source,"mesh",entity.mesh);
+    read(source, "sprite", entity.sprite);
+    read(source, "mesh", entity.mesh, &library);
     read(source,"body2d",entity.body2d); read(source,"body3d",entity.body3d);
     read(source,"light",entity.light);
     read(source,"probe",entity.probe);
@@ -559,9 +575,11 @@ Entity& World::create(std::string id, std::string prefab) {
     return it->second;
 }
 Entity& World::create(std::string id, const std::string& prefab, const Json& changes) {
-    return spawnPrefab(id, prefab, changes, true);
+    scene::MaterialLibrary library;
+    return spawnPrefab(id, prefab, changes, true, library);
 }
-Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow) {
+Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow,
+                           scene::MaterialLibrary& library) {
     const auto rows = scene::instantiate(prefabs, prefab, id, changes);
     const auto before = nextInstance_;
     size_t added = 0;
@@ -570,7 +588,7 @@ Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, con
             const auto& entityId = row.at("id").get_ref<const std::string&>();
             auto& e = create(entityId);
             ++added;
-            loadEntity(e, row);
+            loadEntity(e, row, library);
             loadAcoustics(entityId, row);
             if (validateNow) {
                 validateEntity(entityId, e);
@@ -678,6 +696,13 @@ void validateComponent(const Material3D& m) {
         "invalid clearcoat factor");
     require(factor(m.anisotropy) && std::isfinite(m.anisotropyRotation), "invalid anisotropy");
     require(m.ior == -1 || (m.ior >= 1 && std::isfinite(m.ior)), "expected an index of refraction >= 1");
+    for (const auto* texture : m.textures()) {
+        if (texture->empty())
+            continue;
+        const auto ext = assetExtension(*texture);
+        require(assetPath(*texture) && (ext == ".png" || ext == ".jpg" || ext == ".jpeg"),
+                "expected a material image (PNG or JPEG under assets/)");
+    }
 }
 bool probePath(std::string_view path) { return assetPath(path) && path.ends_with(".ibl"); }
 void validateComponent(const Emitter3D& e) {
@@ -835,6 +860,50 @@ template Json snapshot(const MorphWeight3D&);
 template void patch(MorphWeight3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
+void MaterialLibrary::apply(Material3D& value, const Json& changes) {
+    const auto it = changes.find("source");
+    if (it == changes.end())
+        return patch(value, changes);
+    const auto& path = it->get_ref<const std::string&>();
+    require(assetPath(path) && path.ends_with(".material.json"), "expected assets/*.material.json");
+    auto found = sources_.find(path);
+    if (found == sources_.end()) {
+        require(bool(read_), "missing material loader for " + path);
+        try {
+            Material3D base;
+            const auto doc = read_(path);
+            require(!doc.contains("source"), "a material asset cannot reference another material");
+            patch(base, doc);
+            base.sourceFile = path;
+            found = sources_.emplace(path, std::move(base)).first;
+        } catch (const std::exception& e) {
+            throw std::invalid_argument(path + ": " + e.what());
+        }
+    }
+    if (changes.size() == 1) {
+        value = found->second;
+        return;
+    }
+    auto overrides = changes;
+    overrides.erase("source");
+    auto candidate = found->second;
+    patch(candidate, overrides);
+    value = std::move(candidate);
+}
+void MaterialLibrary::freeze(Json& node) {
+    if (node.contains("mesh") && node.at("mesh").contains("materials")) {
+        for (auto& [slot, props] : node.at("mesh").at("materials").items()) {
+            if (!props.contains("source"))
+                continue;
+            Material3D value;
+            apply(value, props);
+            props = snapshot(value);
+        }
+    }
+    if (node.contains("children"))
+        for (auto& child : node.at("children"))
+            freeze(child);
+}
 } // namespace scene
 void World::setEmitter3D(const std::string& id,std::optional<Emitter3D> value) {
     get(id);
@@ -969,10 +1038,11 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
               "invalid sprite/atlas");
     }
 }
-World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
+World World::fromJson(const Json& description, const DocumentLoader& readAsset) {
     World w;
     fields(Reader{description},w);
-    scene::resolvePrefabs(w.prefabs, readPrefab);
+    scene::resolvePrefabs(w.prefabs, readAsset);
+    scene::MaterialLibrary library(readAsset);
     read(description,"camera2d",w.camera2d); read(description,"camera3d",w.camera3d);
     read(description,"environment",w.environment);
     read(description,"ocean",w.ocean);
@@ -987,15 +1057,24 @@ World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
                 auto changes = source;
                 changes.erase("prefab");
                 changes.erase("id");
-                w.spawnPrefab(id, name, changes, false);
+                w.spawnPrefab(id, name, changes, false, library);
             } else {
                 require(!source.contains("children") && !source.contains("source"),
                         "declare child hierarchies and sources in scene prefabs");
-                loadEntity(w.create(id), source);
+                loadEntity(w.create(id), source, library);
                 w.loadAcoustics(id, source);
             }
         }
         catch (const std::exception& e) { throw std::invalid_argument("entity '" + id + "': " + e.what()); }
+    }
+    // Resolve authored instance patches before freezing runtime templates.
+    // Changing the source on one instance must not retain the old base.
+    for (auto& [name, row] : w.prefabs.items()) {
+        try {
+            library.freeze(row);
+        } catch (const std::exception& e) {
+            throw std::invalid_argument("prefab '" + name + "': " + e.what());
+        }
     }
     if (description.contains("joints3d"))
         w.loadJoints(description.at("joints3d"));
