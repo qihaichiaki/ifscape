@@ -318,13 +318,32 @@ Json Runtime::observe(const Json& request) {
             const auto stats = live_->graphics->stats();
             if (stats.contains("stage")) {
                 const auto& stage = stats.at("stage");
-                for (const char* key :
-                     {"probeVolumes",         "localLights",       "lightOverflow",    "spotShadows",
-                      "projectors",           "projectorOverflow", "volumeLights",     "volumeOverflow",
-                      "reflectionDraws",      "shadowCache",       "clusters",         "gridLights",
-                      "lightUploadBytes",     "indirectShadows",   "indirectOverflow", "irradiance",
-                      "pointShadowSupported", "pointShadowLimit",  "pointShadows",     "pointShadowSize",
-                      "pointShadowOverflow",  "reflections"})
+                constexpr const char* fields[] = {"probeVolumes",
+                                                  "localLights",
+                                                  "lightOverflow",
+                                                  "spotShadows",
+                                                  "projectors",
+                                                  "projectorOverflow",
+                                                  "volumeLights",
+                                                  "volumeOverflow",
+                                                  "reflectionDraws",
+                                                  "shadowCache",
+                                                  "clusters",
+                                                  "gridLights",
+                                                  "lightUploadBytes",
+                                                  "indirectShadows",
+                                                  "indirectOverflow",
+                                                  "irradiance",
+                                                  "pointShadowSupported",
+                                                  "pointShadowLimit",
+                                                  "pointShadows",
+                                                  "pointShadowSize",
+                                                  "pointShadowOverflow",
+                                                  "reflections",
+                                                  "lights",
+                                                  "scatteringLights",
+                                                  "probes"};
+                for (const char* key : fields)
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
             }

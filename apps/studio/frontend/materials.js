@@ -150,7 +150,9 @@ class Materials extends Trial{
         color('color','染色')+scalar('alpha','不透明度')+'<h3>高光与透光</h3>'+
         weight('roughness','粗糙度')+weight('metallic','金属度')+scalar('transmission','透光度')+
         scalar('mirror','倒影比例')+
-        '<p class="hint">点击粗糙度或金属度标签恢复自动取值。倒影比例控制实时反射对环境镜面反射的替代程度。</p>';
+        '<p class="hint">点击粗糙度或金属度标签恢复自动取值。</p>'+
+        (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
+          '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
     }else if(tab==='glow'){
       html='<h3>附加自发光</h3>'+color('hue','发光色')+scalar('power','亮度',15,.05)+
         vector('emission','线性强度','RGB')+
@@ -235,6 +237,13 @@ class Materials extends Trial{
     data.power=Math.max(...data.emission);
     data.hue=hue(data.emission);
     this.headerState();
+    const hint=$('#materialReflection',this.panel);
+    if(hint){
+      const world=this.live.environment?.reflections??this.s.document.values.environment.reflections;
+      const effective=Math.max(world,data.mirror);
+      hint.textContent=`DXR 沿真实表面追踪，无需共享平面。倒影比例与全局强度 ${num(world)} 取较大值，当前为 ${num(effective)}。`+
+        (world&&world>=data.mirror?'要减弱反射，还需调低「环境 → 动态反射」中的全局强度。':'');
+    }
     for(const group of $$('.material-row',this.panel)){
       const key=group.dataset.key,field=this.field(key),changed=!same(data[field],original[field]);
       group.classList.toggle('touched',changed);

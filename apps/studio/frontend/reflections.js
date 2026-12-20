@@ -2,15 +2,15 @@
 // difference map is an inspection aid and is never composited into either.
 import {$,$$} from './ui.js';
 
-export const screenRows=[
-  ['screenReflections','反射强度',0,1],
+const reflectionRows=[
+  ['reflections','全局强度',0,1],
   ['reflectionDistance','追踪距离 m',.1,100,.1],
   ['reflectionThickness','厚度容差 m',.005,1,.005],
   ['reflectionRoughness','粗糙度上限',.1,1]
 ];
 
 export function validateReflections(env){
-  for(const [key,label,min,max] of screenRows){
+  for(const [key,label,min,max] of reflectionRows){
     const value=env[key],positive=key==='reflectionDistance'||key==='reflectionThickness';
     if(!Number.isFinite(value)||(positive?value<=0:value<min||value>max)){
       throw Error(label+(positive?' 需大于 0。':`需在 ${min} 到 ${max} 之间。`));
@@ -19,27 +19,32 @@ export function validateReflections(env){
 }
 
 function explain(data){
-  if(!data)return '播放器未报告屏幕反射状态。';
-  if(!data.supported)return '当前播放器不支持屏幕反射，沿用环境光与探针。可保存，换用支持的 Windows 播放器查看。';
-  if(!data.requested)return '当前播放器支持屏幕反射，强度为 0 时关闭。';
-  if(!data.enabled)return '已请求屏幕反射，本帧未生效。请检查渲染路径与设备资源。';
+  if(!data)return '播放器未报告动态反射状态。';
+  const method={dxr:'DXR 光线追踪',screen:'屏幕空间反射'}[data.method]||'动态反射';
+  if(!data.supported)return `当前播放器不支持${method}。可继续试调与保存。`;
+  if(!data.requested)return method+'　·　关闭';
+  if(!data.enabled)return `已请求${method}，本帧未生效。请检查渲染路径与设备资源。`;
   const bytes=data.targetBytes;
   const amount=bytes>=1048576?(bytes/1048576).toFixed(1)+' MiB':Math.ceil(bytes/1024)+' KiB';
-  return `本帧已启用　·　反射缓冲 ${amount}`;
+  const mirrors=data.materialMirrors?`　·　材质倒影 ${data.materialMirrors} 批`:'';
+  return `${method} 已启用${mirrors}　·　反射缓冲 ${amount}`;
 }
 
-export class ScreenReflections {
+export class Reflections {
   constructor(desk){
     this.desk=desk;
   }
-  get active(){return this.desk.environmentTab==='screen'&&this.desk.tab==='ibl';}
+  get active(){return this.desk.environmentTab==='reflections'&&this.desk.tab==='ibl';}
+  get rows(){
+    return this.desk.mirror.viaRays?reflectionRows.filter(([k])=>k!=='reflectionThickness'):reflectionRows;
+  }
   get isolating(){return this.active&&!!this.only&&this.desk.writeCamera;}
   reference({request}){
     if(!this.isolating)return;
-    const environment={...request.environment,screenReflections:0};
-    // These controls are inert at zero strength. While dragging any one
-    // of them, only the right-hand frame needs to be rendered again.
-    for(const [key] of screenRows.slice(1))delete environment[key];
+    const environment={...request.environment,reflections:0};
+    // With DXR, material mirrors still respond to distance and roughness
+    // at zero global strength. Keep those settings identical on both sides.
+    if(!this.desk.mirror.viaRays)for(const [key] of reflectionRows.slice(1))delete environment[key];
     return {...request,environment};
   }
   mount(){
@@ -53,21 +58,24 @@ export class ScreenReflections {
         if(this.active)this.refresh();
       });
     }
+    const hint=this.desk.mirror.viaRays?
+      '光线可追踪画面外的物体。曲面也可单独设置材质「倒影比例」，与全局强度取较大值。全局设为 0 时仍保留材质倒影。':
+      '追踪画面内的不透明物体，屏外沿用探针或环境光。指定的平面镜优先。反射断裂可略增厚度容差，倒影穿帮则减小。';
     panel.insertAdjacentHTML('beforeend',`<div class="field-controls">
       <button id="reflectionSwitch"></button>
-      ${writeCamera?'<label><input id="reflectionOnly" type="checkbox">只对比屏幕反射</label>':''}
+      ${writeCamera?'<label><input id="reflectionOnly" type="checkbox">只对比全局强度</label>':''}
       </div>
       <div id="reflectionStatus" role="status"></div>
       <div id="reflectionDelta" hidden>
-        <canvas aria-label="屏幕反射对画面颜色的影响"></canvas>
+        <canvas aria-label="全局反射强度对画面颜色的影响"></canvas>
         <p class="field-readout"></p>
       </div>
-      <p class="hint">适合湿路面、抛光石材和金属。只追踪画面内的不透明物体，屏外沿用探针或环境光。指定的平面镜优先。</p>
-      <p class="hint">反射断裂可略增厚度容差，倒影穿帮则减小。增大粗糙度上限，让较粗糙的材质也参与。</p>`);
+      <p class="hint">${hint}</p>
+      <p class="hint">增大粗糙度上限，让较粗糙的材质也参与。</p>`);
     $('#reflectionSwitch').onclick=()=>{
-      const strength=this.desk.values.environment.screenReflections;
+      const strength=this.desk.values.environment.reflections;
       if(strength>0)this.saved=strength;
-      this.desk.change('screenReflections',strength>0?0:this.saved||.8);
+      this.desk.change('reflections',strength>0?0:this.saved||.8);
     };
     if(writeCamera)$('#reflectionOnly').onchange=e=>{
       this.only=e.target.checked;
@@ -77,18 +85,18 @@ export class ScreenReflections {
   }
   refresh(){
     if(!this.active)return;
-    const strength=this.desk.values.environment.screenReflections;
-    $('#reflectionSwitch').textContent=strength>0?'关闭反射':this.saved?'恢复强度':'试用 80%';
+    const strength=this.desk.values.environment.reflections;
+    $('#reflectionSwitch').textContent=strength>0?'全局设为 0':this.saved?'恢复强度':'试用 80%';
     if(!this.desk.writeCamera)return;
     const [left,right]=$$('#lightWipe span',this.desk.frame);
-    left.textContent=this.isolating?'关闭屏幕反射':this.desk.beforeName;
-    right.textContent=this.isolating?'反射试调':'试调';
+    left.textContent=this.isolating?'全局强度 0':this.desk.beforeName;
+    right.textContent=this.isolating?'全局试调':'试调';
     $('#reflectionOnly').checked=this.isolating;
     if(!this.isolating)$('#reflectionDelta').hidden=true;
   }
   render(stats){
     if(!this.active)return;
-    const info=stats?.screenReflections,note=$('#reflectionStatus');
+    const info=stats?.reflections,note=$('#reflectionStatus');
     note.textContent=explain(info);
     note.classList.toggle('fallback',!info?.supported||info.requested&&!info.enabled);
     const delta=$('#reflectionDelta');
