@@ -18,7 +18,8 @@ class Temporal {
     void batch();
     bool compatibleSkin(uint64_t owner, unsigned primitive);
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                std::span<const float> morph, float sway, uint64_t stream);
+                std::span<const float> morph, float sway, uint64_t stream, float terrainWeight);
+    float priorTerrain() const { return previous_ ? previous_->terrainWeight : 0.f; }
     void bind(GLuint currentBones);
     void resolve(const Target& scene, const Multisample& coverage);
     size_t bytes() const;
@@ -47,6 +48,7 @@ class Temporal {
     struct Surface {
         Mat4 model{0};
         float sway{};
+        float terrainWeight{};
         uint64_t stamp{};
         std::vector<float> morph;
         size_t palette{}; // 1-based in the corresponding frame, 0 for rigid

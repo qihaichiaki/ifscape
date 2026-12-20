@@ -192,6 +192,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
     )
     yield Check(
+        "terrain",
+        "tests/visual/terrain.py",
+        "windows+art",
+        ("--work", work / "terrain", "--reports", reports / "terrain", *parallel),
+    )
+    yield Check(
         "point_shadows",
         "tests/visual/point_shadows.py",
         "windows+art",
@@ -524,6 +530,10 @@ AREAS = {
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
     "toolchain/assets/lod": "cli.lod skinning",
+    "toolchain/assets/publish.py": "cli.terrain cli.batch",
+    "toolchain/assets/terrain": "cli.terrain terrain studio_terrain",
+    "engine/shaders/terrain.glsl": "terrain",
+    "docs/terrain.md": "cli.terrain terrain",
     "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",

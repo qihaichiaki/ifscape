@@ -32,6 +32,9 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
     if (v.empty() || indices.empty() || indices.size()%3) throw std::runtime_error("invalid triangle list");
     Range range;
     for (const auto& item:v) range.extend(item.position);
+    if (terrainTarget)
+        for (const auto& item : v)
+            range.extend({item.position.x, item.joints.x, item.position.z});
     box=range.box();
     if (skin>=0) {
         std::array<Range, animation::maxSkinJoints> joints;

@@ -12,7 +12,7 @@ from PIL import Image
 from toolchain.projects.partition import number
 from toolchain.projects.project import Problem
 from toolchain.workspace.workspace import policy
-from .terrain_mesh import normals
+from .terrain_mesh import lattice, normals
 
 
 def fail(where, message):
@@ -125,7 +125,14 @@ class Landscape:
         self.span = [dx * self.tile, dz * self.tile]
         self.height *= amplitude
         self.height += self.origin[1]
-        self.normal = normals(self.height, dx, dz)
+        x, self.qx = lattice(np.linspace(self.origin[0], self.origin[0] + width, self.cols + 1))
+        z, self.qz = lattice(np.linspace(self.origin[2], self.origin[2] + depth, self.rows + 1))
+        if np.any(np.diff(x) <= 0) or np.any(np.diff(z) <= 0):
+            fail("/origin", "terrain vertices coincide at this distance from the world origin")
+        self.x = x
+        self.z = z
+        self.height, self.qy = lattice(self.height)
+        self.normal = normals(self.height, x.astype(float), z.astype(float))
         slope = np.degrees(np.arccos(np.clip(self.normal[:, :, 1], 0, 1)))
         layers = recipe.get("layers", [{"name": "ground", "albedo": "#98a17e"}])
         if not isinstance(layers, list) or not 1 <= len(layers) <= 4:
@@ -241,7 +248,9 @@ class Landscape:
 
     def material(self, x, z):
         u, v = self.origin[0] + x * self.step[0], self.origin[2] + z * self.step[1]
-        ground = dict(tiles=self.period, corner=[u, v], span=self.span, heightBlend=self.height_blend)
+        ground = dict(
+            tiles=self.period, layers=self.layers, corner=[u, v], span=self.span, heightBlend=self.height_blend
+        )
         return dict(
             name=self.identifier,
             extras=dict(ifscapeGround=ground),
@@ -280,7 +289,12 @@ class Landscape:
         v = (z - self.origin[2]) / self.step[1]
         if not -1.0e-8 <= u <= self.cols + 1.0e-8 or not -1.0e-8 <= v <= self.rows + 1.0e-8:
             fail("/at", "outside the terrain bounds")
-        u, v = max(0, min(u, self.cols)), max(0, min(v, self.rows))
+
+        def index(axis, p):
+            i = max(0, min(len(axis) - 2, int(np.searchsorted(axis, p)) - 1))
+            return i + max(0.0, min(1.0, (p - float(axis[i])) / float(axis[i + 1] - axis[i])))
+
+        u, v = index(self.x, x), index(self.z, z)
         i, j = min(int(u), self.cols - 1), min(int(v), self.rows - 1)
         fx, fz = u - i, v - j
         tx, tz = i // self.tile, j // self.tile

@@ -6,6 +6,7 @@ incident binary triangle trees. Retain every perimeter sample at every LOD.
 
 from functools import lru_cache
 import json
+import math
 import struct
 
 import numpy as np
@@ -103,18 +104,48 @@ def normals(height, dx, dz):
     return np.stack((-x * inv, inv, -z * inv), axis=-1).astype("<f4")
 
 
+def lattice(values):
+    """Use the finest common binary unit that can represent local differences.
+
+    Round once before tiling. Both copies of an edge then give identical
+    float32 world coordinates after adding their different local centers.
+    """
+    lo, hi = float(values.min()), float(values.max())
+    largest = max(abs(lo), abs(hi), hi - lo)
+    unit = 2.0 ** (math.ceil(math.log2(largest)) - 24) if largest else 0.0
+    if not unit:
+        return values.astype("<f4"), unit
+    result = np.rint(values / unit).astype("<f4")
+    result *= unit
+    return result, unit
+
+
+def project(height, normal, coarse):
+    """Prolong the far surface onto the fine grid, including its shading normals."""
+    result = np.dstack((height, normal)).reshape(-1, 4)
+    retained = np.zeros(len(result), dtype=bool)
+    retained[coarse.ravel()] = True
+    for faces in hierarchy(height.shape[0] - 1)[:-1]:
+        a, b, _ = faces.T
+        mid = (a + b) // 2
+        fill = ~retained[mid]
+        result[mid[fill]] = (result[a[fill]] + result[b[fill]]) * 0.5
+    return result
+
+
 def _align(payload):
     payload.extend(bytes(-len(payload) % 4))
 
 
-def pack(height, normal, faces, span, material, weights):
+def pack(height, normal, faces, axes, material, weights, *, level=None):
     """Compact indexed GLB, per-tile weights and shared project textures."""
     n = height.shape[0] - 1
     used, indices = np.unique(faces.ravel(), return_inverse=True)
     z, x = np.divmod(used, n + 1)
     uv = np.stack((x, z), axis=1).astype("<f4") / n
     p = np.empty((len(used), 3), dtype="<f4")
-    p[:, (0, 2)] = (uv - 0.5) * span
+    p[:, 0] = axes[0][x]
+    p[:, 2] = axes[1][z]
     p[:, 1] = height[z, x]
     norm = normal[z, x]
     # Tangent is the projection of +X along the slope. V increases toward
@@ -148,6 +179,8 @@ def pack(height, normal, faces, span, material, weights):
         TANGENT=accessor(tangent, "VEC4"),
         TEXCOORD_0=accessor(uv, "VEC2"),
     )
+    if level is not None:
+        attrs["_IFSCAPE_LOD"] = accessor(level[used].astype("<f4"), "VEC4")
     faces_index = accessor(
         indices.astype("<u2" if len(used) <= 65536 else "<u4"), "SCALAR", 5123 if len(used) <= 65536 else 5125
     )
