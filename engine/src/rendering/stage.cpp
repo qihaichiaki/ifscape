@@ -85,6 +85,7 @@ void Stage::clearFrame() {
     lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
     shadowCalls_=shadowTriangles_=rejected_=0;
+    history_.clearFrame();
 }
 void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit) {
     const auto& file=far?mesh.lodModel:mesh.model;
@@ -203,6 +204,30 @@ void Stage::uploadGroup(const Primitive&) {
     glVertexAttribPointer(12,1,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,transition)));
     glEnableVertexAttribArray(12); glVertexAttribDivisor(12,1);
 }
+void Stage::buildQueue(const Mat4& vp, Pass pass) {
+    const bool picking = pass == Pass::Pick, shadow = pass == Pass::Shadow;
+    queue_.clear();
+    const auto rows = glm::transpose(vp);
+    Vec3 margin;
+    for (int axis = 0; axis < 3; ++axis)
+        margin[axis] = (glm::length(Vec3(rows[3])) + glm::length(Vec3(rows[axis]))) * glm::length(wind_) * 1.25f;
+    for (const auto& item : items_) {
+        // Picking chooses the dominant surface throughout a blend. Scene
+        // IDs, point edits and material names must not flicker between pixels.
+        if (picking && (item.transition < 0 ? item.transition <= -.5f : item.transition < .5f))
+            continue;
+        if (!picking && item.transparent != (pass == Pass::Transparent))
+            continue;
+        if (shadow && !item.mesh->castShadow)
+            continue;
+        if (!inFrustum(item.box, vp * item.transform, margin, item.surface->sway)) {
+            if (!picking)
+                ++rejected_;
+            continue;
+        }
+        queue_.push_back(&item);
+    }
+}
 void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
                        ,const PickPalette* ids
@@ -225,25 +250,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // Reuse the exact back-to-front queue of the transparent pass.
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
-    } else {
-        queue_.clear();
-        const auto rows=glm::transpose(vp);
-        Vec3 margin;
-        for (int axis=0;axis<3;++axis)
-            margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
-        for (const auto& item:items_) {
-            // Picking chooses the dominant surface throughout a blend. Scene
-            // IDs, point edits and material names must not flicker between pixels.
-            if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
-            if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
-            if (shadow && !item.mesh->castShadow) continue;
-            if (!inFrustum(item.box,vp*item.transform,margin,item.surface->sway)) {
-                if (!picking) ++rejected_;
-                continue;
-            }
-            queue_.push_back(&item);
-        }
-    }
+    } else if (!shadow)
+        buildQueue(vp, pass);
     const std::vector<Mat4>* previous=nullptr;
     std::optional<Probes::Pair> bound;
     for (size_t i=0;i<queue_.size();) {
@@ -422,12 +430,15 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     gather(c,true); lights_.gather(c.world,textures_);
     pipeline_.resize(viewport,c.world);
     shadows_.prepare(camera,c.world.environment);
+    history_.enable(c.world.environment.shadowCache);
     timer_.mark("gather");
     if (shadows_.count() || lights_.shadows()) {
         glDepthMask(GL_TRUE);
         glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
-        for (int i=0;i<shadows_.count();++i) renderPass(depth_,shadows_.begin(i),Pass::Shadow);
-        for (int i=0;i<lights_.shadows();++i) renderPass(depth_,lights_.begin(i),Pass::Shadow);
+        for (int i = 0; i < shadows_.count(); ++i)
+            drawShadow(shadows_.shadow(i), i);
+        for (int i = 0; i < lights_.shadows(); ++i)
+            drawShadow(lights_.shadow(i), i + 3);
         glDisable(GL_POLYGON_OFFSET_FILL);
         checkGL("shadow pass");
         timer_.mark("shadows");
@@ -495,20 +506,42 @@ Json Stage::stats() const {
         for (const auto& [name,clip]:model.clips) animations[file][name]=clip.duration;
         skins+=model.skins.size();
     }
-    Json result={{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
-            {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
-            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
-            {"spotShadows",lights_.shadows()},{"projectors",lights_.projections()},{"projectorOverflow",lights_.dropped()},
-            {"volumeLights",lights_.volumes()},{"volumeOverflow",lights_.volumeOverflow()},
-            {"indirectShadows",lights_.occluders()},{"indirectOverflow",lights_.occlusionOverflow()},
-            {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
-            {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
-            {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
-            {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
-            {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
-            {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
+    Json result = {{"modelCount", models_.size()},
+                   {"primitiveCount", parts},
+                   {"meshBytes", bytes},
+                   {"hdr", pipeline_.hdr()},
+                   {"samples", pipeline_.coverage.samples()},
+                   {"probeCount", probes_.count()},
+                   {"probeBytes", probes_.bytes()},
+                   {"probeVolumes", probes_.volumes()},
+                   {"targetBytes", pipeline_.bytes() + shadows_.bytes() + lights_.bytes() + history_.gpuBytes() +
+                                       (clouds_ ? clouds_->bytes() : 0)},
+                   {"spotShadows", lights_.shadows()},
+                   {"projectors", lights_.projections()},
+                   {"projectorOverflow", lights_.dropped()},
+                   {"volumeLights", lights_.volumes()},
+                   {"volumeOverflow", lights_.volumeOverflow()},
+                   {"indirectShadows", lights_.occluders()},
+                   {"indirectOverflow", lights_.occlusionOverflow()},
+                   {"skinnedRigs", skins},
+                   {"animations", animations},
+                   {"visibleDraws", visible_},
+                   {"savedDraws", batched_},
+                   {"distanceCulled", culled_},
+                   {"reducedDetails", reduced_},
+                   {"reflectionDraws", mirrorCalls_},
+                   {"localLights", lights_.total()},
+                   {"gridLights", lights_.count()},
+                   {"shadowDraws", shadowCalls_},
+                   {"shadowTriangles", shadowTriangles_},
+                   {"frustumCulled", rejected_},
+                   {"lightOverflow", lights_.overflow()},
+                   {"lightUploadBytes", lights_.uploadBytes()},
+                   {"shadowCascades", shadows_.count()},
+                   {"drawnTrianglesWithShadows", triangles_},
+                   {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
+    result["shadowCache"] = history_.describe();
     if (morphSlots) {
         result["morphTargets"]=morphSlots;
         result["morphGeometryBytes"]=morphBytes;

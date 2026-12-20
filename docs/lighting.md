@@ -22,6 +22,26 @@
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
 
+## 原生阴影缓存
+
+Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false` 可强制完整重绘，便于核对新关卡。在 GL 3.3 和 Web 上，阴影始终按整层更新。配置不改变灯光预算、投影分辨率与滤波方式。
+
+没有变化就保留整层。物体移动、消失或改变剪裁贴图时，更新区域会同时覆盖新旧投影。蒙皮、形态键和风吹顶点会触发更新。投影矩阵变化、深度层重分配或单层超过 16384 个投影图元组会完整绘制。光源优先级决定哪些灯获得投影，选中集合不变时，各灯的深度纹理层保持稳定。
+
+同一聚光灯照到大量固定建筑和活动角色时，若固定部分连续三次更新保持稳定，且重绘区域较大，可额外保存固定部分深度。后续更新先恢复受影响区域中的建筑深度，再画剩余物体。每帧最多新增一份，每盏约 4 MiB，共至多 32 MiB。关闭缓存会释放这些纹理。太阳光级联使用原位更新。思路参考 [Unreal Engine 的阴影失效与静动分离](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)，若境使用常规深度纹理、矩形裁剪和 [OpenGL 同格式图像复制](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_copy_image.txt)。
+
+查看 `resources.gpu.stage.shadowCache`。首张截图常常只有完整绘制，要观察连续帧或在回放里多次捕获。
+
+| 指标 | 含义 |
+| --- | --- |
+| `reusedLayers`、`partialLayers`、`fullLayers` | 本帧保留、局部刷新、整层刷新的数量 |
+| `baseBuilds`、`baseRestores` | 本帧生成及复用的固定投影深度份数 |
+| `updatedTexels`、`totalTexels` | 本帧刷新矩形总面积与全部活动层面积，包括从固定深度恢复的区域 |
+| `savedCasters`、`savedTriangles` | 相对每层完整绘制省去的投影图元组及三角形数 |
+| `cpuBytes`、`gpuBytes` | 缓存中动态数组的容量估计和附加深度纹理的估计字节，后者已计入 `targetBytes` |
+
+运行 `python -B -m tests shadow_refresh` 对照缓存和完整绘制，覆盖静止、运动、删除、翻转、风力、相机、光源排序和存储扩容。结合[帧分析](frame-profile.md)查看实际耗时。刷新面积和绘制次数不等于 GPU 时间。
+
 ## 衡量每一盏灯的代价
 
 实机报告里的 `resources.gpu.stage.drawnTrianglesWithShadows` 统计主视图、倒影、海面和阴影通道提交的三角形，包含重复绘制。单独查看 `shadowTriangles` 和 `shadowDraws` 评估投影网格的成本。`frustumCulled` 统计各通道中被视锥排除的网格图元组，同一组可能计数多次。
