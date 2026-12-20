@@ -51,6 +51,8 @@ python ifscape.py live PROJECT --dev --close --json
 
 Windows 工作台在重载草稿时可复用上次检查的实体快照。仅隐藏开发播放器协商 `entityDelta` 后启用。首次仍读取完整世界，后续逐个比较实际运行值，包含脚本、物理和父级变换引起的变化。缓存只保留一帧，按行和存储容量计不超过 64 MiB。对象不足 256 个、超过 131072 个、ID 集合改变或变化过大时传完整帧。浏览器丢失基线时重新读取同一次检查，不重复执行修改。`state --full`、`inspect` 和反馈仍能读取完整现场。
 
+关闭未显示的私有预览时，`ownerPreview` 中的 `release` 允许启动者省略最后一次世界检查。播放器仍按正常流程停止并报告资源释放结果，启动者等待进程退出。使用 `--record` 录制或已经显示过游戏窗口的播放器不会启用这个操作。
+
 - `status` 返回 `session.ticks`、场景、当前帧、暂停和面板状态。`hold` 原子暂停并返回 `recording`、`final`、`sessionTicks` 和 `sessionScenes`。附 `closePanel:true` 可关闭本机 F8 面板。
 - `seek` 传入从初始场景开始的 `recording` 输入前缀，成功时停在目标步，失败时保留原现场。可通过 `--script -` 从标准输入传整个操作。`resume` 可附 `releaseInput:true` 释放按键、`show:true` 显示独立窗口。
 - `observe` 的 `query` 可传镜头和 `point` 做拾取。无拾取请求时可返回原生 PNG 数据网址 `image`。工作台的游戏截图、输入试播和 F8 反馈使用 `{"op":"session","action":"observe","gameOnly":true,"query":{}}`，保留游戏脚本绘制的界面，隐藏调试面板。普通观察镜头不含游戏界面。用 `--select /session/ticks` 等字段指针可减少返回量。此组命令的指针从整个响应开始。

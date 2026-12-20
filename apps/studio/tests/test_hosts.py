@@ -89,8 +89,30 @@ class ProcessAdapter(unittest.TestCase):
                 self.player.close.assert_called_once()
 
     def test_revealing_player_revokes_owner_preview(self):
-        self.player.request.return_value = {"ok": True, "host": {**SESSION, "ownerPreview": ["rgba8", "remount"]}}
+        self.player.request.return_value = {
+            "ok": True,
+            "host": {**SESSION, "ownerPreview": ["rgba8", "remount", "release"]},
+        }
         self.assertTrue(self.player.supports_preview("remount"))
         self.player.request.return_value = {"ok": True}
         self.player.session("resume", show=True)
         self.assertFalse(self.player.supports_preview("remount"))
+        self.assertFalse(self.player.supports_preview("release"))
+
+    def test_owned_preview_close_keeps_the_release_receipt_and_normal_quit_fallback(self):
+        for supported, accepted, operations in (
+            (True, True, ["release"]),
+            (True, False, ["release", "quit"]),
+            (False, True, ["quit"]),
+        ):
+            player = WindowsPlayer(self.player.folder, 2, Mock())
+            player.descriptor = {"ownerPreview": ["release"] if supported else []}
+            player.running = Mock(side_effect=[True, True, False])
+            player.request = Mock(return_value={"ok": accepted})
+            player.released = Mock(return_value={"gpuObjects": 0})
+            self.assertEqual(player.close(), {"gpuObjects": 0})
+            self.assertEqual(
+                [c.args[0].get("action", c.args[0]["op"]) for c in player.request.call_args_list], operations
+            )
+            player.released.assert_called_once()
+            player._process.terminate.assert_not_called()

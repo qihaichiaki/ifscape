@@ -266,7 +266,7 @@ def exercise(exe, reports):
         host = description["host"]
         require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
         require(
-            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta"}
+            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta", "release"}
             and "point" in host["observe"],
             host,
         )
@@ -289,6 +289,9 @@ def exercise(exe, reports):
         require(not session("resume")["ok"], "accepted preview takeover")
         fresh = session("seek", recording={"steps": []})
         require(fresh["ok"] and "initial" not in fresh["recording"], "failed to reset after preview")
+        closed = session("release")
+        require(closed["ok"] and "final" not in closed, "release inspected a discarded world")
+        require(preview.proc.wait(timeout=10) == 0, "preview did not exit cleanly")
     with native(exe, record=reports / "recorded.json") as player:
 
         def command(action, *, expect=True, **payload):
@@ -298,6 +301,7 @@ def exercise(exe, reports):
 
         initial = command("status")
         require(command("describe")["host"]["ownerPreview"] == [], "recording host advertised private preview")
+        command("release", expect=False)
         command("remount", expect=False)
         command("primeInput", expect=False, recording=track)
         require(initial["session"]["paused"] and "final" not in initial and "recording" not in initial, initial)
