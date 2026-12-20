@@ -165,8 +165,14 @@ class NativeHost:
         require(isinstance(query, dict), "缺少观察参数。")
         return checked(self.player.session("observe", query=query))
 
+    @staticmethod
+    def game_frame(player):
+        # Use the game's complete draw pass including Lua UI, without the
+        # developer panel. A camera observation deliberately omits both.
+        return checked(player.session("observe", gameOnly=True, query={}))
+
     def picture(self, reply):
-        view = self.observe({})
+        view = self.game_frame(self.player)
         require(
             view["session"]["ticks"] == reply["session"]["ticks"], "等待画面期间玩家已继续运行，请重试。", "wrong_tick"
         )
@@ -233,7 +239,7 @@ class NativeHost:
             steps = self.drive(request.get("steps"))
             result = checked(player.request({"steps": steps, "trackSessions": True}))
             if request.get("image"):
-                result["image"] = checked(player.session("observe", query={}))["image"]
+                result["image"] = self.game_frame(player)["image"]
             return result
         raise Problem("unknown_operation", "不支持的独立试播操作。")
 
@@ -322,6 +328,9 @@ class NativeHost:
             self.mount(self.s)
         require(self.content == self.s.doc.content, "玩家尚未载入当前草稿。", "preview_pending")
         if kind == "observe":
+            if request.get("gameOnly") is True:
+                require(not request.get("query"), "游戏原画面不接受观察镜头参数。")
+                return self.game_frame(self.player)
             return self.observe(request.get("query"))
         if kind == "trial":
             return self.trial(request)
