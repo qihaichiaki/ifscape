@@ -126,7 +126,8 @@ static void checkArrival(const Json& value) {
     };
     visit(visit,value,0);
 }
-void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload,Json arrival) {
+void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Session* reuse, Json* reload, Json arrival,
+                      std::optional<Assets::Trial>* deferredMedia) {
     checkArrival(arrival);
     // Build the next session while the old one is still usable. Failed shader,
     // file, scene and game-start operations roll back as a single replacement.
@@ -138,7 +139,10 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     auto preload=cfg.value("preload",Json::array());
     if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
     audio::expandSoundBanks(*data,preload);
-    std::optional<Assets::Trial> trial;
+    // Studio can validate a first draw in an isolated Runtime before
+    // accepting a replacement. Preserve the old media until that commits.
+    std::optional<Assets::Trial> immediateMedia;
+    auto& trial = deferredMedia ? *deferredMedia : immediateMedia;
     if (reload) {
         if (reuse && reuse->ctx.pixelArt!=pixelArt) {
             (*reload)["pixelArtChanged"]=true;
@@ -253,7 +257,8 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
         throw;
     }
     const bool sharedRenderer=reuse && s.graphics && s.graphics==reuse->graphics;
-    if (trial) trial->commit(!sharedRenderer);
+    if (immediateMedia)
+        immediateMedia->commit(!sharedRenderer);
     s.preparedFiles=reuse && (!reload || sharedRenderer)?reuse->preparedFiles:s.assets->count();
     if (!live_) {
         paused_=false; overlay_=false;

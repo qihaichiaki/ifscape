@@ -77,6 +77,7 @@ public:
     void tryChange();
 #ifndef __EMSCRIPTEN__
     void seek(const Json& recording);
+    void remount(const Json& request, Json& result);
     Json previewControls_;
 #endif
     void publish(Json document);
