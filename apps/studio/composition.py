@@ -45,6 +45,12 @@ def describe():
             "fields": list(ANIMATION),
             "preview": "Use the returned pose as motion on catalog.preview or plan.add, then compose.add.",
         },
+        "attachments": {
+            "add": [{"source": "prefab:mantle", "parent": "actor", "parentNode": "spine_03"}],
+            "space": "local to the final animated node, including scale",
+            "preview": "Use catalog.preview for the prefab mount offset and motion for exact node names.",
+            "apply": "Pass add to plan and then compose. Omit local transforms to inherit prefab defaults.",
+        },
         "terrainBrush": {
             "target": "<tile-id>",
             "surface": "terrain",
@@ -187,6 +193,11 @@ def prefab_entry(name, file, template, models):
         "row": row,
         "box": box,
         "visual": {k: root[k] for k in VISUAL if k in root},
+        "attachment": {
+            "position": root.get("position", ZERO),
+            "node": template.get("parentNode", ""),
+            "rigid": bool(root.get("body3d") or root.get("body2d")),
+        },
     }
     if file:
         entry["file"] = file
@@ -305,7 +316,9 @@ def listing(session, args):
         total += 1
         if not offset < total <= offset + limit:
             continue
-        row = {k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry}
+        row = {
+            k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount", "attachment") if k in entry
+        }
         if entry["kind"] == "prefab":
             row["registered"] = entry["label"] in session.doc.docs[session.doc.scene].get("prefabs", {})
         if file:
@@ -403,6 +416,10 @@ def placements(items, session, used):
         if "motion" in item:
             entry = opening_pose(session, entry, item["motion"])
         stem = entry["label"] if entry["kind"] == "prefab" else PurePosixPath(source.lstrip("@")).stem
+        if entry["kind"] == "prefab" and item.get("parentNode") and isinstance(item.get("parent"), str):
+            # Do not consume a bare prefab name such as 'mantle' that the
+            # game script may use later for a dynamically spawned instance.
+            stem = f"{item['parent']}_{stem}"
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
         if "light" in item:

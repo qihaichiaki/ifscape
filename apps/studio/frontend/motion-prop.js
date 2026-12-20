@@ -1,7 +1,11 @@
 // A visual ghost uses the exact local TRS sent to compose. No scene,
 // actor animation or asset is changed by selecting and scrubbing a prop.
 import {$,esc,errorLabel,uid} from './ui.js';
-import {add,sub,mul,unit,dist,rad,cameraBasis,midpoint} from './geometry.js';
+import {add,mul,unit,dist,midpoint,pose} from './geometry.js';
+import {same} from './trial.js';
+import {visualGroup} from './placement.js';
+import {drawCapsules,frameRegion} from './cloth-guides.js';
+import {worldCapsules} from './cloth-edit.js';
 
 const axes=['X','Y','Z'];
 const vectors=(key,name,values)=>`<div class="motion-vectors">${axes.map((axis,i)=>`
@@ -11,20 +15,26 @@ const vectors=(key,name,values)=>`<div class="motion-vectors">${axes.map((axis,i
 export function propPanel(t){
   if(!t.source||t.take?.run||t.s.document.instances?.[t.id]?.path||
      t.s.document.values.entities[t.id]?.mesh?.instances)return '';
-  const prop=t.prop;
+  const prop=t.prop,queue=t.props,count=queue.length+(prop?1:0);
+  const apply='<button id="propApply" class="primary">'+(count===1&&prop?'挂到 '+esc(t.sockets[t.active].node):'装配 '+count+' 件')+'</button>';
   return `<details id="propTools" ${t.showProps?'open':''}>
-    <summary>试挂道具${prop?' · '+esc(prop.key.split('/').at(-1)):''}</summary>
+    <summary>试挂道具${count?' · '+count+' 件':''}</summary>
+    ${queue.length?`<section class="prop-batch">${queue.map(({prop:p,placement:m},i)=>`<div>
+      <button class="clip" data-recall="${i}" title="继续调整">${esc(p.key.split('/').at(-1).replace(/^prefab:/,''))} · ${esc(m.parentNode)}</button>
+      <button data-discard="${i}" aria-label="移除第 ${i+1} 件">×</button></div>`).join('')}</section>`:''}
     <div><button id="propSolo" aria-pressed="${!!t.propHidden}" class="${t.propHidden?'on':''}">单看角色</button>
       <button id="propDetail">近看挂点</button></div>
-    <input type="search" id="propFilter" autocomplete="off" placeholder="搜索模型或场景对象"
+    <input type="search" id="propFilter" autocomplete="off" placeholder="搜索预制件、模型或场景对象"
       aria-label="搜索道具" value="${esc(t.propSearch)}">
     <select id="propSource" aria-label="道具来源"></select>
+    ${t.propIssue?`<p class="hint error" role="alert">${esc(t.propIssue)}</p>`:''}
     ${prop?`<p class="hint">上方调偏移，下方调局部旋转 (°) 和缩放。</p>
       ${vectors('rotation','旋转',prop.rotation)}${vectors('scale','缩放',prop.scale)}
-      <div>${prop.existing?'<button id="propKeep" title="换算当前开局世界姿态所需的偏移、旋转和缩放">沿用原姿态</button>':''}
-      <button id="propApply" class="primary">挂到 ${esc(t.sockets[t.active].node)}</button></div>
-      <small>只提交道具，动作试调另行应用。</small>`:
-      '<p class="hint">新建模型或改挂场景对象。随动作预览，确认后才改动草稿。</p>'}
+      <div>${prop.existing?'<button id="propKeep" title="换算当前开局世界姿态所需的偏移、旋转和缩放">沿用原姿态</button>':
+      '<button id="propQueue" title="保留这件，继续试挂另一件">＋ 再挂一件</button>'}${apply}</div>
+      <small>${prop.entry?.visual.mesh?.cloth?'布料只预览绑定姿势，应用后重跑检查。':'只提交道具，动作试调另行应用。'}</small>`:
+      queue.length?`<div>${apply}</div><small>点上方条目继续调整。一起提交，整体撤销。</small>`:
+      '<p class="hint">选新道具或改挂场景对象。Alt 点画面上的骨骼更换挂点。</p>'}
   </details>`;
 }
 
@@ -44,7 +54,7 @@ function choices(t){
     if(selected.startsWith(kind)&&!items.includes(t.prop.key))items.unshift(t.prop.key);
     if(!items.length)return '';
     return `<optgroup label="${label}">${items.map(k=>
-      `<option value="${esc(kind+k)}" title="${esc(k)}" ${kind+k===selected?'selected':''}>${esc(kind==='+'?k.slice(7):k)}</option>`
+      `<option value="${esc(kind+k)}" title="${esc(k)}" ${kind+k===selected?'selected':''}>${esc(kind==='='?k:k.slice(7))}</option>`
     ).join('')}</optgroup>`;
   };
   function* existing(){
@@ -55,7 +65,8 @@ function choices(t){
     }
   }
   const models=assets.filter(f=>['glb','gltf'].includes(f.type)&&f.path.startsWith('assets/')).map(f=>f.path);
-  const options=group('新模型','+',models)+group('已有对象','=',existing());
+  const prefabs=t.s.catalog.filter(v=>v.kind==='prefab'&&!v.attachment?.rigid).map(v=>v.source);
+  const options=group('预制件','*',prefabs)+group('新模型','+',models)+(t.props.length?'':group('已有对象','=',existing()));
   $('#propSource').innerHTML=`<option value="">${options?'不挂道具':'没有匹配的道具'}</option>`+options;
 }
 
@@ -75,12 +86,28 @@ function assembly(rows,key){
   return ids;
 }
 
-function choose(t,value){
-  t.prop=null;
+async function choose(t,value){
+  const token=t.propChoice={};
+  t.propIssue='';
+  let next=null;
   if(value){
     const key=value.slice(1),rows=t.s.document.values.entities,existing=value.startsWith('=');
     const prop={value,key,existing,temp:'prop_'+uid(),rotation:[0,0,0],scale:[1,1,1]};
-    if(existing){
+    if(value.startsWith('*')){
+      const book=t.app.panels.catalog,card=book.cards.get(key);
+      if(!card)throw Error('布景目录已变化，请重新打开。');
+      const entry=await book.prepare(card);
+      if(!t.desk.isConnected||t.propChoice!==token)return;
+      if(t.stale())throw Error('画面已刷新，请重新打开。');
+      if(entry.attachment.rigid)throw Error('刚体必须是根对象，不能挂到骨骼。');
+      if(entry.memberCount>=64)throw Error('道具层级过大，一次最多能试挂 64 个节点。');
+      prop.entry=entry;
+      const socket=t.sockets[t.active],hint=entry.attachment.node||rows[t.id]?.properties?.[entry.label+'Socket'];
+      if(hint&&t.meta.nodes.some(([parent,name])=>parent!==-2&&name===hint))socket.node=hint;
+      socket.offset=[...entry.attachment.position];
+      if(entry.visual.rotation)prop.rotation=[...entry.visual.rotation];
+      if(entry.visual.scale)prop.scale=[...entry.visual.scale];
+    }else if(existing){
       const object=rows[key],socket=t.sockets[t.active];
       prop.ids=assembly(rows,key);
       prop.scale=[...object.scale];
@@ -88,24 +115,61 @@ function choose(t,value){
         socket.offset=[...object.position];prop.rotation=[...object.rotation];
       }
     }
-    t.prop=prop;
+    next=prop;
   }
+  t.prop=next;
   t.invalidate();t.fields('bones');
 }
 
 function placement(t){
   const socket=t.sockets[t.active],{rotation,scale}=t.prop;
-  return {parent:t.id,parentNode:socket.node,local:{position:socket.offset,rotation,scale}};
+  return {parent:t.id,parentNode:socket.node,local:{position:[...socket.offset],rotation:[...rotation],scale:[...scale]}};
+}
+
+function batch(t){
+  return t.prop?[...t.props,{prop:t.prop,placement:placement(t)}]:t.props;
+}
+
+function additions({prop,placement}){
+  const {parent,parentNode,local}=placement;
+  const transform={id:prop.temp,parent,parentNode,...local};
+  if(!prop.entry)return [{...transform,mesh:{model:prop.key}}];
+  return visualGroup(prop.entry,{...prop.entry.visual,...transform}).map(row=>{
+    const {id,parent,parentNode,position,rotation,scale,mesh,light,probe}=row;
+    return {id,parent,parentNode,position,rotation,scale,mesh,light,probe};
+  });
+}
+
+function stage({prop,placement}){
+  const {parent,parentNode,local}=placement,entry=prop.entry;
+  const item={source:prop.key,parent,parentNode};
+  for(const key of Object.keys(local)){
+    const fallback=key==='position'?entry?.attachment.position:entry?.visual[key]||
+      (key==='scale'?[1,1,1]:[0,0,0]);
+    if(!entry||!same(local[key],fallback))item[key]=local[key];
+  }
+  return item;
 }
 
 export function previewProp(t,request){
   const {prop}=t;
-  if(!prop||t.take?.run)return;
+  if(!prop&&!t.props.length||t.take?.run)return;
+  if(!prop?.existing){
+    request.additions=batch(t).flatMap(additions);
+    if(request.additions.length>64)throw Error('道具及子节点合计最多 64 个。请减少本批件数。');
+    const cloth=prop?.entry?.visual.mesh?.cloth;
+    if(cloth?.capsules&&request.motion.skeleton){
+      const nodes=new Set(request.motion.nodeFrames);
+      for(const c of cloth.capsules){
+        if(c.nodeA)nodes.add(c.nodeA);
+        if(c.nodeB)nodes.add(c.nodeB);
+      }
+      if(nodes.size<=64)request.motion.nodeFrames=[...nodes];
+    }
+    return;
+  }
   const {parent,parentNode,local}=placement(t);
   const root={parent,parentNode,...local};
-  if(!prop.existing){
-    request.additions=[{id:prop.temp,...root,mesh:{model:prop.key}}];return;
-  }
   const rows=t.s.document.values.entities;
   request.hidden=[...new Set([...request.hidden,...prop.ids.keys()])];
   request.additions=Array.from(prop.ids,([key,index])=>{
@@ -127,19 +191,20 @@ async function keep(t){
 }
 
 async function commit(t){
-  if(t.saving||t.committing||!t.prop)return;
+  if(t.saving||t.committing||!t.prop&&!t.props.length)return;
   t.stopClock();t.committing=true;
   try{
-    if(!await t.draw()||!t.desk.isConnected||t.stale()||!t.prop)return;
+    if(!await t.draw()||!t.desk.isConnected||t.stale()||!t.prop&&!t.props.length)return;
     t.saving=true;
-    const {parent,parentNode,local}=placement(t),prop=t.prop;
-    const change=prop.existing?{reparent:{ids:[prop.key],parent,parentNode,local}}:
-      {add:[{source:prop.key,parent,parentNode,...local}]};
+    const list=batch(t),{parent,parentNode,local}=list[0].placement;
+    const change=t.prop?.existing?{reparent:{ids:[t.prop.key],parent,parentNode,local}}:
+      {add:list.map(stage)};
     const result=await t.app.op('compose',{...change,label:'挂接道具'},t.s.revision,
       e=>t.fail(e.info?.issues?.[0]?.message||errorLabel(e)));
     if(!result||!t.desk.isConnected)return;
     t.dialog.close();
-    t.app.toast('已挂到 '+parent+' · '+parentNode+'。可在检查器调整偏移或摘下。');
+    t.app.toast(list.length>1?'已装配 '+list.length+' 件道具。Ctrl + Z 整体撤销。':
+      '已挂到 '+parent+' · '+parentNode+'。可在检查器调整偏移或摘下。');
   }finally{t.saving=t.committing=false;}
 }
 
@@ -167,20 +232,37 @@ async function detail(t){
   const point=t.lastPose.points[t.active],camera=t.camera;
   const origin=t.lastPose.nodeFrames?.[t.sockets[t.active].node]?.[3]||point;
   const target=midpoint(point,origin),span=Math.max(.65,dist(point,origin)*1.8);
-  const d=Math.max(camera.near*1.5,camera.ortho?dist(camera.eye,camera.target):span*.5/Math.tan(rad(camera.fov)/2));
-  t.setCamera({...camera,target,height:span,eye:sub(target,mul(cameraBasis(camera).front,d))});
+  t.setCamera(frameRegion(camera,target,span/2.7));
+}
+
+function propVolumes(t,g,nodeFrames){
+  const caps=t.prop.entry?.visual.mesh?.cloth?.capsules;
+  if(!caps?.length)return;
+  const frames=new Map(Object.entries(nodeFrames));
+  if(caps.some(c=>c.nodeA&&!frames.has(c.nodeA)||c.nodeB&&!frames.has(c.nodeB)))return;
+  const {parentNode,local}=placement(t),parentNodeFrame=frames.get(parentNode);
+  const origin=pose({item:{parentNode,parentNodeFrame,...local}},'item');
+  drawCapsules(g,worldCapsules(caps,origin,frames));
 }
 
 export function socketAxes(t,g,pose){
   const point=pose.points?.[t.active],key=t.sockets[t.active]?.node;
   const columns=pose.nodeFrames?.[key];
   if(!columns||!point||!g.lens.project(point))return;
+  propVolumes(t,g,pose.nodeFrames);
   const size=g.lens.pixel(point)*g.u*46;
   for(const [i,color] of ['#ff8381','#6deb94','#85b8ff'].entries()){
     const end=add(point,mul(unit(columns[i]),size)),label=g.lens.project(end);
     g.line(point,end,'#0d141eae',4);g.line(point,end,color,2);
     if(label)g.text(label,axes[i],color);
   }
+}
+
+function queue(t){
+  if(!t.prop||t.prop.existing||t.props.length>=63)return;
+  const slot=t.sockets[t.active];
+  t.props.push({prop:t.prop,placement:placement(t)});
+  t.prop=null;t.propSearch='';slot.offset=[0,0,0];
 }
 
 export function bindProp(t){
@@ -190,6 +272,22 @@ export function bindProp(t){
   tools.ontoggle=()=>{if(tools.isConnected){t.showProps=tools.open;populate();}};
   $('#propSolo').onclick=e=>solo(t,e.currentTarget);
   $('#propDetail').onclick=()=>detail(t);
+  tools.onclick=e=>{
+    const b=e.target.closest('button');
+    if(!b)return;
+    if(b.id==='propQueue'){
+      const invalid=$('input[type="number"]:invalid',t.panel);
+      if(invalid){invalid.reportValidity();return;}
+      if(t.props.length>=63){t.fail('一次最多挂 64 件。');return;}
+      queue(t);
+    }else if(b.dataset.recall!=null){
+      const [row]=t.props.splice(+b.dataset.recall,1);
+      queue(t);t.prop=row.prop;
+      t.sockets[t.active]={node:row.placement.parentNode,offset:[...row.placement.local.position]};
+    }else if(b.dataset.discard!=null)t.props.splice(+b.dataset.discard,1);
+    else return;
+    t.stopClock();t.invalidate();t.fields('bones');
+  };
   populate();
   tools.oninput=e=>{
     const input=e.target;
@@ -197,7 +295,13 @@ export function bindProp(t){
     if(input.id==='propFilter'){t.propSearch=input.value;choices(t);return;}
     t.stopClock();
     if(input.id==='propSource'){
-      try{choose(t,input.value);}catch(error){t.fields('bones');t.fail(errorLabel(error));}
+      for(const id of ['#propApply','#propQueue']){
+        const button=$(id,tools);
+        if(button)button.disabled=true;
+      }
+      choose(t,input.value).catch(error=>{
+        if(t.desk.isConnected){t.propIssue=errorLabel(error);t.fields('bones');}
+      });
     }else if(input.dataset.prop){
       if(input.checkValidity())t.prop[input.dataset.prop][+input.dataset.axis]=input.valueAsNumber;
       t.schedule();

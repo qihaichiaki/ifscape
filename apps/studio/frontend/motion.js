@@ -84,7 +84,8 @@ class Motion extends Trial{
   }
   reset(){
     this.take?.leave();
-    this.prop=null;this.showProps=false;this.propSearch='';this.propHidden=null;this.baseCamera=null;
+    this.propChoice=null;this.prop=null;this.props=[];this.propIssue='';
+    this.showProps=false;this.propSearch='';this.propHidden=null;this.baseCamera=null;
     this.advanceFrozen=false;
     this.mode=this.initialMode;
     this.settings=this.initialSettings(this.mode);
@@ -326,7 +327,8 @@ class Motion extends Trial{
     if(this.prop&&motion.skeleton)motion.nodeFrames=[this.sockets[this.active].node];
     const request={...this.baseRequest(),motion};
     previewProp(this,request);
-    return {request,changes:edits,hint:this.prop?'正在试挂 '+this.prop.key+' · 仅在「骨架与挂点」中提交道具':hint};
+    const count=this.props.length+(this.prop?1:0);
+    return {request,changes:edits,hint:count?'正在试挂 '+count+' 件 · 仅在「骨架与挂点」中提交道具':hint};
   }
   async render(request,canvas){
     const {tick}=this,take=this.take?.run;
