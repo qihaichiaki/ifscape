@@ -139,7 +139,25 @@ class Workbench{
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const values=typeof args==='function'?args(this.state):args;
-      const result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??this.state.revision,args:values,navigation:true});
+      const {revision,content,stamp,sceneEpoch,resourceEpoch}=this.state;
+      const draftBase=op==='edit'&&(base??revision)===revision&&this.state.document?.content===content?{content,stamp,sceneEpoch,resourceEpoch}:undefined;
+      let result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??revision,args:values,navigation:true,draftBase});
+      if(result.editPatch){
+        const current=this.state,doc=current.document,patch=result.editPatch;
+        // A sync reply may have arrived first. Never re-submit the edit.
+        if(current.copy!==copy||current.revision>=result.revision)return current;
+        if(current.revision!==revision||doc.content!==content||current.stamp!==stamp||
+           current.sceneEpoch!==sceneEpoch||current.resourceEpoch!==resourceEpoch||
+           result.revision!==revision+1||result.copy!==copy||result.content!==patch.content||
+           result.stamp!==stamp||result.sceneEpoch!==sceneEpoch||result.resourceEpoch!==resourceEpoch){
+          result=await api('ui',{v:1,session:this.session,copy,op:'state',args:{full:true}});
+        }else{
+          const document={...doc,...patch,world:{...doc.world,...patch.world},
+            values:{...patch.values,entities:{...doc.values.entities,...patch.values.entities}}};
+          result={...current,...result,document};
+          delete result.editPatch;
+        }
+      }
       if(result.document)await this.install(result,'',null,entry.more);
       else if(result.navigation?.copy===this.state.copy&&result.navigation.revision>this.state.revision)
         await this.install({...this.state,...result.navigation},op);
