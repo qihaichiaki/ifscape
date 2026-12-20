@@ -52,7 +52,16 @@ def requirements(file: Path, spec: dict) -> dict:
         valid("collection" not in spec, "/collection", "FBX imports the complete file. Omit collection.")
         valid(mode != "tracks", "/animations", "Choose actions or none for FBX")
         options = spec.get("fbx", {})
-        fields(options, "/fbx", {"scale", "up", "forward", "textures", "rename"})
+        fields(options, "/fbx", {"scale", "up", "forward", "textures", "rename", "motionOnly"})
+        motion = options.get("motionOnly", False)
+        valid(type(motion) is bool, "/fbx/motionOnly", "Expected a boolean")
+        if motion:
+            valid(mode == "actions", "/animations", "A motion library requires actions")
+            valid(
+                not options.get("textures") and not spec.get("materials"),
+                "/fbx/motionOnly",
+                "Motion-only FBX files contain no materials or textures",
+            )
         scale = options.get("scale", 1)
         valid(
             type(scale) in (int, float) and 0.001 <= scale <= 1000,
@@ -455,7 +464,22 @@ class Audit:
         if self.morphs:
             report["morphs"] = list(self.morphs.values())
         report["skinJoints"] = self.rig()
-        report.update(self.geometry(active))
+        if self.spec.get("fbx", {}).get("motionOnly"):
+            require(
+                not self.meshes and not self.materials and not report["images"],
+                "/meshes",
+                "Export a pure skeleton and takes for a motion library",
+            )
+            require(report["skinJoints"] and all(report["skinJoints"]), "/skins", "Expected a skeleton")
+            require(report["animations"], "/animations", "Expected at least one skeletal animation")
+            require(
+                all(i in active for skin in self.skins for i in skin["joints"]),
+                "/skins",
+                "Motion library joints must belong to the active scene",
+            )
+            report.update(triangles=0, draws=0, assetKind="motionLibrary")
+        else:
+            report.update(self.geometry(active))
         report["materialSlots"] = self.shading()
         report["clips"] = self.clips()
         report["nodes"] = len(self.nodes)

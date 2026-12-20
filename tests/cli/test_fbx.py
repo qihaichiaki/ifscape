@@ -1,5 +1,6 @@
 """FBX relinking, import ownership and the optional real Blender round trip."""
 
+from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.cli.test_dcc import model
-from toolchain.assets import blender, fbx, fbx_binary, preflight
+from toolchain.assets import art, blender, fbx, fbx_binary, preflight
 from toolchain.assets.models import _metadata
 from toolchain.build.content import sha256
 from toolchain.projects.project import ROOT, Problem, read_object, scratch_dir, write_json
@@ -60,7 +61,7 @@ def binary(version=7400, *, image=None, marker="", secondary=None):
                 ],
             )
         )
-    emit("Objects", [], objects)
+    emit("Objects", [], objects + [("Model", [77, "pin", "Mesh"])])
     emit("Creator", [marker])
     buf.extend(bytes(header.size))
     return bytes(buf)
@@ -206,6 +207,17 @@ class FbxImport(unittest.TestCase):
         os.link(image, self.home / "original.png")
         self.fails("linked_path")
 
+    def test_motion_libraries_never_publish_to_runtime_assets(self):
+        motion = self.spec | {"fbx": {"motionOnly": True}}
+        write_json(self.recipe, motion)
+        self.fails("invalid_recipe", status=True)
+        write_json(self.recipe, motion | {"output": "art/source.glb", "animations": "none"})
+        self.fails("invalid_recipe", status=True)
+        write_json(self.recipe, motion | {"output": "art/source.glb"})
+        self.fails("fbx_motion", status=True)  # This source includes a visible mesh.
+        self.fails("invalid_recipe", status=True, project=self.game)
+        self.assertFalse(self.target.exists())
+
     def test_studio_draft_approval_across_threads_and_cancellation(self):
         path = self.recipe.with_name("新配方.json")
         self.args.recipe = path
@@ -296,7 +308,7 @@ class FbxImport(unittest.TestCase):
     def test_real_blender_all_joints_and_takes_and_both_texture_paths(self):
         self.args.blender = Path(os.environ["IFSCAPE_TEST_BLENDER"])
         generator = ROOT / "tests/fixtures/dcc/make_fbx.py"
-        art = self.recipe.parent / "原始 文件"
+        fixtures = self.recipe.parent / "原始 文件"
         subprocess.run(
             [
                 self.args.blender,
@@ -311,7 +323,7 @@ class FbxImport(unittest.TestCase):
                 "--python",
                 generator,
                 "--",
-                art,
+                fixtures,
             ],
             cwd=self.home,
             check=True,
@@ -331,7 +343,7 @@ class FbxImport(unittest.TestCase):
                 "materials": ["M_Main", "M_Joints"],
             }
             write_json(self.recipe, rule)
-            original = sha256(art / (name + ".fbx"))
+            original = sha256(fixtures / (name + ".fbx"))
             result = self.call()
             self.assertEqual(unit, result["fbx"]["metersPerUnit"])
             self.assertEqual(up, result["fbx"]["axes"]["up"])
@@ -343,7 +355,7 @@ class FbxImport(unittest.TestCase):
             self.assertEqual(
                 expected, {("Walk" if c["name"] == "行走" else c["name"]): c["duration"] for c in result["clips"]}
             )
-            self.assertEqual(original, sha256(art / (name + ".fbx")))
+            self.assertEqual(original, sha256(fixtures / (name + ".fbx")))
             doc, _ = _metadata(Path(result["file"]))
             for clip in doc["animations"]:
                 for channel in clip["channels"]:
@@ -356,3 +368,49 @@ class FbxImport(unittest.TestCase):
             self.assertLess(spans[-1][1], 1.9)
             self.assertEqual("current", self.call(reimport=True)["status"])
         self.assertEqual(spans[0], spans[1])
+
+        # A separate animation-only FBX must restore the motions on a
+        # genuinely static target. Exercise the same commands as a creator.
+        motion = {"source": "原始 文件/动作.fbx", "output": "art/动作.glb", "fbx": {"motionOnly": True}}
+        write_json(self.recipe, motion)
+        bank = self.call()
+        self.assertEqual("motionLibrary", bank["assetKind"])
+        self.assertEqual([bank[k] for k in ("meshes", "images", "triangles", "draws")], [0] * 4)
+        self.assertCountEqual(bank["animations"], expected)
+        self.assertEqual("current", self.call(reimport=True)["status"])
+        with self.assertRaises(Problem):
+            preflight.inspect(Path(bank["file"]))  # Gameplay models still need a renderable mesh.
+        write_json(self.recipe, {"source": "原始 文件/米.fbx", "output": "assets/静态.glb", "animations": "none"})
+        rig = self.call()
+        self.assertFalse(rig["animations"])
+        parser = ArgumentParser()
+        art.register(lambda _, text: parser)
+
+        def command(*args):
+            return art.dispatch(parser.parse_args(list(map(str, args))))
+
+        profile = self.game / "art/骨架.json"
+        inputs = (bank["file"], rig["file"])
+        plan = command("retarget-plan", *inputs, "--root", "root", "--out", profile)
+        self.assertEqual("ready", plan["status"])
+        self.assertEqual(plan["coverage"]["mapped"], len(reference["skinJoints"][0]))
+        baked = command("retarget", *inputs, "--profile", profile, "--out", self.target)
+        self.assertCountEqual(baked["animations"], expected)
+        root = command(
+            "root-motion",
+            self.target,
+            "--root",
+            "root",
+            "--yaw",
+            "--clip",
+            "Turn90_L",
+            "--clip",
+            "Walk_Loop",
+            "--out",
+            self.game / "art/轨迹.glb",
+        )
+        poses = {clip["name"]: clip.get("rootMotion") for clip in root["clips"]}
+        self.assertAlmostEqual(poses["Turn90_L"]["yaw"], 90, places=3)
+        self.assertAlmostEqual(poses["Walk_Loop"]["translation"][2], 1.3, places=4)
+        self.assertEqual(bank["sha256"], sha256(Path(bank["file"])))
+        self.assertEqual(rig["sha256"], sha256(Path(rig["file"])))

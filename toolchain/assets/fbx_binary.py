@@ -93,6 +93,7 @@ class Stage:
         self.images = {}
         self.relative = {}
         self.bones = []
+        self.meshes = 0
         self.takes = {}
         self.count = 0
 
@@ -129,6 +130,8 @@ class Stage:
                 self.takes[name] = obj
             elif values[2] in (b"LimbNode", b"Root"):
                 self.bones.append(name)
+            elif values[2] == b"Mesh":
+                self.meshes += 1
         if key == b"Content" and count and len(path) > 1 and path[-2] in MEDIA:
             (length,) = struct.unpack_from("<I", self.data, start + 1)
             require(
@@ -229,6 +232,7 @@ class Stage:
             "importAxes": axes(self.override) if self.override else axes_before,
             "images": self.images,
             "bones": self.bones,
+            "meshes": self.meshes,
             "takes": self.takes,
         }
 

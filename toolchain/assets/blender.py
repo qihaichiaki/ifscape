@@ -47,8 +47,14 @@ def register(actions):
 
 
 def _paths(recipe, spec, root=None):
+    motion = spec.get("fbx", {}).get("motionOnly", False)
+    if motion and root is not None:
+        raise Problem("invalid_recipe", "Use the CLI to import a motion library. Studio expects a visible model.")
     if root is None:
         root = next((d for d in recipe.parents if (d / "game.json").is_file()), recipe.parent)
+    if motion and not recipe.is_relative_to(root / "art"):
+        raise Problem("invalid_recipe", "Keep motion libraries and their recipes in a project's art directory.")
+    destination = "art" if motion else "assets"
     paths = []
     for key, suffixes, base in (("source", (".blend", ".fbx"), recipe.parent), ("output", (".glb",), root)):
         raw = spec.get(key, "")
@@ -57,9 +63,9 @@ def _paths(recipe, spec, root=None):
             Path(raw).suffix.lower() not in suffixes
             or "\\" in raw
             or any(p in ("", ".", "..") for p in parts)
-            or (key == "output" and parts[0] != "assets")
+            or (key == "output" and parts[0] != destination)
         ):
-            example = "bird.blend" if key == "source" else "assets/bird.glb"
+            example = ("walk.fbx" if motion else "bird.blend") if key == "source" else f"{destination}/bird.glb"
             raise Problem("invalid_recipe", f"Use a relative {key} path like {example}", path="/" + key)
         for part in parts:
             check_folder_name(part)
