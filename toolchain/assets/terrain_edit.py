@@ -195,6 +195,7 @@ class Editor:
 
     def __init__(self, landscape):
         self.surface = landscape
+        self.initial_unit = landscape.qy
         self.history = []
         self.base = {}
         self.original = {}
@@ -209,6 +210,25 @@ class Editor:
         height *= s.size[1]
         height += s.origin[1]
         return height
+
+    def baseline(self, region):
+        """Reconstruct one clean window for A/B, without an extra full landscape."""
+        s = self.surface
+        halo = expand(region, s.height.shape)
+        samples = s.samples[halo].copy()
+        paint = s.paint[halo].copy()
+        for stroke, old, changed in reversed(self.history):
+            overlap = tuple(slice(max(a.start, b.start), min(a.stop, b.stop)) for a, b in zip(halo, stroke.box))
+            if changed and all(p.stop > p.start for p in overlap):
+                target = paint if stroke.paints else samples
+                target[within(overlap, halo)] = old[within(overlap, stroke.box)]
+        values = self.world_y(samples)
+        if self.initial_unit:
+            values = np.rint(values / self.initial_unit) * self.initial_unit
+        local = within(region, halo)
+        normal = normals(values, s.x[halo[1]].astype(float), s.z[halo[0]].astype(float))[local]
+        height = values[local]
+        return height, normal, s.mix(region, snapshot=(height, normal, paint[local]))
 
     def replace(self, samples, stroke, patch):
         # A painted override may match today's automatic weights exactly.

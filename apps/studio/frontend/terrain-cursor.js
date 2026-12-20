@@ -1,99 +1,107 @@
-// Hover and stroke samples use the same native visible surface. A single
-// in-flight pick is enough; preserve the first and last point of a drag.
+// The GPU owns hover and both stroke ends. Keep the pointer path local
+// during a drag, then project its turns onto the terrain in one request.
 import {clamp} from './ui.js';
-import {add,cameraBasis,dist,lens,mul,navigateCamera,sub} from './geometry.js';
+import {add,cameraBasis,dist,distanceToLine,lens,mul,navigateCamera,sub} from './geometry.js';
 import {mapPoint} from './player.js';
+
+function trace(points){
+  const result=[];
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    const n=Math.ceil(dist(a,b)/12);
+    for(let j=1;j<n;j++)result.push(add(a,mul(sub(b,a),j/n)));
+    if(i<points.length-1)result.push(b);
+  }
+  return result.length<=512?result:Array.from({length:512},(_,i)=>result[Math.round(i*(result.length-1)/511)]);
+}
 
 export function cursor(canvas,ctx,ops){
   const {width,height}=canvas;
-  let drag,picking=false,serial=0,hover,last,flight;
-  const pending=[];
+  let drag,serial=0,pending,flight,last;
   const coords=e=>mapPoint(canvas,e);
   const inside=([x,y])=>x>=0&&y>=0&&x<width&&y<height;
-  function mark(hit){
+  function mark(hit,path){
     ctx.clearRect(0,0,width,height);
-    if(!hit)return;
     const cam=lens(ops.camera(),width,height),size=width/canvas.clientWidth;
-    const line=(points,color,close)=>{
+    function line(points,color,close=false){
       ctx.beginPath();
-      let last=false;
-      for(const p of points){
-        const uv=p&&cam.project(p);
-        if(uv)last?ctx.lineTo(...uv):ctx.moveTo(...uv);
-        last=!!uv;
+      let connect=false;
+      for(const uv of points){
+        if(uv)connect?ctx.lineTo(...uv):ctx.moveTo(...uv);
+        connect=!!uv;
       }
       if(close&&points.every(Boolean))ctx.closePath();
       ctx.lineWidth=3.5*size;ctx.strokeStyle='#071116b0';ctx.stroke();
       ctx.lineWidth=1.7*size;ctx.strokeStyle=color;ctx.stroke();
-    };
-    if(drag?.path)line(drag.path.map(p=>p.position),'#fff3b2');
-    if(hit.outline)line(hit.outline,drag?'#fff3b2':'#92ffe3',true);
-    const point=cam.project(hit.position);
+    }
+    if(path?.length>1){
+      line(path,'#fff3b2');
+      if(drag&&ops.camera().ortho&&hit){
+        ctx.save();ctx.lineWidth=Math.min(4096,2*drag.params.radius/cam.pixel(hit.position));
+        ctx.strokeStyle='#f5e9b638';ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();ctx.restore();
+      }
+    }
+    if(hit?.outline)line(hit.outline.map(p=>p&&cam.project(p)),'#92ffe3',true);
+    const point=path?.at(-1)||(hit&&cam.project(hit.position));
     if(point){
       ctx.beginPath();ctx.arc(...point,2.8*size,0,Math.PI*2);
       ctx.fillStyle='white';ctx.fill();ctx.lineWidth=size;ctx.strokeStyle='#11302b';ctx.stroke();
     }
   }
   function clear(){
-    serial++;
-    pending.length=0;hover=last=null;
-    mark(null);
-  }
-  function finish(){
-    const stroke=drag;
-    drag=null;
-    clear();
-    ops.drag(false);
-    if(stroke?.path?.length){
-      const points=stroke.path.map(h=>h.point);
-      ops.commit({...stroke.params,points});
-    }
+    serial++;pending=last=null;
+    ctx.clearRect(0,0,width,height);
   }
   function cancel(){
-    drag=null;
-    clear();
+    drag=null;clear();
     ops.drag(false);
   }
-  async function advance(){
-    if(picking)return;
-    picking=true;
-    try{
-      while(pending.length){
-        const {at,key}=pending.shift();
-        flight=key;
-        const result=await ops.pick(at);
-        flight=null;
-        if(key!==serial)continue;
-        const hit=result?.hit;
-        if(!hit){
-          const painting=!!drag;
-          cancel();
-          if(result)ops.miss(result.id,painting);
-          continue;
-        }
-        if(drag?.path){
-          const prior=drag.path.at(-1);
-          if(!prior||dist(prior.point,hit.point)>1e-6)drag.path.push(hit);
-        }
-        last={at,hit};
-        mark(hit);ops.read(hit);
-        if(drag?.done&&!pending.length)finish();
-      }
-    }finally{picking=false;}
-  }
-  function locate(at,first=false){
-    if(!inside(at)){
-      if(drag?.path)drag.done=true;
-      if(drag?.done&&!picking)finish();
-      return;
+  async function hover(at){
+    pending=at;
+    if(flight)return;
+    while(pending){
+      const at=pending,key=serial;
+      pending=null;
+      const promise=ops.pick(at);
+      flight={at,promise};
+      const result=await promise;
+      flight=null;
+      if(key!==serial||drag)continue;
+      last={at,result};
+      mark(result?.hit);
+      if(result?.hit)ops.read(result.hit);
+      else if(result)ops.miss(result.id,false);
     }
-    hover=at;
-    if(pending.length&&!pending.at(-1).first)pending.pop();
-    pending.push({at,key:serial,first});
-    advance();
+  }
+  function append(at,finish=false){
+    const path=drag.path;
+    if(!inside(at))return;
+    if(dist(path.at(-1),at)<(finish?.01:.9))return;
+    if(path.length>1&&distanceToLine(path.at(-1),path.at(-2),at)<.55)path.pop();
+    path.push(at);
+    if(path.length>512)drag.path=path.filter((p,i)=>i%2===0);
+    mark(drag.first,drag.path);
+  }
+  async function finish(row){
+    if(!row.first||row.sent||row!==drag)return;
+    row.sent=true;
+    const {first,path,params}=row;
+    const points=[first.point];
+    if(path.length>1){
+      const result=await ops.pick(path.at(-1),trace(path));
+      if(row!==drag)return;
+      if(!result?.hit){
+        cancel();
+        if(result)ops.miss(result.id,true);
+        return;
+      }
+      points.push(...result.hit.path,result.hit.point);
+    }
+    cancel();
+    ops.commit({...params,points});
   }
   canvas.oncontextmenu=e=>e.preventDefault();
-  canvas.onpointerdown=e=>{
+  canvas.onpointerdown=async e=>{
     if(drag||!ops.ready()||!e.isPrimary)return;
     e.preventDefault();
     canvas.focus({preventScroll:true});
@@ -101,23 +109,27 @@ export function cursor(canvas,ctx,ops){
     if(e.button!==0||e.shiftKey||e.altKey){
       clear();
       drag={at,cam:ops.camera(),kind:e.button===1||e.shiftKey||ops.camera().ortho?'pan':'orbit'};
-    }else{
-      const params=ops.brush();
-      if(!params)return;
-      drag={path:[],params};
-      // A stationary cursor already has a matching GPU pick, or one in flight.
-      if(last&&dist(last.at,at)<.01){
-        const hit=last.hit;
-        clear();hover=at;
-        drag.path.push(hit);mark(hit);
-      }else if(hover&&dist(hover,at)<.01){
-        if(pending.length)pending.at(-1).first=true;
-      }else{
-        clear();locate(at,true);
-      }
+      ops.drag(true);canvas.setPointerCapture(e.pointerId);
+      return;
     }
-    ops.drag(true);
+    const params=ops.brush();
+    if(!params)return;
+    const same=record=>record&&dist(record.at,at)<.01;
+    const start=same(last)?last.result:same(flight)?flight.promise:ops.pick(at);
+    clear();
+    const row=drag={path:[at],params};
     canvas.setPointerCapture(e.pointerId);
+    ops.drag(true);
+    const result=await start;
+    if(row!==drag)return;
+    if(!result?.hit){
+      cancel();
+      if(result)ops.miss(result.id,true);
+      return;
+    }
+    row.first=result.hit;
+    mark(row.first,row.path);ops.read(row.first);
+    if(row.done)finish(row);
   };
   canvas.onpointermove=e=>{
     if(!e.isPrimary||drag?.done)return;
@@ -125,14 +137,17 @@ export function cursor(canvas,ctx,ops){
     if(drag?.cam){
       const [dx,dy]=sub(p,drag.at);
       ops.move(navigateCamera(drag.cam,drag.kind,dx,dy,width,height,width/canvas.clientWidth));
-    }else if((drag||ops.ready()&&!ops.original())&&(!hover||dist(hover,p)>.01))locate(p);
+    }else if(drag){
+      if(!inside(p)){drag.done=true;finish(drag);return;}
+      for(const sample of e.getCoalescedEvents?.()||[])append(coords(sample));
+      append(p);
+    }else if(ops.ready()&&!ops.original()&&inside(p))hover(p);
   };
   canvas.onpointerup=e=>{
-    if(!drag||!e.isPrimary)return;
+    if(!drag||!e.isPrimary||drag.done)return;
     if(drag.cam){cancel();return;}
-    drag.done=true;
-    if(!hover||dist(coords(e),hover)>.1)locate(coords(e));
-    else if(flight!==serial&&!pending.length)finish();
+    append(coords(e),true);
+    drag.done=true;finish(drag);
   };
   canvas.onlostpointercapture=()=>{if(drag&&!drag.done)cancel();};
   canvas.onpointercancel=cancel;
@@ -151,5 +166,5 @@ export function cursor(canvas,ctx,ops){
       ops.move({...cam,eye:sub(cam.target,mul(cameraBasis(cam).front,d))});
     }
   };
-  return {clear,cancel,update(){if(hover&&!drag&&ops.ready())locate(hover);}};
+  return {clear,cancel,update(){if(last&&!drag&&ops.ready())hover(last.at);}};
 }

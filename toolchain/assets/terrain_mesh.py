@@ -139,10 +139,10 @@ def _align(payload):
 
 def pack(height, normal, faces, axes, material, weights, *, level=None):
     """Compact indexed GLB, per-tile weights and shared project textures."""
-    n = height.shape[0] - 1
+    rows, cols = height.shape
     used, indices = np.unique(faces.ravel(), return_inverse=True)
-    z, x = np.divmod(used, n + 1)
-    uv = np.stack((x, z), axis=1).astype("<f4") / n
+    z, x = np.divmod(used, cols)
+    uv = np.stack((x, z), axis=1).astype("<f4") / np.array([cols - 1, rows - 1], dtype="<f4")
     p = np.empty((len(used), 3), dtype="<f4")
     p[:, 0] = axes[0][x]
     p[:, 2] = axes[1][z]

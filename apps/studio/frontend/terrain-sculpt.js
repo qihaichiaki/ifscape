@@ -45,7 +45,7 @@ export async function sculpt(app,mount,legacyRecipe){
     ready:()=>ready&&!busy,
     zoomable:()=>!!fields&&!busy,
     original:()=>original,
-    pick:at=>app.op('terrain.view',{...viewArgs(),point:at,radius:fields.radius()},undefined,fail),
+    pick:(at,trace)=>app.op('terrain.view',{...viewArgs(),point:at,...(trace?{trace}:{radius:fields.radius()})},undefined,fail),
     read:hit=>fields.read(hit),
     miss(id,painting){
       fields.read();
@@ -89,8 +89,10 @@ export async function sculpt(app,mount,legacyRecipe){
         await paint(canvas,frame.image,undefined,()=>version===n&&active());
         if(!active()||next)continue;
         ready=true;
-        badge.textContent=(original?'原地形':view==='top'?'俯视':'近景试算')+
-          (grid.partitioned?`　·　${frame.loaded} 块已载入`:'');
+        badge.textContent=(original?'原地形':view==='top'?'俯视':'场景试算')+
+          (frame.stride>1?`　·　地形简化 1/${frame.stride}`:'')+
+          (frame.remote?`　·　补入 ${frame.remote} 块地表`:'');
+        badge.title=frame.remote?'仅预览远处地形。地块内其他物件按开局范围加载。':'';
         badge.classList.toggle('before',original);
         canvas.dataset.staged=frame.staged;
       }

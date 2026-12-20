@@ -11,6 +11,7 @@ from toolchain.projects.project import Problem
 from .collision_mesh import mounted_bytes, MAX_BYTES
 from .document import require
 from .native import check_file, checked
+from .terrain_window import Camera, Window, coarse
 
 MAX_MODELS = 256
 MAX_BYTES_STAGED = 128 * 1024**2
@@ -32,14 +33,23 @@ def outline(s, x, z, radius):
 class Viewport:
     def __init__(self, grid):
         self.grid = grid
+        self.window = Window(grid)
+        self.names = {pair: name for name, pair in grid.ids.items()}
+        self.chunks = {}
         self.token = self.work = None
         self.draws = {}
         self.memory = 0
         self.files = set()
+        self.borrowed = set()
 
     def invalidate(self, tiles):
         for pair in tiles:
             self.draws.pop(pair, None)
+        self.window.update(tiles)
+        for key in list(self.chunks):
+            block, baseline = key
+            if not baseline and any(block.includes(*pair) for pair in tiles):
+                self.chunks.pop(key)
 
     def close(self):
         if self.token:
@@ -55,7 +65,9 @@ class Viewport:
             self.work = None
         self.memory = 0
         self.files.clear()
+        self.borrowed.clear()
         self.draws.clear()
+        self.chunks.clear()
 
     def start(self):
         s = self.grid.session
@@ -75,8 +87,8 @@ class Viewport:
             require(sample["session"]["scene"] == scene, "当前场景已在启动时切换。", "wrong_scene")
             entities = sample["final"]["entities"]
             self.loaded = {v: k for k, v in self.grid.ids.items() if k in entities}
-            require(self.loaded, "当前场景未载入任何地块，检查分区跟随点与加载距离。", "terrain_unloaded")
-            self.ids = {f"terrain_{self.token}_{x}_{z}": key for (x, z), key in self.loaded.items()}
+            require(self.loaded or self.grid.partitioned, "当前场景未载入任何地块。", "terrain_unloaded")
+            self.ids = {f"terrain_{self.token}_{x}_{z}": key for (x, z), key in self.names.items()}
             require(not self.ids.keys() & entities.keys(), "临时地块名冲突。")
             self.alias = {value: k for k, value in self.ids.items()}
         except Exception:
@@ -89,9 +101,7 @@ class Viewport:
         with dest.open("xb") as file:
             file.write(raw)
 
-    def stage(self, pair):
-        if pair in self.draws:
-            return self.draws[pair]
+    def model(self, raw):
         grid = self.grid
         if not self.work:
             path = self.host.data / "assets"
@@ -106,16 +116,38 @@ class Viewport:
             self.root = Path(self.work.name)
             for name in ("base.png", "normal.png", "surface.png"):
                 self.write(name, mounted_bytes(grid.session, grid.assets + name, MAX_BYTES))
-        center, raw, _ = tile_models(grid.surface, *pair)
         name = digest(raw) + ".glb"
         if name not in self.files:
             self.write(name, raw)
             self.files.add(name)
             self.memory += len(raw)
-        mesh = dict(grid.meshes[pair], model="assets/" + self.root.name + "/" + name)
-        ghost = dict(id=self.alias[self.loaded[pair]], position=center, mesh=mesh)
+        return "assets/" + self.root.name + "/" + name
+
+    def stage(self, pair, changed):
+        grid = self.grid
+        key = self.alias[self.names[pair]]
+        if not changed:
+            x, z = pair
+            self.borrowed.add(pair)
+            mesh = dict(grid.meshes[pair], model=grid.assets + f"{x}_{z}.glb")
+            return dict(id=key, position=grid.centers[pair], mesh=mesh)
+        if pair in self.draws:
+            return self.draws[pair]
+        center, raw, _ = tile_models(grid.surface, *pair)
+        mesh = dict(grid.meshes[pair], model=self.model(raw))
+        ghost = dict(id=key, position=center, mesh=mesh)
         self.draws[pair] = ghost
         return ghost
+
+    def block(self, block, original):
+        key = block, original
+        if original and (block, False) in self.chunks and not any(block.includes(*p) for p in self.grid.editor.dirty):
+            return self.chunks[block, False]
+        if key not in self.chunks:
+            center, raw = coarse(self.grid.editor, block, original=original)
+            name = self.alias[self.names[block.x, block.z]]
+            self.chunks[key] = dict(id=name, position=center, mesh=dict(model=self.model(raw)))
+        return self.chunks[key]
 
     def frame(self, args, *, raw):
         grid = self.grid
@@ -152,27 +184,33 @@ class Viewport:
         if self.token and (
             self.host is not s.native
             or self.token not in self.host.trials
-            or len(self.files) > MAX_MODELS
+            or len(self.files) + len(self.borrowed) > MAX_MODELS
             or self.memory > MAX_BYTES_STAGED
         ):
             self.close()
         if not self.token:
             self.start()
-        active = sorted(grid.editor.dirty & self.loaded.keys())
+        lens = Camera(camera, width, height)
+        missing, blocks = self.window.select(lens, self.loaded)
+        active = grid.editor.dirty
         staged = len(self.files)
-        if active and not original:
-            require(
-                len(active) <= 64,
-                "当前视口一次可试改 64 个已载入地块。请缩短笔迹，或通过 terrain.derive 另存大范围改动。",
-                "terrain_preview_limit",
-                tiles=len(active),
-            )
-            try:
-                query["hidden"] = [self.loaded[pair] for pair in active]
-                query["additions"] = [self.stage(pair) for pair in active]
-            except Exception:
-                self.close()
-                raise
+        try:
+            if blocks:
+                query["hidden"] = list(self.loaded.values())
+                query["additions"] = [self.block(b, original) for b in blocks]
+            else:
+                replace = set() if original else active & self.loaded.keys()
+                # A view aimed outside an edited world has no blocks.
+                if len(replace) > 64:
+                    query["hidden"] = [self.loaded[p] for p in sorted(replace)]
+                elif replace or missing:
+                    query["hidden"] = [self.loaded[pair] for pair in sorted(replace)]
+                    query["additions"] = [
+                        self.stage(pair, not original and pair in active) for pair in sorted(missing | replace)
+                    ]
+        except Exception:
+            self.close()
+            raise
         player = self.host.trials[self.token]
         if raw and "point" not in query:
             frame = checked(player.preview("observe", (width, height), query=query))
@@ -183,7 +221,10 @@ class Viewport:
             width=width,
             height=height,
             loaded=len(self.loaded),
-            changed=len(active),
+            remote=len(missing),
+            grouped=len(blocks),
+            stride=blocks[0].stride if blocks else 1,
+            changed=len(active & (self.loaded.keys() | missing)),
             staged=len(self.files) - staged,
             original=original,
         )
@@ -195,9 +236,30 @@ class Viewport:
             if world and entity in grid.ids:
                 source = grid.surface
                 x, z = [max(source.origin[i], min(world[i], source.origin[i] + source.size[i])) for i in (0, 2)]
+                if blocks:
+                    entity = self.names[tuple(source.sample(x, z)["tile"])]
+                    result["id"] = entity
                 result["hit"] = dict(position=world, point=[x, z], tile=grid.ids[entity])
                 if not original:
                     result["hit"]["sample"] = source.sample(x, z)
+                    if "trace" in args:
+                        points = args["trace"]
+                        require(
+                            isinstance(points, list)
+                            and len(points) <= 512
+                            and all(
+                                isinstance(p, list)
+                                and len(p) == 2
+                                and all(
+                                    type(n) in (int, float) and 0 <= n < limit for n, limit in zip(p, (width, height))
+                                )
+                                for p in points
+                            ),
+                            "中间轨迹最多 512 个画面坐标。",
+                        )
+                        path = lens.trace(source, points, result["stride"]) if points else []
+                        require(path is not None, "笔迹途经地形外部。请缩短笔迹，或从俯视角度绘制。", "terrain_miss")
+                        result["hit"]["path"] = path
                     if "radius" in args:
                         result["hit"]["outline"] = outline(source, x, z, args["radius"])
         else:

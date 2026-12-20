@@ -85,7 +85,7 @@ python ifscape.py studio project ../MyGame --op terrain.view --args @stroke.json
 
 给相同参数追加上次返回的 `ticket`，以 `studio project ../MyGame --op terrain.derive --args @stroke.json --json` 写出新版本。仅新建 `art/terrain/valley_02/` 中的配方、16 位高度图及所需手绘图，生成回执和配套场景、模型。其余源贴图继续引用工程内原件。未改地块直接复制，改过的块重建近远模型、碰撞来源和分区高度范围。修改笔迹、目录、场景或源图后需重新试算。
 
-每笔必须有正值 `radius`（米）、`points`，可选 `strength`（0～1，默认 1）和 `hardness`（实心半径占比，默认 0.4）。`raise` / `lower` 按 `amount` 米增减并限制在原高度范围内。`flatten` 收向指定世界海拔 `height`，省略时取落笔点的高度。`smooth` 对高度做邻域平均。`paint` 需要填写 `layer` 名称，`erase` 擦去手绘覆盖率。同一草稿最多 512 笔、8192 个路径点，每笔外接区域最多 1024² 格点。分区视口仅显示开局已载入的块，一次最多显示 64 个变动块。超出时可分批另存，或用 `terrain.sculpt` 俯视图检查。
+每笔必须有正值 `radius`（米）、`points`，可选 `strength`（0～1，默认 1）和 `hardness`（实心半径占比，默认 0.4）。`raise` / `lower` 按 `amount` 米增减并限制在原高度范围内。`flatten` 收向指定世界海拔 `height`，省略时取落笔点的高度。`smooth` 对高度做邻域平均。`paint` 需要填写 `layer` 名称，`erase` 擦去手绘覆盖率。同一草稿最多 512 笔、8192 个路径点，每笔外接区域最多 1024² 格点。视口按镜头补入远处的地表，未加载分区里的道具仍不可见。超过 64 个临时模型时会合并相邻块，`grouped` 是合并后绘制的块数，`stride` 是视口内每轴的格点采样步长。放大可以恢复原始精度。简化预览使用配方材质，不含单个地块的局部材质覆盖。另存始终使用原分辨率。
 
 连接工作台时，可用 `studio op` 传 `terrain.sculpt`、`keep:true` 留一份草稿。后续传 `draft` 与完整 `strokes`，相同前缀直接复用，删去末笔即可撤销。`terrain.view` 传 `draft`、`ticket` 复用实时试载，结束时用 `terrain.view` 传 `draft` 与 `release:true` 释放。试算不改变游戏、存档和源场景。角色、树木和手动放置的物件不会自动跟随起伏。
 
