@@ -82,7 +82,7 @@ class Renderer final : public FrameRenderer {
     }
     void trim(const Assets::Names& keep) override {
         if (stage_)
-            stage_->scene.trim(keep);
+            stage_->trim(keep);
         images_.trim(keep);
     }
     void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { images_.prefetch(hints, limit); }

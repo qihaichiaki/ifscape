@@ -51,7 +51,7 @@ struct Scene {
     Scene(Device&, Assets&, Images&);
     void preload(const std::string&);
     void prepare(const World&);
-    void trim(const Assets::Names&);
+    std::vector<GpuAddress> trim(const Assets::Names&);
     void gather(const Context&, Viewport);
     Json stats() const;
     SceneData state{};
@@ -67,7 +67,6 @@ struct Scene {
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     uint opaque{}, slots{};
-    uint64_t residency{};
 
   private:
     Device& d_;

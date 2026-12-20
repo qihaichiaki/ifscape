@@ -31,6 +31,7 @@ class Stage {
 
   public:
     Stage(Device&, Assets&, Images&);
+    void trim(const Assets::Names& keep);
     Scene scene;
     int render(const Context&, Viewport, int width, int height, CpuView target, bool continuous);
     Json stats() const;
