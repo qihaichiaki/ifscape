@@ -6,6 +6,7 @@
 #include "post.hpp"
 #include "ambient.hpp"
 #include "reflections.hpp"
+#include "effects.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -24,6 +25,7 @@ class Stage {
     Post post_;
     Ambient ambient_;
     Reflections reflections_;
+    Effects effects_;
     Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
     Pipeline depthOnly_, motionDepth_;

@@ -1,5 +1,6 @@
 #pragma once
 #include "gl.hpp"
+#include "ribbons.hpp"
 
 namespace ifscape::render {
 class Effects {
@@ -7,8 +8,11 @@ public:
     Effects(Assets& assets,Textures& textures);
     int draw(const Context& c,const Mat4& vp);
 private:
-    struct Vertex { Vec3 position; Vec2 uv; Vec4 color; float mode; };
-    struct Run { GLuint texture; int first,count; };
+  using Vertex = ribbons::Vertex;
+  struct Run {
+      GLuint texture;
+      int first, count;
+  };
     Program shader_;
     Textures& textures_;
     Buffer vertices_;

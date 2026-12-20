@@ -102,9 +102,10 @@ class Renderer final : public FrameRenderer {
         const auto viewport = Viewport::fit(w, h, c.width, c.height);
         d_.viewport(viewport);
         d_.mark("clear");
-        const bool three = needsStage(c);
+        const bool three = needsStage(c) || std::any_of(c.particles.begin(), c.particles.end(),
+                                                        [](const Particle& p) { return p.in3D; });
         calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
-        calls_ += overlay_.draw(c, color, three ? stage_->depth() : CpuView{});
+        calls_ += overlay_.draw(c, color);
         d_.barrier(target_->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d_.mark("canvas");
         frame.finish(finish);

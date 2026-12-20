@@ -27,7 +27,7 @@ class QuadList {
     };
     using Lookup = std::function<QuadSheet(const std::string&)>;
     QuadList(Assets&, Lookup);
-    void build(const Context&);
+    void build(const Context&, bool worldParticles = true);
 #ifdef IFSCAPE_DEV
     void pick(const Context&, const std::map<const Sprite*, Vec3>& ids);
 #endif

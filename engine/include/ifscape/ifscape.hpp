@@ -534,7 +534,14 @@ struct Particle {
     // entity or a rigid body. Local Euler degrees and degrees per second.
     std::string model;
     Vec3 aspect{1}, angles{0}, angularVelocity{0};
+    // Native HDR billboards. A positive distance softens intersections in
+    // metres. A zero frame rate plays the sheet once over the lifetime.
+    float softDistance = 0, frameRate = 0;
+    int columns = 1, rows = 1, frames = 0;
     void advance(float seconds);
+    // Kept with the particle when compacting the pool. Prevent a fixed
+    // animation boundary from drifting by a tick after many additions.
+    float ageRemainder = 0;
 };
 struct TrailSample {
     Vec3 point;

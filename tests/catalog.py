@@ -188,6 +188,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
     )
     yield Check(
+        "effects",
+        "tests/visual/effects.py",
+        "windows+art",
+        ("--work", work / "effects", "--reports", reports / "effects", *parallel),
+    )
+    yield Check(
         "d3d12",
         "tests/visual/d3d12.py",
         "windows+art",

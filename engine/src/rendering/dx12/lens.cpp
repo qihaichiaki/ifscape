@@ -61,13 +61,14 @@ bool Lens::begin(Viewport v, int width, int height, const Camera3D& camera, bool
     }
     return true;
 }
-void Lens::glass(CpuView z) {
+CpuView Lens::glass(CpuView z) {
     // Max reduction over reverse Z is independent of transparent sort order.
     const auto rtv = glass_->write(d_);
     constexpr float clear[4] = {};
     d_.cmd->ClearRenderTargetView(rtv, clear, 0, nullptr);
     d_.cmd->OMSetRenderTargets(1, &rtv, false, &z);
     d_.cmd->SetPipelineState(focus_.Get());
+    return rtv;
 }
 void Lens::resolve(PostData& data) {
     auto& b = *buffers_;

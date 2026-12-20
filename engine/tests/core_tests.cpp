@@ -568,6 +568,13 @@ return {
                            "c.emit({texture='../escape.png'})",
                            "c.emit({life=-1})",
                            "c.emit({drag=-2})",
+                           "c.emit({softDistance=1})",
+                           "c.emit({in3D=true,softDistance=-.2})",
+                           "c.emit({in3D=true,model='@cube',softDistance=.1})",
+                           "c.emit({in3D=true,columns=2})",
+                           "c.emit({in3D=true,texture='a.png',columns=2,frames=3})",
+                           "c.emit({in3D=true,texture='a.png',rows=257})",
+                           "c.emit({in3D=true,texture='a.png',frameRate=-1})",
                            "c.emit({model='@sphere'})",
                            "c.emit({in3D=true,model='../escape.glb'})",
                            "c.emit({in3D=true,model='@cube',aspect={1,0,1}})"}) {
