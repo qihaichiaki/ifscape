@@ -9,8 +9,8 @@ from toolchain.projects.project import Problem
 
 FENCE = re.compile(r"^```([a-z]+)[ \t]*\n(.*?)\n```[ \t]*$", re.M | re.S)
 LUA = re.compile(
-    r"""--\[\[.*?\]\]|--[^\n]*|\[\[.*?\]\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
-    r"""|\b(?:ctx|c)\.(?P<name>\w+)\s*\(|(?P<paren>[()])""",
+    r"""(?:--)?\[(?P<level>=*)\[.*?(?:\](?P=level)\]|\Z)|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+    r"""|(?<![\w.:])(?:ctx|c)\.(?P<name>\w+)\s*\(|(?P<paren>[()])""",
     re.S,
 )
 COMMAND = re.compile(r"^\s*(?:\$\w+\s*=\s*)?(?:python\s+ifscape\.py|\.\\Ifscape\.Cli\.exe)\s+(.+)", re.I)
@@ -18,14 +18,17 @@ COMMAND = re.compile(r"^\s*(?:\$\w+\s*=\s*)?(?:python\s+ifscape\.py|\.\\Ifscape\
 
 def lua_calls(code, file, line):
     stack = []
+    last = 0
     for token in LUA.finditer(code):
         name = token["name"]
         if name or token["paren"] == "(":
-            stack.append((name, token.start()))
+            line += code.count("\n", last, token.start())
+            last = token.start()
+            stack.append((name, last, line))
         elif token["paren"] and stack:
-            name, pos = stack.pop()
+            name, pos, first = stack.pop()
             if name:
-                yield "lua:" + name, f"{file}:{line + code.count(chr(10), 0, pos)}", code[pos : token.end()]
+                yield "lua:" + name, f"{file}:{first}", code[pos : token.end()]
 
 
 def _command(text, items, at):
