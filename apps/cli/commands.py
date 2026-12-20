@@ -8,7 +8,17 @@ import sys
 import time
 
 from toolchain.workspace.locations import location, protect_generated
-from toolchain.projects.project import ROOT, VERSION, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
+from toolchain.projects.project import (
+    ROOT,
+    VERSION,
+    Problem,
+    Project,
+    build,
+    projects,
+    read_object,
+    recording_path,
+    write_json,
+)
 from toolchain.inspection.replay import compose, lookup, needs_render
 from toolchain.inspection import navigation
 from toolchain.workspace.workspace import policy
@@ -210,8 +220,6 @@ def _automate(args, project, binary, plan):
 
 
 def dispatch(args, emit):
-    if args.command == "new":
-        return new_project(args.target, args.template, args.id, args.title, auto_id=args.auto_id)
     if args.command == "list":
         return projects()
     if args.command == "serve":

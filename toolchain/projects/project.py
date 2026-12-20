@@ -329,13 +329,15 @@ def new_project(target: str, template: str | None, name: str | None, title: str 
             "path": str(dest), "template": template, "title": game["title"]}
 
 
-def _publish(pending: Path, dest: Path):
+def _publish(pending: Path, dest: Path, *, recheck=None, direct=False):
     """Publish once, without overwriting a concurrent creator's project."""
     from toolchain.workspace import workspace, locations
 
     def check():
-        _destination(workspace.policy(), dest)
+        _destination(workspace.direct_policy() if direct else workspace.policy(), dest)
         locations.protect_generated(dest)
+        if recheck:
+            recheck()
 
     check()
     locations.retry_sharing(lambda: pending.rename(dest), recheck=check)

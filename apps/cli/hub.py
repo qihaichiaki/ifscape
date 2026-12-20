@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 
+from apps.cli import create
 from toolchain.workspace import locations, workspace, recent as history
 from toolchain.workspace.diagnostics import TARGETS
 from toolchain.projects.project import (
@@ -23,8 +24,6 @@ from toolchain.projects.project import (
     Problem,
     Project,
     check_folder_name,
-    default_template,
-    new_project,
     projects,
     read_object,
 )
@@ -69,15 +68,10 @@ def register(command):
     library_path.add_argument("--revision", required=True, type=int)
     add("library", "Dashboard including recent projects and bundled examples")
     add("cover", "Read the optional PNG of a selected project").add_argument("path")
-    create = add("create", "Create one project and add it to recent projects")
-    create.add_argument("title", help="display name and new folder name, including Unicode")
-    create.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
-    create.add_argument(
-        "--template",
-        choices=TEMPLATES,
-        help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)",
-    )
-    create.add_argument("--id", help="optional explicit internal id")
+    start = add("create", "Create one project and add it to recent projects")
+    start.add_argument("title", help="display name and new folder name, including Unicode")
+    start.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
+    create.options(start, hub=True)
     add("remember", "Validate project identity and add its current path to recents").add_argument("path")
     add("forget", "Remove a recent location only; leave every file intact").add_argument("path")
 
@@ -167,10 +161,13 @@ def templates():
     }
 
 
-def _remember(row):
+def _remember(row, *, direct=False):
     # The project already exists, even if a locked personal history cannot be updated.
     try:
-        history.record(Path(row["path"]))
+        if direct:
+            history.record(Path(row["path"]), direct=True)
+        else:
+            history.record(Path(row["path"]))
     except (Problem, OSError) as exc:
         row["warning"] = f"工程已保留，最近列表未写入。{exc}"
     return row
@@ -373,9 +370,10 @@ def dispatch(args):
     if args.action == "create":
         title = check_folder_name(args.title)
         parent = workspace.guard(args.parent) if args.parent is not None else locations.game_library()
-        template = args.template or default_template("basic2d")
-        created = new_project(str(parent / title), template, args.id, title, auto_id=args.id is None)
-        return _remember(_with_cover(created))
+        created = create.create(args, parent / title)
+        if args.preview:
+            return created
+        return _remember(_with_cover(created), direct=args.source is not None)
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))
     folder = workspace.guard(args.path)
