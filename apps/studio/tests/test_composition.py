@@ -218,7 +218,7 @@ class Composition(unittest.TestCase):
         with self.assertRaises(Problem):
             patched(raw, before, {**before, "entities": list(reversed(rows))}, offsets=offsets)
         with (
-            mock.patch("apps.studio.writeback.parse_object", return_value={"mismatch": True}),
+            mock.patch("toolchain.projects.json_patch.parse_object", return_value={"mismatch": True}),
             self.assertRaises(Problem),
         ):
             patched(raw, before, after, offsets=offsets)
