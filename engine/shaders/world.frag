@@ -129,7 +129,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     }
     vec3 direct=lit*sunlight*visible*cloudShadow(world,toSun);
     direct+=nearby(world,n,v,diffuse,f0,rough,receiveShadow);
-    vec4 field=fieldDiffuse(world,n);
+    vec4 field=fieldDiffuse(world,n,normalize(normalWS)*(gl_FrontFacing?1.0:-1.0));
 #ifdef IFSCAPE_DIFFUSE_CAPTURE
     // The previous completed grid supplies additional diffuse bounces.
     // Neither the artist's ambient approximation nor glossy highlights
