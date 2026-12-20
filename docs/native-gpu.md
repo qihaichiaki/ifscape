@@ -34,6 +34,12 @@ python ifscape.py run $p --renderer d3d12
 
 `stage.dxr` 中的 `instances` 为光追实例数，`staticBuilds` 是本帧新建静态网格数，`deformedVertices` 是本帧重新构建的变形顶点数，`tlasReused` 代表整棵实例层次结构复用，`bytes` 含构建时工作区。用 `python -m tests d3d12` 在符合要求的 Windows 设备上核对相机背后的投影。
 
+## 间接光遮蔽
+
+同时设置 `horizonOcclusion: true` 和正数 `ambientOcclusion` 可以增强墙角、手指和道具接触面的立体感。`occlusionRadius` 以米为单位，建议从角色鞋长到两倍鞋长起调。D3D12 使用 DXR 1.1 的短射线，屏幕外的投影物也能遮蔽间接光。直射光、发光分量、无光照材质、半透明接收面和 UI 保持原值。
+
+深度预绘同时输出几何法线和着色法线。第一帧每个着色点发 10 条射线，持续时序重建时发 2 条。沿表面平面与法线去噪，动态细节仍可能出现颗粒。可参考 [Microsoft 的实时遮蔽样例](https://github.com/microsoft/DirectX-Graphics-Samples/blob/master/Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/readme.md)。若境复用主画面的时序历史。额外缓冲每像素 6 字节。检查 `stage.horizonOcclusion`、帧分析 `ambientRays` 和 `ambientFilter`。
+
 ## 舞台灯光
 
 给点光或聚光灯设置正数 `light.scatter` 可照亮视线内的空气。聚光灯沿局部负 Z 轴照射，`cookie` 使用彩色灯片，`shadows` 控制光路遮挡。用 `stage.scatteringLights` 和 `stage.post.scattering` 核对状态，在帧分析中看 `scattering` 耗时。

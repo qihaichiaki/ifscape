@@ -97,6 +97,15 @@ def fixture(root):
         cube("sign", [2, 0.45, 0], [0.8, 0.9, 0.8], unlit=True),
     ]
     write_json(root / "scenes/alcove.json", dict(name="alcove", camera3d=camera, environment=env, entities=items))
+    # The eye is between the screen and the receiving wall. None of the
+    # screen's pixels reach the viewport. Its opaque strips must still
+    # dim the wall, with a gap at the alpha cutout.
+    offscreen = [
+        cube("receiver", [0, 0, -0.28], [9, 6, 0.2]),
+        dict(id="gate", position=[0, 0, 0.08], mesh=dict(model="assets/door.glb")),
+    ]
+    back = dict(camera, eye=[0, 0, 0], target=[0, 0, -1], near=0.025)
+    write_json(root / "scenes/hidden.json", dict(name="hidden", camera3d=back, environment=env, entities=offscreen))
     return Project.load(str(root))
 
 
@@ -105,6 +114,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--renderer", choices=("auto", "d3d12"), default="auto")
     args = parser.parse_args()
     work, reports = args.work.absolute(), args.reports.absolute()
     project = fixture(work / "map")
@@ -112,7 +122,7 @@ def main():
         project, "windows", work / "build", clean=False, no_build=False, quiet=True, jobs=args.jobs, dev=True
     )
 
-    def run(name, renderer, frames):
+    def run(name, renderer, frames, scene=None):
         steps = []
         last = 0
         for f in frames:
@@ -121,6 +131,8 @@ def main():
             steps.extend([dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))])
             last = f
         opts = dict(steps=steps, windowsRenderer=renderer, renderHistory=16)
+        if scene:
+            opts["scene"] = scene
         report = execute(project, "windows", binary, opts, reports / name, render=True, timeout=90)
         write_json(reports / name / "run.json", report)
         require(report["ok"] and not any(report["released"].values()), report.get("errors"))
@@ -130,23 +142,29 @@ def main():
         with Image.open(reports / name / f"f{f}.png") as im:
             return np.asarray(im.convert("RGB"), dtype=np.int16)
 
-    fallback = run("fallback", "gl33", [1, 2])
-    require(not fallback[1]["horizonOcclusion"]["enabled"], fallback[1])
-    require(np.array_equal(image(1, "fallback"), image(2, "fallback")), "portable path changed")
-    stage = run("native", "auto", [*range(9), 23, 24])
+    ray = args.renderer == "d3d12"
+    if not ray:
+        fallback = run("fallback", "gl33", [1, 2])
+        require(not fallback[1]["horizonOcclusion"]["enabled"], fallback[1])
+        require(np.array_equal(image(1, "fallback"), image(2, "fallback")), "portable path changed")
+    stage = run("native", args.renderer, [*range(9), 23, 24])
     if not stage[1]["temporal"]["supported"]:
         print("Validated portable fallback.")
         return
     for f, record in stage.items():
         h = record["horizonOcclusion"]
         enabled = f in (1, 4, 6, 7, 8, 23)
-        require(h["enabled"] == enabled and h["targetBytes"] == (576 * 288 * 10 if enabled else 0), (f, h))
+        target_size = 576 * 288 * (6 if ray else 10)
+        require(h["enabled"] == enabled and h["targetBytes"] == (target_size if enabled else 0), (f, h))
         require((h["surfaceDraws"] > 0) == enabled, (f, h))
     require(stage[7]["samples"] in (1, 2, 4) and stage[23]["temporal"]["samples"] == 16, stage[23])
     require(np.array_equal(image(3), image(4)), "Direct or emissive energy changed")
     ortho = image(0) - image(1)
     require(ortho.min() >= -1 and ortho[150:180, 409:456].max() <= 1, "occlusion leaked onto the unlit sign")
-    require((image(0) - image(2))[150:180, 409:456].mean() > 3, "sign is not exposed to the legacy effect")
+    if ray:
+        require(np.array_equal(image(0), image(2)), "disabled ray occlusion changed the scene")
+    else:
+        require((image(0) - image(2))[150:180, 409:456].mean() > 3, "sign is not exposed to the legacy effect")
     rows = []
     for control, frame in ((0, 1), (5, 6), (5, 7), (5, 23)):
         d = image(control) - image(frame)
@@ -166,7 +184,14 @@ def main():
         require(not d[5:7, 15:30].any(), "HUD was shaded")
         rows.append(row)
     write_json(reports / "contacts.json", rows)
-    print("Validated contact, cutout, unlit, direct, emissive, flat planes, portable fallback and temporal resolve.")
+    if ray:
+        run("hidden", args.renderer, [0, 1, 2], "scenes/hidden.json")
+        d = image(0, "hidden") - image(1, "hidden")
+        dark = d[68:122, 228:240].mean()
+        gap = d[68:122, 280:296].mean()
+        require(dark > 8 and gap < 1.7 and d[:, 50:150].max() <= 1, (dark, gap, d.max()))
+        require(np.array_equal(image(0, "hidden"), image(2, "hidden")), "stale mask after disabling DXR")
+    print(f"Validated contact, cutout, unlit, direct, emissive, flat planes and temporal resolve ({args.renderer}).")
 
 
 if __name__ == "__main__":

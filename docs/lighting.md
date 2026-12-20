@@ -46,9 +46,9 @@ python ifscape.py validate $p --json
 
 Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片的八个方向估计可见范围，按法线投影和可见弧积分，再沿局部平面滤波。积分参考 [Jimenez 等人的地平线积分方法，第 2–3 节](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf#page=3)。开启时间抗锯齿后采样方向会逐帧旋转。遮蔽作用于不透明表面的间接光，保留直射光、自发光、平面镜像和界面亮度。镂空材质按阈值写入，混合透明物和水面不参与。单帧截图也能查看。
 
-`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。关闭时、Windows 3.3 及 Web 使用原有的屏幕后处理遮蔽，明亮表面可能有不同的明度。
+`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。[D3D12](native-gpu.md#间接光遮蔽) 使用几何射线，可包含屏外投影物，关闭时无额外遮蔽。OpenGL 4.3 通过屏幕深度搜索，屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。OpenGL 关闭时、Windows 3.3 及 Web 使用屏幕后处理遮蔽，明亮表面可能有不同的明度。
 
-在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。当前每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。
+在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。OpenGL 4.3 每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。D3D12 每像素 6 字节，独立验证使用 `tests/visual/horizon.py --renderer d3d12`，另给出工作目录和报告目录。
 
 ## 原生时间抗锯齿
 
