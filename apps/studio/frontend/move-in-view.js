@@ -57,7 +57,7 @@ export function checkStaging(scene,args){
   if(s.dimension!=='3d'||s.editorScene!==player.last.scene||app.scenes.foreign)
     invalid('请打开当前三维场景的源文件。','wrong_scene');
   if(app.review.active||scene.placing||scene.placement.active||scene.flying||scene.drag||
-     scene.pendingPick||scene.preview||scene.draft||scene.overhead?.drag)
+     scene.pendingPick||scene.preview||scene.draft||scene.finishing||scene.overhead?.drag)
     invalid('请先完成当前编辑或结束回看。','viewport_busy');
 }
 

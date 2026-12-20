@@ -1,5 +1,5 @@
 import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad,bodyFrame} from './geometry.js';
-import {bounds,hasParts} from './staging.js';
+import {bounds,hasParts,selectionBounds} from './staging.js';
 import {meshGeometry,meshModel,drawSurface,faceInfo} from './collision-mesh.js';
 import {selectedJoints} from './joint-guides.js';
 
@@ -295,6 +295,53 @@ export class Guides {
     const drag=scene.drag?.kind==='moveXZ'?scene.drag:scene.overhead?.drag?.box;
     // Each pointer move replaces preview and delta, but mutates the grip.
     return {camera:scene.camera(),preview:scene.preview||null,drag:drag&&{...drag}};
+  }
+  clearTarget(){
+    cancelAnimationFrame(this.targetFrame);
+    this.targetFrame=null;
+    if(this.target)this.target.canvas.hidden=true;
+  }
+  // A pending cursor position is not a rendered frame or a new pick target.
+  // Keep the regular guides with the pixels they describe. This separate
+  // layer only visits the selected objects, at most once per display frame.
+  trackTarget(){
+    if(this.targetFrame)return;
+    const {scene}=this;
+    if(!scene.gesture()||!scene.preview)return;
+    this.targetFrame=requestAnimationFrame(()=>{
+      this.targetFrame=null;
+      const {canvas}=this,{preview,player}=scene,d=scene.gesture();
+      if(!d||!preview||!this.camera||!canvas.clientWidth||player.last?.scene!==scene.app.state.scene||
+         JSON.stringify(this.camera)!==JSON.stringify(scene.camera()))return this.clearTarget();
+      const g=this.target??=new Guides(scene,document.getElementById('dragTarget'));
+      const {ctx:c,canvas:layer}=g,entities=player.last.entities;
+      if(layer.width!==canvas.width)layer.width=canvas.width;
+      if(layer.height!==canvas.height)layer.height=canvas.height;
+      g.viewpoint(this.camera,canvas.width/canvas.clientWidth);
+      c.clearRect(0,0,layer.width,layer.height);
+      if(!d.targetIds){
+        const ids=d.entries.map(e=>e.id);
+        d.targetIds=selectionBounds(scene,entities,ids).slice(0,64);
+      }
+      const ink='#ffe195';
+      c.setLineDash([5*g.u,3*g.u]);
+      for(const id of d.targetIds){
+        const row=entities[id];
+        if(!row)continue;
+        const tr=pose(entities,id,preview),box=scene.box(row);
+        if(box)g.box(boxCorners(box).map(v=>world(tr,v)),ink,1.5);
+        else if(row.sprite)g.path(spriteCorners(row.sprite).map(v=>g.lens.project(world(tr,v))),ink,1.5,true);
+        else g.dot(g.lens.project(scene.anchor(row,tr)),4,ink);
+      }
+      c.setLineDash([]);
+      if(d.delta){
+        const to=add(d.anchor,d.delta),p=g.lens.project(to);
+        g.line(d.anchor,to,edge,3);
+        g.line(d.anchor,to,ink,1.3);
+        g.dot(p,5,ink);
+      }
+      layer.hidden=false;
+    });
   }
   draw(frame){
     const {canvas,ctx:c,scene}=this,{width:w,height:h}=canvas;

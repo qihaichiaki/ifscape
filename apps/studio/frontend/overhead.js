@@ -51,11 +51,10 @@ class Overhead extends GroundMap{
     this.canvas.onpointercancel=()=>this.cancel();
     this.canvas.onblur=()=>this.cancel();
     this.canvas.addEventListener('pointermove',e=>{
-      const row=!this.drag&&this.nearest(e);
-      if(row===this.hover)return;
-      this.hover=row;this.draw();
+      this.pointer=this.drag?null:{offsetX:e.offsetX,offsetY:e.offsetY};
+      if(this.pointer&&this.nearest(this.pointer)!==this.hover)this.draw();
     });
-    this.canvas.onpointerleave=()=>{this.hover=null;this.draw();};
+    this.canvas.onpointerleave=()=>{this.pointer=null;this.draw();};
     this.canvas.onpointerup=e=>{
       const d=this.drag;
       if(!d||d.id!==e.pointerId||d.box||e.button!==0||Math.hypot(e.clientX-d.x,e.clientY-d.y)>2)return;
@@ -77,7 +76,7 @@ class Overhead extends GroundMap{
   }
   hide(){
     this.cancel();
-    this.base=this.frame=this.ids=this.hover=this.stable=this.hidden=this.view=null;
+    this.base=this.frame=this.ids=this.pointer=this.hover=this.stable=this.hidden=this.view=null;
     this.fitted=false;
   }
   update(refresh=false){
@@ -121,16 +120,17 @@ class Overhead extends GroundMap{
     this.drag=null;this.canvas.style.cursor='';
     if(this.canvas.hasPointerCapture(d.id))this.canvas.releasePointerCapture(d.id);
     if(d.box&&d.moved){
+      this.scene.guides.clearTarget();
       this.scene.preview=null;this.scene.render();
       $('#statusInfo').textContent='';
     }
     this.draw();
   }
   grab(e){
-    this.hover=null;
+    this.hover=this.pointer=null;
     this.canvas.focus({preventScroll:true});
     const {scene}=this,s=scene.app.state;
-    if(scene.drag||scene.pendingPick||scene.preview||scene.draft||this.finishing)return false;
+    if(scene.drag||scene.pendingPick||scene.preview||scene.draft||scene.finishing)return false;
     if(e.button!==0||!this.canMove||dist(this.world(e),xz(this.selection.center))*this.scale>12)return;
     try{
       return {anchor:this.selection.center,foot:this.selection.lo[1],entries:moveRoots(scene,s.selectedIds),
@@ -168,14 +168,9 @@ class Overhead extends GroundMap{
   }
   async finishMove(){
     const {box}=this.drag,scene=this.scene,rows=scene.preview;
-    this.finishing=true;
     $('#statusInfo').textContent='';
-    try{await scene.commit(rows,'俯视布景 · '+box.entries.length+' 项',box.revision);}
-    finally{
-      this.finishing=false;
-      if(scene.preview===rows)scene.preview=null;
-      this.draw();scene.render();
-    }
+    try{await scene.commitPreview(rows,'俯视布景 · '+box.entries.length+' 项',box.revision);}
+    finally{this.draw();}
   }
   // Cache the raster, not a second copy of the world. Consume large scenes
   // progressively and reuse the result while the camera or a grip moves.
@@ -239,6 +234,9 @@ class Overhead extends GroundMap{
     if(!this.frame||this.panel.hidden)return;
     const {scene,level,frame}=this;
     const busy=this.background(g,X,Z,w,h);
+    // A pointer can enter just before an async height/layer rebuild.
+    // Re-evaluate the stationary cursor against the visible bins too.
+    this.hover=this.pointer&&!this.drag&&!busy?this.nearest(this.pointer):undefined;
     const camera=(info,ink)=>{
       polygon(g,info.polygon,X,Z,ink+'b6',ink+'12',1.4);
       const eye=[X(info.eye[0]),Z(info.eye[1])],target=[X(info.target[0]),Z(info.target[1])];

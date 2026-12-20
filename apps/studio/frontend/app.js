@@ -84,7 +84,14 @@ class Workbench{
     if(changed)clearTiming();
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
-    if(prev&&prev.revision!==s.revision)this.player.observer.cancelPlace();
+    if(prev&&prev.revision!==s.revision){
+      const scene=this.player.observer;
+      scene.cancelPlace();
+      // An Agent or another panel can revise the document mid-drag.
+      // Never install the incoming world with an old transform on top.
+      if(scene.drag?.entries)scene.end(true);
+      if(scene.overhead?.drag?.box)scene.overhead.cancel();
+    }
     this.state=s;
     if(navigation==='view'&&prev.view.topMap!==s.view.topMap&&
        JSON.stringify({...prev.view,topMap:s.view.topMap})===JSON.stringify(s.view)){
@@ -95,8 +102,9 @@ class Workbench{
       this.trial?.guard();
       return;
     }
-    if(navigation==='select'){
+    if(navigation==='select'||navigation==='tool'){
       $('.revision').textContent='r'+s.revision;
+      if(navigation==='tool')this.chrome();
       this.panels.refresh(prev);
       this.player.observer.guides.draw();
       this.player.observer.labels();
@@ -177,7 +185,8 @@ class Workbench{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const values=typeof args==='function'?args(this.state):args;
       const {revision}=this.state;
-      const draftBase=op==='edit'&&(base??revision)===revision?this.draftBase():undefined;
+      const delta=op==='edit'||this.player.native&&['undo','redo','discard'].includes(op);
+      const draftBase=delta&&(base??revision)===revision?this.draftBase():undefined;
       let result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??revision,args:values,navigation:true,draftBase});
       if(result.editPatch){
         // A sync reply may have arrived first. Never re-submit the edit.

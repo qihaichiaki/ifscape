@@ -103,6 +103,8 @@ export class Player {
     fit(this.scene,$('#scene'));
     this.overlay.style.width=this.scene.style.width;
     this.overlay.style.height=this.scene.style.height;
+    $('#dragTarget').style.width=this.scene.style.width;
+    $('#dragTarget').style.height=this.scene.style.height;
     this.observer.guides.draw();
     this.app.review?.resize();
   }
