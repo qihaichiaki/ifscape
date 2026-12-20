@@ -9,8 +9,8 @@ const flat='请在一块平坦表面的内部取点，避开边缘、曲面和�
 
 // Reconstruct an oriented geometric plane from the visible depth, not a
 // shading normal (which may be interpolated or contain normal-map detail).
-export function samplePlane(pick,radius,eye,model){
-  const {id,surface:s}=pick();
+export async function samplePlane(pick,radius,eye,model){
+  const {id,surface:s}=await pick();
   if(s?.kind!=='mesh')throw Error(flat);
   if(model){
     if(id!==model.id)throw Error('请在主对象 '+model.id+' 上取点。');
@@ -22,11 +22,11 @@ export function samplePlane(pick,radius,eye,model){
       throw Error('此处使用其他材质。请先按住 Alt 单击目标材质。');
   }
   const point=s.world;
-  const ring=offsets.map(([x,y])=>{
-    const hit=pick(radius*x,radius*y),q=hit.surface;
+  const ring=await Promise.all(offsets.map(async([x,y])=>{
+    const hit=await pick(radius*x,radius*y),q=hit.surface;
     if(hit.id!==id||q?.kind!=='mesh'||q.usedModel!==s.usedModel||q.material!==s.material)throw Error(flat);
     return sub(q.world,point);
-  });
+  }));
   const span=Math.min(...ring.map(len));
   const x=sub(ring[0],ring[4]),y=sub(ring[2],ring[6]);
   let n=unit(cross(x,y));
@@ -144,12 +144,13 @@ export class MirrorPlane{
     if(this.picking)plan.hint='单击平坦区域取面，再按「取面并启用」取消取样。';
     else if(this.trial.model?.effective().mirror&&!this.values.mirrorScale&&!keys.length&&!this.trial.flash)plan.hint='倒影比例已设置，请在「表面」展开并启用共享反射面。';
   }
-  capture(e){
+  async capture(e){
     const t=this.trial;
     try{
       const game=t.s.document.files['game.json'];
       const radius=clamp(Math.round(Math.min(game.width,game.height)*.025),6,28);
-      const plane=samplePlane(t.pickSamples(e),radius,t.camera.eye,t.model);
+      const plane=await samplePlane(t.pickSamples(e),radius,t.camera.eye,t.model);
+      if(!t.desk.isConnected||!this.picking||t.stale())return;
       Object.assign(this.values,plane);
       if(!this.values.mirrorScale)this.values.mirrorScale=.5;
       if(t.model&&!t.model.effective().mirror){

@@ -83,14 +83,15 @@ export class SequencePane{
     t.stopClock();
     t.desk.inert=true;
     const data=await t.app.op('sequence.read',{file},undefined,e=>t.message(errorLabel(e),true));
-    t.desk.inert=false;
-    if(!data||!t.desk.isConnected||!t.dialog.open)return;
     try{
+      if(!data||!t.desk.isConnected||!t.dialog.open)return;
       if(data.stamp!==t.s.stamp||data.revision!==t.s.revision)throw Error('源文件版本已变化，请关闭后重试。');
-      sample(t.player.api,{...t.base,keys:data.keys});
+      await sample(t.player.api,{...t.base,keys:data.keys});
+      if(!t.desk.isConnected||!t.dialog.open)return;
       this.choose(file,data.source);
       t.replace(data.keys);
     }catch(error){t.message('保留原文件，请另存。'+errorLabel(error),true);}
+    finally{t.desk.inert=false;}
   }
   update(){
     const t=this.t,{seq,section}=t,active=seq.active;
@@ -183,8 +184,8 @@ export class SequencePane{
     const args={count:$('#seqKeys').valueAsNumber,duration:$('#seqLength').valueAsNumber,start:seq.begin};
     if($('#seqFixed').checked)args.target=t.camera.target;
     try{
+      t.desk.inert=true;
       if(file){
-        t.desk.inert=true;
         const data=await t.app.op('sequence.read',{file,kind:'path'},undefined,e=>t.message(errorLabel(e),true));
         if(!data||!t.desk.isConnected||!t.dialog.open)return;
         if(data.stamp!==t.s.stamp||data.revision!==t.s.revision)throw Error('路径已更新，请重试。');
@@ -195,13 +196,14 @@ export class SequencePane{
         const points=[];
         for(let i=0;i<keys.length;i+=64){
           const times=keys.slice(i,i+64).map(k=>k.at);
-          const rows=sample(t.player.api,{...t.base,keys:seq.keys,times,cameraOnly:true}).sequence.samples;
+          const rows=(await sample(t.player.api,{...t.base,keys:seq.keys,times,cameraOnly:true})).sequence.samples;
           points.push(...rows.map(k=>k.camera3d.eye));
         }
         args.path=points;
       }
       if(!Number.isInteger(args.count)||!Number.isFinite(args.duration))throw Error('请填写键数和时长。');
-      const {generated,distance}=sample(t.player.api,{...t.base,...args}).sequence;
+      const {generated,distance}=(await sample(t.player.api,{...t.base,...args})).sequence;
+      if(!t.desk.isConnected||!t.dialog.open)return;
       generated[0].camera3d={...cameraKey(t.camera),...generated[0].camera3d};
       t.edit(()=>seq.path(generated),'路径 '+num(distance)+' m · 已生成 '+generated.length+' 个镜头键');
     }catch(error){t.message(errorLabel(error),true);}

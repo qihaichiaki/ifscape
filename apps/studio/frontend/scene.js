@@ -28,7 +28,7 @@ export class Scene{
   reset(){
     clearTimeout(this.wheelTimer);
     this.clearFlight();
-    this.draft=this.preview=this.drag=this.hit=null;
+    this.draft=this.preview=this.drag=this.hit=this.pendingPick=null;
     this.cancelPlace(false);
     this.keys.clear();
   }
@@ -225,7 +225,7 @@ export class Scene{
     const s=this.app.state,doc=s.document.values.entities;
     return {entries:roots(doc,s.selectedIds),box:bounds(this,doc,s.selectedIds)};
   }
-  arrange(action){
+  async arrange(action){
     const s=this.app.state;
     if(this.app.scenes.foreign||!s.selection||s.dimension!=='3d'||!this.player.last)return;
     if(this.app.review.active){this.app.toast('先结束回看，再调整场景。');return;}
@@ -250,7 +250,7 @@ export class Scene{
       }else if(action==='surface'){
         if(this.placing){this.cancelPlace();return;}
         this.exitFlight();
-        this.player.operate('pause');
+        if(!this.player.native||this.player.playing||this.player.stopped)await this.player.operate('pause');
         this.placing={revision:s.revision,ids:s.selectedIds,entries,box};
         this.root.focus({preventScroll:true});
         this.root.classList.add('placing');
@@ -375,8 +375,9 @@ export class Scene{
     const delta=mul(unit(v),dt*Math.max(1,dist(cam.eye,cam.target)*.45)*(fast?3:1));
     this.update({...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
   }
-  begin(e){
+  async begin(e){
     if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking||e.target.closest('button'))return;
+    this.pendingPick=null;
     if(this.placement.active)return this.placement.click(e);
     const b=this.app.bindings,button=captureKey(e);
     const plain=b['fly.boost']==='Shift'&&e.shiftKey?button?.replace('Shift+',''):button;
@@ -391,7 +392,7 @@ export class Scene{
     if(!l)return;
     if(this.placing){if(e.button===0)this.place(p);return;}
     clearTimeout(this.wheelTimer);
-    let kind='hit',handle;
+    let kind='hit',handle,pending;
     if(this.flying)kind='fly';
     else if(!l.flat&&hold)kind='fly';
     else if(!l.flat&&button===b.orbit)kind='orbit';
@@ -404,14 +405,19 @@ export class Scene{
       const guides=this.guides;
       handle=guides.hit(p);
       if(!handle){
-        const hit=this.selectAt(p);
+        let hit=this.selectAt(p);
         if(hit?.then){
-          hit.then(result=>{
-            if(this.app.state.revision!==s.revision)return;
-            this.hit=result;this.app.select(result.id);
-            if(this.draft)this.finishView();
-          }).catch(err=>this.app.error(err));
-          return;
+          // A native hit test crosses a process boundary. Preserve the
+          // pointer motion and release even if both precede the reply.
+          this.root.setPointerCapture(e.pointerId);
+          pending=this.pendingPick={pointer:e.pointerId};
+          try{hit=await hit;}
+          catch(error){if(this.pendingPick===pending)this.app.error(error);return;}
+          finally{
+            if(this.pendingPick===pending)this.pendingPick=null;
+            else pending.cancelled=true;
+          }
+          if(pending.cancelled||this.app.state.revision!==s.revision)return;
         }
         if(this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
@@ -430,8 +436,10 @@ export class Scene{
     if(kind!=='hit')this.drag={kind,p,start:p};
     this.drag.pointer=e.pointerId;
     if(!this.flying)this.flyTime=0;
-    this.root.setPointerCapture(e.pointerId);
+    if(!pending)this.root.setPointerCapture(e.pointerId);
     this.root.style.cursor=kind==='hit'?'grabbing':kind==='fly'?'crosshair':'grab';
+    if(pending?.move)this.move(pending.move);
+    if(pending?.released)await this.end();
   }
   transform(e,p){
     const d=this.drag,{kind,initial,handle,anchor,entries,center,pivot,lens:l}=d,axis=handle.index;
@@ -472,6 +480,9 @@ export class Scene{
     $('#statusInfo').textContent=names[kind]+'  '+(center?entries.length+' 个根对象':items[0][field].map(num).join('   '));
   }
   move(e){
+    if(this.pendingPick?.pointer===e.pointerId&&!this.pendingPick.released){
+      this.pendingPick.move=e;return;
+    }
     if(this.placement.active)return this.placement.hover(e);
     if(!this.player.last||this.app.review?.marking||this.placing)return;
     const d=this.drag,p=mapPoint(this.canvas,e);
@@ -492,6 +503,10 @@ export class Scene{
     d.p=p;
   }
   async end(cancel=false){
+    if(this.pendingPick){
+      if(cancel)this.pendingPick=null;
+      else this.pendingPick.released=true;
+    }
     const d=this.drag;
     if(cancel||(!this.flying&&d?.kind==='fly'))this.keys.clear();
     if(!d)return;

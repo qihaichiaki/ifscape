@@ -26,7 +26,7 @@ export async function compose(app,action){
   if(s.content!==player.content||player.last.scene!==s.editorScene){
     app.toast('请先回到当前草稿的开局场景。',true);return;
   }
-  player.operate('pause');
+  if(!player.native||player.playing||player.stopped)await player.operate('pause');
   if(action==='duplicate'){
     const result=await app.op('compose',{copy:{ids}},s.revision);
     if(result&&!player.failure){
@@ -82,7 +82,8 @@ function array(app,s){
     !player.playing&&player.content===s.content;
   const error=text=>{apply.disabled=true;message.className='error';message.textContent=text;};
   const stale=()=>error('工作区已变动，请重新打开阵列。');
-  function paint(reset=false){
+  let painting=false,changed=false;
+  async function paint(reset=false){
     if(!valid())return stale();
     if(!plan)return;
     const entries=Object.fromEntries(plan.visuals.map(row=>[row.id,{...row,body3d:plan.bodies?.[row.id]}]));
@@ -93,10 +94,14 @@ function array(app,s){
         camera=scene.fitCamera(camera,box.center,boxCorners([box.lo,box.hi]));
       }
     }
+    changed=true;
+    if(painting)return;
+    painting=true;
     try{
-      const result=player.api.control({op:'observe',camera3d:camera,hidden:scene.hidden(),additions:plan.visuals});
-      if(!result.ok)throw Error(result.errors?.join(' ')||'无法预览阵列。');
-      canvas.getContext('2d',{alpha:false}).drawImage(player.canvas,0,0);
+      const turn=serial;
+      changed=false;
+      await player.draw({op:'observe',camera3d:camera,hidden:scene.hidden(),additions:plan.visuals},canvas);
+      if(!valid()||turn!==serial||changed)return;
       if(Object.keys(plan.bodies||{}).length){
         const guides=new Guides(scene,canvas);
         guides.viewpoint(camera,width/(canvas.clientWidth||width));
@@ -108,6 +113,7 @@ function array(app,s){
         (step.every(v=>v===0)?'　·　副本会重叠':'');
       apply.disabled=false;
     }catch(e){error(errorText(e));}
+    finally{painting=false;if(changed&&valid())paint();}
   }
   async function update(){
     const turn=++serial;

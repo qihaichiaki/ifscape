@@ -67,7 +67,7 @@ export class BodyHandles{
   }
   start(e){
     const desk=this.desk,handle=this.at(e);
-    if(e.button!==0||!e.isPrimary||!handle||desk.pending||desk.saving||
+    if(e.button!==0||!e.isPrimary||!handle||desk.pending||desk.saving||desk.underCamera!==desk.camera||
         desk.notice.classList.contains('error')||!desk.single)return;
     e.preventDefault();e.stopImmediatePropagation();
     desk.frame.setPointerCapture(e.pointerId);

@@ -47,8 +47,8 @@ export function invalid(message,code='invalid_input'){
   const error=Error(message);error.info={code};throw error;
 }
 
-export function sampleInput(api,recording,options={},owner=null){
-  const reply=api.control({op:'observe',inputTrack:{...options,recording}});
+export async function sampleInput(api,recording,options={},owner=null){
+  const reply=await api.control({op:'observe',inputTrack:{...options,recording}});
   if(!reply.ok||!reply.inputTrack)invalid(reply.errors?.join(' ')||'无法解析输入轨道。');
   if(owner)checkSample(owner,reply);
   return reply.inputTrack;
@@ -148,9 +148,9 @@ export function defaultRange(app,clip){
 
 // Scene replacement creates a fresh controller. Native slicing then
 // preserves controls held before the cut, but only within this generation.
-export function roomSlice(player,events,room,start,end){
+export async function roomSlice(player,events,room,start,end){
   const steps=batch(events,room.start,end);
-  const {recording}=sampleInput(player.api,steps,{start:start-room.start,end:end-room.start},player);
+  const {recording}=await sampleInput(player.api,steps,{start:start-room.start,end:end-room.start},player);
   return {scene:room.scene,generation:room.generation,start,end,duration:end-start,commands:count(recording),recording};
 }
 
@@ -166,7 +166,7 @@ function frozen(app,args){
   return {scene:last.scene,generation:last.generation,frame:last.frame,ticks};
 }
 
-export function extractInput(app,args){
+export async function extractInput(app,args){
   const state=frozen(app,args);
   fields(args,['start','end','summary']);
   const clip=recordingOf(app),range=defaultRange(app,clip);
@@ -180,7 +180,7 @@ export function extractInput(app,args){
   const clips=[],events=controls(clip.steps);
   let total=0;
   for(const room of rooms){
-    const row=roomSlice(app.player,events,room,Math.max(room.start,start),Math.min(room.end,end));
+    const row=await roomSlice(app.player,events,room,Math.max(room.start,start),Math.min(room.end,end));
     total+=row.commands;
     const issue=capacity(row.recording);
     if(summary){
@@ -195,12 +195,12 @@ export function extractInput(app,args){
   return {...state,start,end,clips};
 }
 
-export function sampleRecording(app,args){
+export async function sampleRecording(app,args){
   const state=frozen(app,args);
   fields(args,['recording','start','end','times','image','at']);
   const {recording,start,end,times,image=false,at}=args;
   if(typeof image!=='boolean'||(at!==undefined&&!image))invalid('只有 image:true 才使用 at 指定预览步。');
-  const data=sampleInput(app.player.api,recording,{start,end,times},app.player);
+  const data=await sampleInput(app.player.api,recording,{start,end,times},app.player);
   const issue=data.recording&&capacity(data.recording);
   if(issue)invalid(issue,'input_limit');
   return {...state,...data};

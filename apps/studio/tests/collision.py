@@ -1,4 +1,4 @@
-"""Fit a gate, place invisible triggers and check real contacts in a running WebGL game."""
+"""Fit a gate, place invisible triggers and check real contacts in a running game."""
 
 import argparse
 import base64
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from browser import ROOT, browser, page_for, require, server, shot, write_json
 from editing import command, drag, inspect, point, press, save, same
-from fixtures import build_web
+from fixtures import build_player
 from apps.studio.examples import copy_game
 from apps.studio.tests.collision_fixture import ramp
 from toolchain.projects.project import read_object
@@ -217,7 +217,7 @@ def exercise(page, run, game, reports):
     shot(page, reports / "fit.png")
     page.locator("#bodySolo").click()
     page.locator('[data-axis-view="side"]').click()
-    page.wait_for_timeout(180)
+    page.wait_for_selector('#lightFrame[aria-busy="false"]')
     area = page.locator("#lightFrame").bounding_box()
     cx, cy = area["x"] + area["width"] / 2, area["y"] + area["height"] / 2
     metre = area["height"] / 2.54
@@ -279,7 +279,7 @@ def exercise(page, run, game, reports):
     page.wait_for_function("a=>document.querySelector('#bodyCenter').innerText!==a", arg=source_center)
     page.locator("#bodyContext").click()
     page.locator("#lightSplit").click()
-    page.wait_for_timeout(150)
+    page.wait_for_selector('#lightFrame[aria-busy="false"]')
     shot(page, reports / "contact.png")
     close()
     same(state["runtime"], inspect(run)["runtime"], "Inspection advanced the physics world")
@@ -389,14 +389,15 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--target", choices=("web", "windows"), default="web")
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    build = build_web(game, args.work, jobs=args.jobs)
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
-    with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
+    with server(game.path, home, target=args.target, build_dir=build, use_build=True) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)

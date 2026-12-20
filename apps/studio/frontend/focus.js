@@ -27,12 +27,12 @@ export class Optics{
     this.overlay.hidden=true;
     this.overlay.innerHTML='<span></span>';
     t.after.after(this.overlay);
-    t.frame.addEventListener('pointerdown',e=>{
+    t.frame.addEventListener('pointerdown',async e=>{
       if(!this.picking||e.button!==0||!e.isPrimary||e.target.closest('input'))return;
       e.preventDefault();e.stopImmediatePropagation();t.stopClock();
       if(t.stale()){t.guard();return;}
       try{
-        const {world,id}=surface(t.surfaceAt(e));
+        const {world,id}=surface(await t.surfaceAt(e));
         this.subject=id;
         this.node='';
         if(this.subjectBox){
@@ -81,8 +81,8 @@ export class Optics{
         <div><input id="lensId" list="lensActors" aria-label="对焦对象 ID" placeholder="对象 ID" autocomplete="off">
           <button id="lensRoot">对象原点</button></div>
         <datalist id="lensActors"></datalist>
-        <div><input id="lensNode" list="lensNodes" aria-label="对焦挂点" placeholder="搜索命名节点" autocomplete="off">
-          <button id="lensJoint">挂点对焦</button></div>
+        <div><input id="lensNode" list="lensNodes" aria-label="对焦挂点" placeholder="搜索命名节点" autocomplete="off" disabled>
+          <button id="lensJoint" disabled>挂点对焦</button></div>
         <datalist id="lensNodes"></datalist>
         <p class="hint">使用冻结时刻的挂点位置。重名节点只匹配第一个。</p>
       </details>
@@ -105,9 +105,12 @@ export class Optics{
       this.lock=e.target.checked?this.mark:null;
       if(this.lock)this.setPoint(this.lock.world,this.lock.label);else this.refresh();
     };
-    if(t.seq)$('#lensBake').onclick=()=>{
-      const {world}=this.mark;
-      t.edit(()=>bakeFocus(t.player.api,t.base,t.seq,world),'已将当前世界点的对焦距离写入镜头键。可整体撤销。');
+    if(t.seq)$('#lensBake').onclick=async()=>{
+      try{
+        const {world}=this.mark,{seq}=t;
+        const change=await bakeFocus(t.player.api,t.base,seq,world);
+        if(t.seq===seq&&t.desk.isConnected)t.edit(change,'已将当前世界点的对焦距离写入镜头键。可整体撤销。');
+      }catch(error){this.report(errorLabel(error));}
     };
     id.value=this.subject||t.id||'';
     $('#lensAnchor').ontoggle=e=>{
@@ -119,15 +122,18 @@ export class Optics{
     };
     id.oninput=()=>{
       this.node='';
+      this.subject=id.value;
+      node.disabled=$('#lensJoint').disabled=true;
       choices($('#lensActors'),this.actors||[],id.value);
     };
     id.onchange=()=>this.loadNodes();
     node.oninput=()=>choices($('#lensNodes'),this.nodes||[],node.value);
-    const set=anchor=>{
+    const set=async anchor=>{
       try{
         const key=id.value,joint=anchor?node.value:'';
         if(anchor&&!joint)throw Error('请先选择一个命名节点。');
-        const point=locate(t.player,key,joint);
+        const point=await locate(t.player,key,joint);
+        if(!id.isConnected||id.value!==key)return;
         this.subject=key;this.node=joint;
         this.setPoint(point,joint?key+' · '+joint:key+' 原点');
       }catch(error){this.report(errorLabel(error));}
@@ -136,13 +142,15 @@ export class Optics{
     $('#lensJoint').onclick=()=>set(true);
     this.refresh();
   }
-  loadNodes(){
+  async loadNodes(){
     const id=$('#lensId').value,input=$('#lensNode'),e=this.t.live.entities[id];
+    input.disabled=$('#lensJoint').disabled=true;
     let names=[];
     this.subject=id;
     try{
       if(e?.mesh?.model&&!e.mesh.model.startsWith('@')){
-        const result=sample(this.t.player.api,{id},{info:true});
+        const result=await sample(this.t.player.api,{id},{info:true});
+        if(!input.isConnected||this.subject!==id)return;
         names=[...new Set(result.motion.nodes.map(n=>n[1]).filter(Boolean))];
       }
     }catch(error){this.report(errorLabel(error));}

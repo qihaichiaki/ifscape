@@ -288,19 +288,19 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  render(request,canvas){
+  async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
       const camera3d={...request.camera3d,...this.baseline};
       const identity=JSON.stringify([camera3d,request.timeOffset]);
       // Avoid switching the GPU's lens buffers off and back on for each
       // aperture slider event. Only the right image changed.
       if(identity===this.lastReference)return;
-      super.render({...request,camera3d},canvas);
+      await super.render({...request,camera3d},canvas);
       this.lastReference=identity;
       return;
     }
-    const result=super.render(request,canvas);
-    if(canvas!==this.after)return result;
+    const result=await super.render(request,canvas);
+    if(canvas!==this.after||!this.desk.isConnected)return result;
     const stats=result.lighting;
     this.budget.hidden=!stats;
     if(stats){

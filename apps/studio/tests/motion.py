@@ -5,9 +5,9 @@ import json
 import math
 from pathlib import Path
 
-from browser import ROOT, browser, page_for, require, server, shot, write_json
+from browser import ROOT, browser, page_for, require, server, shot, single_mount, write_json
 from editing import command, inspect, press, save
-from fixtures import build_web
+from fixtures import build_player
 from apps.studio.examples import copy_game
 from toolchain.projects.project import read_object
 
@@ -295,6 +295,16 @@ def verify_focus(page, run, game, reports):
 
 
 def input_ownership(page, run):
+    if page.locator("#studio").get_attribute("data-target") == "windows":
+        command(page, run, "view", {"mode": "game"})
+        command(page, run, "play")
+        page.locator("#game").focus()
+        page.keyboard.press("w")
+        command(page, run, "pause")
+        steps = inspect(run)["trace"]["steps"]
+        require(not any(s["op"] == "key" and s["key"] == "W" for s in steps), "Browser drove the native keyboard")
+        command(page, run, "stop")
+        return
     # Only the parent controls a Studio mount. A standalone testing host
     # should keep receiving its own browser keyboard and blur events.
     hidden = next(f for f in page.frames if "/game/" in f.url)
@@ -405,7 +415,7 @@ def recorded_motion(page, run, game, reports):
     earlier = ask(replay={"start": 9, "end": 15}, samples=True)
     require(earlier["tick"] == 15 and earlier["samples"] == result["samples"][2:9], "Range before cursor")
     require(live["runtime"]["state"] == inspect(run)["runtime"]["state"], "Replay changed live session")
-    require(len(page.frames) == 2, "CLI leaked a player")
+    require(single_mount(page), "CLI leaked a player")
 
     command(page, run, "freeze")
     page.wait_for_selector("#note")
@@ -447,7 +457,7 @@ def recorded_motion(page, run, game, reports):
     page.wait_for_function("()=>document.querySelector('#motionStatus').textContent.includes('冻结')")
     require(not page.locator(".lighting-notice.error").count(), "Backward seek failed")
     page.locator("#takeStart").click()
-    require(page.locator("#trialPlay").is_disabled() and len(page.frames) == 2, "Did not restore frozen frame")
+    require(page.locator("#trialPlay").is_disabled() and single_mount(page), "Did not restore frozen frame")
     page.wait_for_selector("#motionStack")
     require(PIVOT in page.locator("#motionStack").inner_text(), "Motion trial dropped overlay")
     page.locator("#advanceFrozen").check()
@@ -484,14 +494,15 @@ def main():
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--reports", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--target", choices=("web", "windows"), default="web")
     args = p.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    build = build_web(game, args.work, jobs=args.jobs)
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
-    with server(game.path, home, use_build=True, build_dir=build) as run, browser() as web:
+    with server(game.path, home, target=args.target, use_build=True, build_dir=build) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)

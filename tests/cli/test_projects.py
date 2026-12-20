@@ -45,10 +45,12 @@ class ProjectTests(unittest.TestCase):
 
     def test_default_studio_project_does_not_depend_on_bundled_games_or_the_library(self):
         args = parser().parse_args(["studio", "open"])
+        self.assertEqual(args.target, "windows")
         project = Project.load(args.project)
         self.assertEqual(project.path, ROOT / "templates/platformer")
         self.assertTrue(validate(project)["ok"])
-        explicit = parser().parse_args(["studio", "open", str(self.source)])
+        explicit = parser().parse_args(["studio", "open", str(self.source), "--target", "web"])
+        self.assertEqual(explicit.target, "web")
         self.assertEqual(Project.load(explicit.project).copy_id, self.game.copy_id)
 
     def test_3d_starter_is_independent(self):

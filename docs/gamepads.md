@@ -1,6 +1,6 @@
 # 手柄输入与回放
 
-按 **F5** 运行游戏，点击游戏画面，再拨动摇杆。Studio 只在游戏视口聚焦且正在播放时采样。浏览器建议使用 HTTPS 或 localhost，有些浏览器要等第一次手柄操作才向页面提供设备。Web 音频还需要键盘或鼠标操作来激活。参见 [MDN 手柄接入指南](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API)。
+按 **F5** 运行游戏。在 Windows 工作台中，请让独立的游戏窗口获得焦点，手柄输入由原生播放器采集。使用 Web 工作台时，请点击游戏视口再拨动摇杆，只有正在播放且聚焦的游戏视口会采样。浏览器建议使用 HTTPS 或 localhost，有些浏览器要等第一次手柄操作才向页面提供设备。Web 音频还需要键盘或鼠标操作来激活。参见 [MDN 手柄接入指南](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API)。
 
 ## 虚拟控制器
 
@@ -93,7 +93,7 @@ if (boost.pressed) startBoost();
 | 摇杆 | `p.left`、`p.right`，右和下为正，长度最大为 1。Lua 用下标 1、2，C++ 用 x、y |
 | 扳机 | `p.lt`、`p.rt` 为 0 至 1。达到 0.55 时按下 `LT`、`RT`，低于 0.45 时松开 |
 
-Windows 使用 [GLFW 的标准映射](https://www.glfw.org/docs/3.4/input_guide.html#gamepad)，支持 XInput 和有映射的设备。Web 与 Studio 只接受 [W3C 标准布局](https://www.w3.org/TR/gamepad/#remapping)。若境将摇杆中心半径 0.2、扳机前段 0.08 视为静止，线性展开剩余行程，每轴取到 1/1024。失焦时输入取消，回到游戏后，仍按住或拨动的控件分别等松开或回中才恢复。蓄力等动作应在取消时主动清空，避免切回窗口就发射。
+Windows 使用 [GLFW 的标准映射](https://www.glfw.org/docs/3.4/input_guide.html#gamepad)，支持 XInput 和有映射的设备。Web 玩家只接受 [W3C 标准布局](https://www.w3.org/TR/gamepad/#remapping)。若境将摇杆中心半径 0.2、扳机前段 0.08 视为静止，线性展开剩余行程，每轴取到 1/1024。失焦时输入取消，回到游戏后，仍按住或拨动的控件分别等松开或回中才恢复。蓄力等动作应在取消时主动清空，避免切回窗口就发射。
 
 ## 让 AI 复现同一段操作
 

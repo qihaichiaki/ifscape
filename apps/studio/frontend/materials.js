@@ -125,10 +125,10 @@ class Materials extends Trial{
     this.stopFlash();
     return super.commit();
   }
-  pickAt(e){
+  async pickAt(e){
     const m=this.model;
     try{
-      const hit=this.pickSamples(e)();
+      const hit=await this.pickSamples(e)();
       if(hit.id!==this.id||!hit.surface||!m.choose(hit.surface)){
         this.notice.textContent=this.notice.title='请单击主对象 '+this.id+' 上的可见表面。';
         return;

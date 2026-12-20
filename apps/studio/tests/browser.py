@@ -62,7 +62,8 @@ class Running:
             "studio",
             "open",
             str(project),
-            *(["--target", "windows", "--hidden"] if target == "windows" else []),
+            *(["--target", target] if target else []),
+            *(["--hidden"] if target in ("windows", None) else []),
             "--no-open",
             "--json",
             *(["--collaborate"] if share else []),
@@ -126,6 +127,25 @@ def browser():
             yield web
         finally:
             web.close()
+
+
+def single_mount(page):
+    """One Web iframe in Web mode. Native operations must never start one."""
+    expected = 1 if page.locator("#studio").get_attribute("data-target") == "windows" else 2
+    return len(page.frames) == expected
+
+
+def before_resource_accept(page, callback):
+    """Change an isolated fixture after candidate validation but before the write."""
+
+    def intercept(route):
+        if route.request.post_data_json.get("op") == "resources.accept":
+            callback(route)
+            page.unroute("**/ui", intercept)
+        else:
+            route.continue_()
+
+    page.route("**/ui", intercept)
 
 
 def page_for(web, running, size=(1600, 900), dpr=1):

@@ -4,8 +4,8 @@ function invalid(message,code='invalid_sequence'){
   const error=Error(message);error.info={code};throw error;
 }
 
-export function sample(endpoint,sequence,render=false,sequenceClock=false){
-  const result=endpoint.control({op:'observe',onlySequence:!render,sequence,sequenceClock});
+export async function sample(endpoint,sequence,render=false,sequenceClock=false){
+  const result=await endpoint.control({op:'observe',onlySequence:!render,sequence,sequenceClock});
   if(!result.ok||!result.sequence)invalid(result.errors?.join(' ')||'序列采样失败。');
   return result;
 }
@@ -33,16 +33,16 @@ export function checkSample(player,result){
     invalid('现场时刻已变化。','wrong_tick');
 }
 
-export function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',...args}){
+export async function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',...args}){
   const p=app.player;
   checkFrame(app,{scene,generation,ticks});
   if(typeof image!=='boolean'||typeof sequenceClock!=='boolean'||sequenceClock&&!image)
     invalid('image 和 sequenceClock 需要布尔值。同步材质时钟需同时提供 image:true。');
   if('initial' in args)invalid('请使用 basis 选择继承来源。');
-  const r=sample(p.api,{...initial(app,basis),...args},image,sequenceClock);
+  const r=await sample(p.api,{...initial(app,basis),...args},image,sequenceClock);
   checkSample(p,r);
   return {scene:p.last.scene,basis,ticks:p.ticks,generation:p.last.generation,frame:r.frame,...r.sequence,
-    ...(image?{png:p.canvas.toDataURL('image/png')}:{})};
+    ...(image?{png:r.image||p.canvas.toDataURL('image/png')}:{})};
 }
 
 export const tracks={camera3d:'镜头',environment:'光照',ocean:'海面'};

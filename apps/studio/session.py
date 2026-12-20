@@ -215,7 +215,7 @@ def save_preference(path, value, read, label):
 
 
 def project_host(project, args):
-    target = getattr(args, "target", "web")
+    target = getattr(args, "target", "windows")
     folder = project.build_dir(target, args.build_dir, True)
     binary = build(project, target, folder, clean=False, no_build=args.no_build, quiet=True, jobs=args.jobs, dev=True)
     versions = identify(project)
@@ -229,7 +229,7 @@ class Session:
         self.revision = 0
         self.lock = threading.RLock()
         self.args = args
-        self.target = getattr(args, "target", "web")
+        self.target = getattr(args, "target", "windows") if args else None
         self.native = None
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
@@ -265,7 +265,7 @@ class Session:
         self.program = resources.program(binary, project.id if self.target == "windows" else None)
         self.release_resources()
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
-        if self.target == "windows":
+        if self.target == "windows" and binary:
             from .native import NativeHost
 
             self.native = NativeHost(self)
@@ -845,7 +845,10 @@ class Session:
             self.open_scene(a)
         elif op == "resources.accept":
             require(self.pending_resources, "候选包已过期。", "stale_resources")
-            self.pending_resources.accept(self, a.get("key"))
+            if self.native:
+                self.native.accept_candidate(a.get("key"))
+            else:
+                self.pending_resources.accept(self, a.get("key"))
         elif op == "select":
             self.select(a)
         elif op == "tool":
@@ -880,6 +883,7 @@ class Session:
             require(actor == "ui" and self.args, "需要在本地工作台确认。", "local_only")
             if op == "feedback.decide":
                 return comparison.decide(self, a)
+            require(not self.native, "双工程并排复验请使用 --target web。", "unsupported_target")
             return comparison.mount(self, a)
         elif op == "feedback.import":
             return records.import_file(self, a.get("text"))
@@ -967,6 +971,8 @@ class Session:
             with self.lock:
                 self.requests.pop(serial, None)
                 if task["op"] == "resources.reload" and self.pending_resources:
+                    if self.native:
+                        self.native.discard_candidate()
                     self.pending_resources.work.cleanup()
                     self.pending_resources = None
 

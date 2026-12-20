@@ -1,4 +1,4 @@
-// Use the current WebGL renderer and mounted media. The observer draws into
+// Use the mounted renderer and mounted media. The observer draws into
 // the private engine canvas, never into either of the two visible views.
 import {$,$$,btn,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js';
@@ -39,7 +39,7 @@ function sample(entry,scene){
 }
 
 const heading=entry=>entry.visual.probe?0:entry.visual.mesh&&!entry.visual.mesh.model.startsWith('@')?150:28;
-function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false){
+async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false){
   const {box,additions,environment}=sample(entry,player.observer),target=box.center;
   const y=rad(yaw),r=rad(rise),back=unit([Math.sin(y)*Math.cos(r),Math.sin(r),Math.cos(y)*Math.cos(r)]);
   const camera={eye:add(target,back),target,up:[0,1,0]};
@@ -60,9 +60,7 @@ function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=f
     environment:{...environment,direction,fogStart:distance+fit*2,fogEnd:distance+fit*5}};
   if(panorama)request.environment.iblBackground=1;
   else request.additions=additions;
-  const result=player.api.control(request);
-  if(!result.ok)throw Error(result.errors?.join(' ')||'模型预览失败。');
-  canvas.getContext('2d',{alpha:false}).drawImage(src,(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h);
+  await player.draw(request,canvas,[(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h]);
   return request;
 }
 
@@ -125,12 +123,12 @@ export class Catalog{
     this.watch.unobserve(button);this.visible.delete(button);
   }
   kick(){
-    if(this.pending||!this.visible.size||this.app.closed)return;
-    this.pending=requestAnimationFrame(()=>{
+    if(this.pending||this.painting||!this.visible.size||this.app.closed)return;
+    this.pending=requestAnimationFrame(async()=>{
       this.pending=null;
       const {app}=this,{player}=app,scene=player.observer;
       if(!this.visible.size||app.closed)return;
-      if(!player.api||!player.last||player.playing||document.hidden||scene.drag||scene.flying||scene.placing||
+      if(!player.api||!player.last||player.playing||player.stopped||document.hidden||scene.drag||scene.flying||scene.placing||
          scene.placement.active||app.review.active||$('#modal').open){
         this.pending=setTimeout(()=>{this.pending=null;this.kick();},300);
         return;
@@ -144,8 +142,12 @@ export class Catalog{
         const canvas=document.createElement('canvas');
         canvas.width=192;canvas.height=122;
         this.bytes+=bytes;
-        try{render(player,canvas,item);this.cache.set(key,canvas);}
-        catch(error){this.cache.set(key,null);button.title+=' · '+errorLabel(error);}
+        this.painting=true;
+        try{
+          await render(player,canvas,item);
+          if(this.cards.get(key)===item)this.cache.set(key,canvas);
+        }catch(error){if(this.cards.get(key)===item){this.cache.set(key,null);button.title+=' · '+errorLabel(error);}}
+        finally{this.painting=false;}
       }
       this.use(button,key);
       this.kick();
@@ -187,13 +189,15 @@ export class Catalog{
       if(this.suppress&&this.suppress===e.target.closest('[data-source]')){e.preventDefault();e.stopPropagation();}
     },true);
   }
-  preview(entry,extra){
+  async preview(entry,extra){
     const {app}=this,{player,state:s}=app,scene=player.observer;
     if(!player.api||!player.last)return;
     if(app.review.active){
       app.modal(entry.label,'<p class="hint">结束回看后可预览和放置。</p>'+extra);return;
     }
-    scene.cancelPlace();scene.exitFlight();player.operate('pause');
+    scene.cancelPlace();scene.exitFlight();
+    try{if(!player.native||player.playing||player.stopped)await player.operate('pause');}
+    catch(error){app.error(error);return;}
     const kind=labels[entry.kind],file=this.files.get(entry.source);
     const probe=file?.probe;
     const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe?
@@ -234,9 +238,20 @@ export class Catalog{
       if(!request||app.state.copy!==s.copy||app.state.stamp!==s.stamp){error.textContent='资源已变动，请重新打开。';return;}
       openTrial(()=>showMotion(app,{model:entry.source,request}));
     };
-    const paint=()=>{
-      try{request=render(player,canvas,entry,yaw,rise,zoom,panorama);}
-      catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
+    let painting=false,changed=false;
+    const paint=async()=>{
+      changed=true;
+      if(painting)return;
+      painting=true;
+      if(inspect)inspect.disabled=true;
+      try{
+        while(changed&&canvas.isConnected){
+          changed=false;
+          request=await render(player,canvas,entry,yaw,rise,zoom,panorama);
+        }
+        if(inspect)inspect.disabled=false;
+      }catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
+      finally{painting=false;}
     };
     const reset=()=>{yaw=heading(entry);rise=panorama?0:15;zoom=1;paint();};
     if(probe)$('#panorama').onclick=e=>{
