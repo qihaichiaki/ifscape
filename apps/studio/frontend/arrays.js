@@ -2,7 +2,7 @@
 // Drawing guides or changing the preview camera never edits the scene.
 import {$,$$,btn,num} from './ui.js';
 import {add,boxCorners,dot,lens,midpoint,mul,navigateCamera,pose,sub,unit} from './geometry.js';
-import {bounds,intersect} from './staging.js';
+import {bounds,intersect,layoutFog} from './staging.js';
 import {mapPoint} from './player.js';
 import {Guides} from './guides.js';
 import {form,controls} from './array-fields.js';
@@ -76,6 +76,7 @@ export function array(app,s,errorText){
         <button data-array-view="full" aria-pressed="true">完整阵列</button>
         <button data-array-view="top" aria-pressed="false">俯视</button>
         <button data-array-view="current" aria-pressed="false" id="arrayCamera">当前镜头</button>
+        <button id="arrayFog" aria-pressed="false">场景雾</button>
       </div>
       <p id="arrayResult" aria-live="polite"></p>
     </div>
@@ -89,6 +90,7 @@ export function array(app,s,errorText){
   frame.width=canvas.width=width;frame.height=canvas.height=height;
   canvas.style.setProperty('--array-ratio',String(width/height));
   let args,plan,entries,timer,serial=0,view='full',camera,painting=false,changed=false;
+  const fog=layoutFog($('#arrayFog'),canvas,()=>paint());
   const valid=()=>modal.open&&canvas.isConnected&&s.copy===app.state.copy&&s.revision===app.state.revision&&
     !player.playing&&player.content===s.content;
   const error=text=>{apply.disabled=true;message.className='error';message.textContent=text;};
@@ -113,7 +115,7 @@ export function array(app,s,errorText){
     const turn=serial;
     try{
       changed=false;
-      await player.draw({op:'observe',camera3d:camera,hidden:scene.hidden(),additions:plan.visuals},frame);
+      await player.draw({op:'observe',camera3d:camera,hidden:scene.hidden(),additions:plan.visuals,...fog(view,camera)},frame);
       if(!valid())return stale();
       if(turn!==serial||changed)return;
       const guides=refresh();

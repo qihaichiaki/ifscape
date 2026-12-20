@@ -4,6 +4,7 @@ import {$,$$,num} from './ui.js';
 import {checkStaging,invalid} from './move-in-view.js';
 import {checkSample} from './sequence-data.js';
 import {same} from './annotations.js';
+import {bounds} from './staging.js';
 
 const permitted=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).every(k=>fields.includes(k));
@@ -23,13 +24,55 @@ export function validateLive(value){
   if(!Number.isFinite(response)||response<0||response>2)fail('响应时间须在 0 到 2 秒之间。');
 }
 
+// Center a fixed number of cells in an assembly's world bounds. Keeping
+// the authored resolution is deliberate: fitting a larger room cannot
+// multiply the ray count. A floor gets the same XZ lattice above its top.
+async function fitField(scene,frame,options,current){
+  if(!permitted(options,['ids','mode','grid','height']))fail('按选区布点需要 ids，可选 mode、grid 和 height。');
+  const {ids,mode='room',grid=current?.grid??defaults.grid,height}=options;
+  if(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=='string'||!Object.hasOwn(frame.entities,id)))
+    fail('请先选择现场中的房间、边墙或地板。');
+  if(!['room','floor'].includes(mode)||height!==undefined&&(mode!=='floor'||!Number.isFinite(height)||height<=0))
+    fail('mode 可选 room 或 floor。仅 floor 可给出正数高度 height。');
+  const source=current||defaults;
+  validateLive({...source,at:[0,0,0],grid});
+  if(!await scene.instances.ready(frame.entities,ids)||scene.player.last!==frame)
+    fail('选区已刷新或实例边界无法读取，请重新选择。');
+  const {lo,hi,size,center,approximate}=bounds(scene,frame.entities,ids);
+  if(size[0]<=0||size[2]<=0||mode==='room'&&size[1]<=0)fail('选区要有实际宽度和深度。平面请使用「地板上方」。');
+  if(mode==='floor'){
+    size[1]=height??source.spacing[1]*grid[1];
+    center[1]=hi[1]+size[1]*.5;
+  }
+  const spacing=size.map((n,i)=>{
+    const width=+(n/grid[i]).toFixed(6);
+    if(width>100)fail(axes[i]+' 轴每格不能超过 100 米。请提高该轴点数或缩小选区。');
+    if(width<.025&&grid[i]>1)fail(axes[i]+' 轴每格不能小于 0.025 米。请减少该轴点数或扩大选区。');
+    return Math.max(.025,width);
+  });
+  const value=recenter({...source,grid,spacing},center);
+  validateLive(value);
+  return {value,details:{mode,lo,hi,approximate}};
+}
+
 export async function sampleField(scene,args){
   const {app,player}=scene,s=app.state,frame=player.last;
   checkStaging(scene,args);
-  const {view='game',environment={},image=false}=args;
-  if(!permitted(args,['view','environment','image','scene','ticks','generation'])||
-      !permitted(environment,fields)||!['game','scene'].includes(view)||typeof image!=='boolean')
+  const {view='game',environment:patch={},image=false,fit}=args;
+  if(!permitted(args,['view','environment','fit','image','scene','ticks','generation'])||
+      !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean')
     fail('请选择 game 或 scene 视图，仅传入间接光参数。');
+  const environment={...patch};
+  let fitted;
+  if(fit!==undefined){
+    if('diffuseGI' in environment)fail('请使用 fit 自动布点，或提交 diffuseGI 的完整网格。');
+    const authored=s.document.values.environment,source=patch.irradiance??authored.irradiance;
+    const file=source&&s.assets.find(f=>f.path===source)?.irradiance;
+    fitted=await fitField(scene,frame,fit,authored.diffuseGI||(file?fromFile(file):defaults));
+    checkStaging(scene,args);
+    if(s.revision!==app.state.revision)invalid('选区已刷新。','stale_revision');
+    environment.diffuseGI=fitted.value;
+  }
   const {irradiance:path,diffuseGI}=environment;
   validateLive(diffuseGI);
   if(path!==undefined&&path!==''&&!s.assets.some(f=>f.path===path&&f.irradiance))fail('请选择已挂载的间接光场。');
@@ -47,7 +90,8 @@ export async function sampleField(scene,args){
     .filter(([k,v])=>!same(s.document.values.environment[k],v))
     .map(([k,value])=>({path:'/environment/'+k,value}));
   return {scene:frame.scene,ticks:player.ticks,frame:frame.frame,generation:frame.generation,view,
-    lighting:reply.lighting,changes,...(image?{png:reply.image||player.canvas.toDataURL('image/png')}: {})};
+    lighting:reply.lighting,changes,...(fitted?{fit:fitted.details,diffuseGI:fitted.value}:{}),
+    ...(image?{png:reply.image||player.canvas.toDataURL('image/png')}: {})};
 }
 
 export function liveInfo({at,spacing,grid}){
@@ -97,6 +141,10 @@ export class LiveControls{
       <div id="liveSetup">
         <div class="field-controls"><button id="liveCenter">居中到镜头目标</button>
         <button id="liveMatch">沿用烘焙范围</button></div>
+        <div class="field-controls" id="liveFit"><span>按选区分格</span>
+          <button data-field-fit="room" title="在所选房间的世界包围盒内部均匀布点，保留点数">房间内部</button>
+          <button data-field-fit="floor" title="覆盖所选地板，在顶面上方布点，保留点数和垂直间距">地板上方</button></div>
+        <div id="liveFitNote" class="field-readout" role="status"></div>
         ${tripleControl('at','首点 m')}${tripleControl('grid','点数')}${tripleControl('spacing','间距 m')}
         <label id="liveResponse">响应时间 s<input type="number" required step="any" data-live="response">
           <span>缩短可减轻拖影</span></label>
@@ -110,6 +158,8 @@ export class LiveControls{
     $('#liveReset').onclick=()=>{this.last=null;this.set(this.desk.original.environment.diffuseGI);};
     $('#liveCenter').onclick=()=>this.set(recenter(this.env.diffuseGI,this.desk.camera.target));
     $('#liveMatch').onclick=()=>this.set({...fromFile(this.file),response:this.env.diffuseGI.response??.18});
+    $('#liveFit').hidden=!this.desk.s.selectedIds?.length;
+    for(const button of $$('[data-field-fit]',panel))button.onclick=()=>this.fit(button);
     for(const input of $$('[data-live]',panel))input.oninput=()=>{
       if(!input.checkValidity()){this.desk.schedule();return;}
       const value=structuredClone(this.env.diffuseGI),{live:key,axis}=input.dataset;
@@ -118,7 +168,22 @@ export class LiveControls{
       this.set(value,input);
     };
   }
+  async fit(button){
+    const scene=this.desk.player.observer,current=this.env.diffuseGI;
+    const note=$('#liveFitNote'),mode=button.dataset.fieldFit;
+    const token=this.fitting={};
+    note.textContent='正在读取选区范围…';
+    try{
+      const result=await fitField(scene,this.desk.live,{ids:this.desk.s.selectedIds,mode},current);
+      if(this.fitting!==token||current!==this.env.diffuseGI||this.desk.stale()||!button.isConnected)return;
+      this.set(result.value);
+      this.field.show(true);
+      note.textContent=(result.details.approximate?'已按近似范围布点。':'已按世界包围盒布点。')+'请核对墙内和遮挡处。';
+    }catch(error){if(this.fitting===token)note.textContent=error.message;}
+  }
   set(value,input){
+    this.fitting=null;
+    $('#liveFitNote').textContent='';
     this.env.diffuseGI=structuredClone(value);
     this.desk.refresh(input);
   }
@@ -137,7 +202,7 @@ export class LiveControls{
     const cost=$('#liveCost');
     try{validateLive(value);}catch(error){cost.textContent=error.message;return false;}
     const {points}=liveInfo(value);
-    cost.textContent=`${points} 点 · 连续更新每帧 ${(points*256).toLocaleString('zh-CN')} 条射线`;
+    cost.textContent=`${points} 点 · DXR 连续更新每帧 ${(points*256).toLocaleString('zh-CN')} 条射线`;
     cost.title='第一帧有两轮追踪。试调固定在同一帧，响应延迟须在连续试玩中判断。';
     return true;
   }
@@ -150,7 +215,8 @@ export class LiveControls{
     if(!data.enabled)return this.env.irradianceBlend===0?'混合为 0 · 使用环境光':'本帧未启用间接光场';
     if(!data.live)return `烘焙间接光 · 显存 ${size}`;
     const live=this.desk.live.resources?.gpu?.stage?.irradiance;
-    const history=live?.live&&live.history?` · 现场累计 ${live.history} 帧`:'';
+    const history=live?.live&&live.history&&same(this.env.diffuseGI,this.desk.original.environment.diffuseGI)?
+      ` · 现场累计 ${live.history} 帧`:'';
     return `DXR 本次试调 ${num(data.rays)} 条射线 · 显存 ${size}${history}`;
   }
 }
