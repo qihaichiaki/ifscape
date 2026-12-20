@@ -1,0 +1,222 @@
+"""Compare pose matching with a distance-driven graph on the same Quaternius rig and accepted route."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from tests.support.cli import cli
+from tests.support.host import require
+from toolchain.build.package import sha256
+from toolchain.paths import ROOT
+from toolchain.projects.project import Project, build, write_json
+from toolchain.projects.validate import validate
+from toolchain.sessions.runner import execute
+
+SAMPLE = ROOT / "templates/locomotion"
+ORIGINAL = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
+ROUTES = ("walk", "jog", "starts", "brake", "turn", "redirect", "strafe")
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fixture(root, source):
+    assets = root / "assets"
+    (assets / "scripts").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "tests/fixtures/motion/matching.lua", assets / "scripts/main.lua")
+    shutil.copyfile(SAMPLE / "NOTICE.txt", root / "NOTICE.txt")
+    shutil.copyfile(SAMPLE / "assets/actor.graph.json", assets / "actor.graph.json")
+    gait = read(SAMPLE / "assets/gait.motion.json")
+    if source:
+        require(
+            sha256(source) == ORIGINAL, "Expected the CC0 UAL1_RM.glb identified in templates/locomotion/art/SOURCE.md"
+        )
+        profile = read(SAMPLE / "art/ual1.motion-index.json")
+        aliases = dict(Walk="Walk_Loop", Jog="Jog_Fwd_Loop", Sprint="Sprint_Loop")
+        for clip in gait["clips"]:
+            clip["clip"] = aliases.get(clip["clip"], clip["clip"])
+        extract = [item["clip"] for item in profile["clips"]]
+    else:
+        source = SAMPLE / "assets/models/actor.glb"
+        profile = read(SAMPLE / "art/motion-index.json")
+        profile["clips"].append(dict(clip="Turn90_L", next="Idle_Loop"))
+        extract = ["Turn90_L"]
+
+    write_json(root / "art/motion-index.json", profile)
+    write_json(assets / "gait.motion.json", gait)
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        model = Path(temp) / "motion.glb"
+        index = Path(temp) / "moves.match.json"
+        options = [item for name in extract for item in ("--clip", name)]
+        cli("asset", "root-motion", source, "--root", "root", "--origin", "bind", "--yaw", *options, "--out", model)
+        report = cli("asset", "motion-index", model, "--profile", root / "art/motion-index.json", "--out", index)
+        shutil.copyfile(model, assets / model.name)
+        shutil.copyfile(index, assets / index.name)
+    write_json(
+        root / "game.json",
+        dict(
+            id="matchprobe",
+            title="Graph and motion matching",
+            width=720,
+            height=404,
+            scene="scenes/main.json",
+            script="assets/scripts/main.lua",
+        ),
+    )
+    actors = [
+        dict(id=key, mesh=dict(model="assets/motion.glb", color=color, roughness=0.58))
+        for key, color in (("graph", "#ffe7b9"), ("match", "#a3f7f6"))
+    ]
+    floor = dict(
+        id="ground",
+        position=[0, -0.08, 0],
+        scale=[160, 0.16, 160],
+        mesh=dict(model="@cube", color="#5e7287", roughness=0.89),
+    )
+    environment = read(SAMPLE / "scenes/main.json")["environment"]
+    environment.update(shadowSize=8, temporalAA=False, shadowCascades=1)
+    camera = dict(eye=[0.6, 1.45, 4.3], target=[0, 0.94, 0], fov=34)
+    write_json(
+        root / "scenes/main.json",
+        dict(
+            name="matching",
+            entities=[*actors, floor],
+            camera3d=camera,
+            environment=environment,
+            prefabs=dict(probe=dict(mesh=dict(model="assets/motion.glb"))),
+        ),
+    )
+    return Project.load(str(root)), report
+
+
+def metrics(stats):
+    count = stats["contacts"]
+    require(count > 0, stats)
+    return dict(
+        contacts=count,
+        slipMm=round(stats["slide"] / count, 3),
+        peakMm=round(stats["peak"], 3),
+        velocityError=round(stats["root"] / 480, 4),
+        turnError=round(stats["turn"] / 480, 3),
+        shinRms=round(math.sqrt(stats["knee"] / 958), 3),
+        shinPeak=round(stats["angle"], 3),
+    )
+
+
+def measure(project, binary, directory, render):
+    steps = []
+    for route in ROUTES:
+        offset = 82 if route != "starts" else 52
+        steps.append(dict(op="advance", frames=offset))
+        if render:
+            steps.append(dict(op="capture", name=route, gameOnly=True))
+        steps.extend((dict(op="advance", frames=480 - offset), dict(op="snapshot", name=route)))
+    result = execute(project, "windows", binary, dict(steps=steps), directory, render=render, timeout=180)
+    write_json(directory / "run.json", result)
+    require(result["ok"] and not any(result["released"].values()), result.get("errors"))
+    if render:
+        require(len({row["sha256"] for row in result["captures"]}) >= 4, "unexpectedly identical character poses")
+    rows = {}
+    for capture in result["snapshots"]:
+        state = capture["state"]["state"]
+        route = state["route"]
+        require(0 < state["queries"] < 480 and state["evaluated"] > 0 and state["pruned"] > 0, state)
+        require(sum(state["clips"].values()) == 480, state)
+        rows[route] = dict(
+            graph=metrics(state["graph"]),
+            match=metrics(state["match"]),
+            clips=state["clips"],
+            switches=state["switches"],
+            changes=state["changes"],
+            queries=state["queries"],
+            evaluated=state["evaluated"],
+            pruned=state["pruned"],
+        )
+    require(tuple(rows) == ROUTES, list(rows))
+    return rows
+
+
+def benchmark(project, binary, reports):
+    timings = {}
+    for mode in ("graph", "match", "graphFK", "matchFK"):
+        keys = ["B"]
+        if mode.startswith("match"):
+            keys.append("M")
+        if mode.endswith("FK"):
+            keys.append("K")
+        steps = [dict(op="key", key=key, down=True) for key in keys]
+        steps.append(dict(op="benchmark", frames=480, warmup=60, render=False))
+        destination = reports / mode
+        result = execute(project, "windows", binary, dict(steps=steps), destination, render=False, timeout=180)
+        write_json(destination / "run.json", result)
+        require(result["ok"] and not any(result["released"].values()), result.get("errors"))
+        state = result["final"]["state"]
+        require(len(state["actors"]) == 128 and (state["probe"] > 0) == mode.endswith("FK"), state)
+        timings[mode] = result["benchmark"]
+        print(mode, "128 actors p50/p95 (ms)", round(timings[mode]["p50Ms"], 3), round(timings[mode]["p95Ms"], 3))
+    write_json(reports / "timing.json", timings)
+
+
+def run(work, reports, jobs, source, timing):
+    project, index = fixture(work / "project", source)
+    check = validate(project)
+    require(check["ok"], check["issues"][:6])
+    binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
+    rows = measure(project, binary, reports / "headless", False)
+    rendered = measure(project, binary, reports / "render", True)
+    require(rows == rendered, "displaying poses must not change any matching decisions or measurements")
+    write_json(
+        reports / "comparison.json",
+        dict(model=index["sourceSha256"], samples=index["samples"], clips=index["clips"], routes=rows),
+    )
+    for route, row in rows.items():
+        print(
+            route,
+            "mean slip (mm) graph",
+            row["graph"]["slipMm"],
+            "match",
+            row["match"]["slipMm"],
+            "queries",
+            row["queries"],
+            "switches",
+            row["switches"],
+            flush=True,
+        )
+    require("Turn90_L" in rows["turn"]["clips"], rows["turn"])
+    require(rows["turn"]["match"]["turnError"] < rows["turn"]["graph"]["turnError"], rows["turn"])
+    require(rows["brake"]["switches"] >= 6, rows["brake"])
+    require(rows["walk"]["switches"] <= 3 and rows["jog"]["switches"] <= 4, rows)
+    if source:
+        for scenario in ROUTES:
+            pair = rows[scenario]
+            require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)
+        require(rows["starts"]["match"]["shinPeak"] < rows["starts"]["graph"]["shinPeak"], rows["starts"])
+    if timing:
+        benchmark(project, binary, reports)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--benchmark", action="store_true", help="Measure synchronized Lua updates for 128 actors")
+    parser.add_argument("--source", type=Path, help="Optional original Quaternius UAL1_RM.glb for 13 clips")
+    args = parser.parse_args()
+    run(
+        args.work.resolve(),
+        args.reports.resolve(),
+        args.jobs,
+        args.source.resolve() if args.source else None,
+        args.benchmark,
+    )

@@ -51,7 +51,7 @@ for _, event in ipairs(frame.events) do
 end
 ```
 
-省略输入表时使用全部默认值。可选的第四个参数传入本步秒数。只传角色名 `c.animationGraph3D("actor")` 可在绘制或调试时读取最近一帧，没有播放记录时返回 `nil`。用 `c.animationGraph3D("actor", false)` 重置。绘制回调只允许查询。每个脚本会话按资源路径与模型缓存图，和 `animation3D` 播放器合计最多 256 项、8192 个配置项。
+省略输入表时使用全部默认值。可选的第四个参数传入本步秒数。只传角色名 `c.animationGraph3D("actor")` 可在绘制或调试时读取最近一帧，没有播放记录时返回 `nil`。用 `c.animationGraph3D("actor", false)` 重置。绘制回调只允许查询。每个脚本会话按资源路径与模型缓存图，与 `animation3D` 播放器、[动作匹配](motion_matching3d.md)合计最多 256 套配置。播放器与图共享 8192 个配置项的额度，匹配索引另计采样上限。
 
 ### 大量角色
 
