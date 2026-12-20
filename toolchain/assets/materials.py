@@ -25,11 +25,10 @@ def _number(value):
     return type(value) in (int, float) and -3.4e38 <= value <= 3.4e38
 
 
-def source_path(path):
+def asset_path(path):
     return (
         isinstance(path, str)
         and path.startswith("assets/")
-        and path.endswith(".material.json")
         and len(path.encode("utf8", "replace")) <= 240
         and not any(c in path for c in ":\\\0")
         and all(
@@ -37,6 +36,10 @@ def source_path(path):
             for part in path.split("/")
         )
     )
+
+
+def source_path(path):
+    return asset_path(path) and path.endswith(".material.json")
 
 
 def resolve(value, read):
@@ -68,6 +71,8 @@ def problems(value, *, embedded=False, library=False):
                 yield key, "expected a texture path"
             elif data and embedded:
                 yield key, "use glTF texture slots for embedded materials"
+            elif data and not asset_path(data):
+                yield key, "expected a texture under assets/"
             elif data and not data.lower().endswith((".png", ".jpg", ".jpeg")):
                 yield key, "expected a PNG or JPEG image"
         elif key in ("emission", "uvScale", "uvOffset", "scroll", "color"):
