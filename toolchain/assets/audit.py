@@ -101,7 +101,12 @@ class Audit:
         self.mismatches = mismatches
         self.top = top
         self.shared = graph.reachable(graph.shared, cross_scenes=False)
-        self.by_scene = {scene: graph.reachable([scene], cross_scenes=False) for scene in sorted(graph.scenes)}
+        self.roots = {scene: graph.reachable([scene], cross_scenes=False) for scene in sorted(graph.scenes)}
+        self.by_scene = dict(self.roots)
+        for scene, children in graph.cells.items():
+            # Cell contents are additional dependencies of this level. A
+            # portal into a different level must still remain independent.
+            self.by_scene[scene] = self.roots[scene].union(*(self.roots.get(c, set()) for c in children))
         self.frequency = Counter(name for names in self.by_scene.values() for name in names)
         self.linked = graph.reachable({"game.json", *graph.scenes, *graph.code})
 
@@ -131,6 +136,14 @@ class Audit:
         }
         if detail:
             data.update(linked=self.group(local), common=self.group(self.shared), exclusive=self.group(unique))
+        if name in self.g.cells:
+            cells = self.g.cells[name]
+            base = self.roots[name] | self.shared
+            data["partition"] = {
+                "sourceScenes": len(cells),
+                "persistentBytes": self.size(base),
+                "cellOnlyBytes": self.size(local - base),
+            }
         if name in self.observed:
             seen = self.observed[name]
             data["observedBytes"] = self.size(seen)

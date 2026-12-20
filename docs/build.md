@@ -23,6 +23,8 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 
 ## Windows 的 BC7 纹理
 
+编码使用 [BC7 第 5 和第 6 模式](https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference)，上传路径使用 [OpenGL BPTC 纹理格式](https://wikis.khronos.org/opengl/BPTC_Texture_Compression)。
+
 在游戏的 `game.json` 中把 `player.windowsTextures` 设为 `"bc7"`。如果已有 `player`，只添加这个字段，保留其他选项。缺省值为 `"source"`。
 
 ```json

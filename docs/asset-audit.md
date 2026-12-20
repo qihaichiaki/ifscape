@@ -1,5 +1,7 @@
 # 查找引用与核对实机资源
 
+[分区场景](partition.md)的 `linkedBytes` 按所有可能加载的子场景取并集。重复放置同一场景不会倍增文件体积。普通跨幕引用单独计算。用 `partition.persistentBytes` 查看主场景与通用依赖的原文件体积，`partition.cellOnlyBytes` 为只在分区中出现的额外素材。要测实际驻留量，沿路线查看回放报告中的 `resources`。
+
 `asset audit` 读取工程目录，不运行游戏、修改文件或裁剪资源。适合在换模型、拆场景、控制体积时问三个问题。一个文件从哪里来，哪些场景受影响，实机还读了哪些文件？
 
 ```powershell
