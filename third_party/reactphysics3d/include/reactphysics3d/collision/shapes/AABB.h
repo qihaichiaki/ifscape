@@ -29,6 +29,7 @@
 // Libraries
 #include <reactphysics3d/mathematics/mathematics.h>
 #include <reactphysics3d/configuration.h>
+#include <cmath>
 
 /// ReactPhysics3D namespace
 namespace reactphysics3d {
@@ -284,34 +285,23 @@ RP3D_FORCE_INLINE AABB AABB::createAABBForTriangle(const Vector3* trianglePoints
 // Return true if the ray intersects the AABB
 RP3D_FORCE_INLINE bool AABB::testRayIntersect(const Vector3& rayOrigin, const Vector3& rayDirectionInverse, decimal rayMaxFraction) const {
 
-    // This algorithm relies on the IEE floating point properties (division by zero). If the rayDirection is zero, rayDirectionInverse and
-    // therfore t1 and t2 will be +-INFINITY. If the i coordinate of the ray's origin is inside the AABB (mMinCoordinates[i] < rayOrigin[i] < mMaxCordinates[i)), we have
-    // t1 = -t2 = +- INFINITY. Since max(n, -INFINITY) = min(n, INFINITY) = n for all n, tMin and tMax will stay unchanged. Secondly, if the i
-    // coordinate of the ray's origin is outside the box (rayOrigin[i] < mMinCoordinates[i] or rayOrigin[i] > mMaxCoordinates[i]) we have
-    // t1 = t2 = +- INFINITY and therefore either tMin = +INFINITY or tMax = -INFINITY. One of those values will stay until the end and make the
-    // method to return false. Unfortunately, if the ray lies exactly on a slab (rayOrigin[i] = mMinCoordinates[i] or rayOrigin[i] = mMaxCoordinates[i]) we
-    // have t1 = (mMinCoordinates[i] - rayOrigin[i]) * rayDirectionInverse[i] = 0 * INFINITY = NaN which is a problem for the remaining of the algorithm.
-    // This will cause the method to return true when the ray is not intersecting the AABB and therefore cause to traverse more nodes than necessary in
-    // the BVH tree. Because this should be rare, it is not really a big issue.
-    // Reference: https://tavianator.com/2011/ray_box.html
-
-    decimal t1 = (mMinCoordinates[0] - rayOrigin[0]) * rayDirectionInverse[0];
-    decimal t2 = (mMaxCoordinates[0] - rayOrigin[0]) * rayDirectionInverse[0];
-
-    decimal tMin = std::min(t1, t2);
-    decimal tMax = std::max(t1, t2);
-    tMax = std::min(tMax, rayMaxFraction);
-
-    for (int i = 1; i < 3; i++) {
-
-        t1 = (mMinCoordinates[i] - rayOrigin[i]) * rayDirectionInverse[i];
-        t2 = (mMaxCoordinates[i] - rayOrigin[i]) * rayDirectionInverse[i];
-
+    // Ifscape modification: treat parallel slabs as closed intervals.
+    // At an exact vertex, 0 * infinity gives NaN and can reject every
+    // incident triangle, especially when the first axis is parallel.
+    decimal tMin = decimal(0.0);
+    decimal tMax = rayMaxFraction;
+    for (int i = 0; i < 3; i++) {
+        if (!std::isfinite(rayDirectionInverse[i])) {
+            if (rayOrigin[i] < mMinCoordinates[i] || rayOrigin[i] > mMaxCoordinates[i]) return false;
+            continue;
+        }
+        const decimal t1 = (mMinCoordinates[i] - rayOrigin[i]) * rayDirectionInverse[i];
+        const decimal t2 = (mMaxCoordinates[i] - rayOrigin[i]) * rayDirectionInverse[i];
         tMin = std::max(tMin, std::min(t1, t2));
         tMax = std::min(tMax, std::max(t1, t2));
+        if (tMin > tMax) return false;
     }
-
-    return tMax >= std::max(tMin, decimal(0.0));
+    return true;
 }
 
 // Compute the intersection of a ray and the AABB
