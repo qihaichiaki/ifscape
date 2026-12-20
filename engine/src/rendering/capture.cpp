@@ -1,44 +1,21 @@
 #include "stage.hpp"
 #include "cube.hpp"
+#include "probe_request.hpp"
 #include <cmath>
 #include <stdexcept>
 
 namespace ifscape::render {
 Bytes Stage::probe(const Context& source,const Json& settings,Json& report) {
-    const int n=settings.at("size").get<int>();
-    if (n<16 || n>1024 || (n&(n-1))) throw std::invalid_argument("unsupported HDR capture resolution");
     if (!pipeline_.hdr()) throw std::runtime_error("capture needs RGBA16F rendering");
-
-    // Isolate the temporary cameras and exclusions. Never advance gameplay,
-    // run a draw script or include an existing room probe in its own source.
-    Context c(source.audio);
-    c.frame=source.frame; c.time=source.time; c.worldTime=source.worldTime;
-    c.width=n; c.height=n;
-    c.world=source.world;
+    ProbeRequest request(source, settings);
+    auto& c = request.c;
     auto& camera=c.world.camera3d;
-    glm::mat3 basis(1.f);
-    if (settings.contains("anchor")) {
-        const auto frame=c.world.matrix(settings.at("anchor").get<std::string>());
-        camera.eye=Vec3(frame[3]);
-        for (int i=0;i<3;++i) basis[i]=glm::normalize(Vec3(frame[i]));
-        if (!(glm::determinant(basis)>.9999f))
-            throw std::invalid_argument("probe anchor needs a non-mirrored, unsheared frame");
-    } else {
-        const auto p=settings.at("at").get<std::array<float,3>>();
-        camera.eye={p[0],p[1],p[2]};
-    }
-    if (!std::isfinite(glm::length(camera.eye))) throw std::invalid_argument("invalid capture point");
-    camera.ortho=false; camera.fov=90.f;
-    camera.nearPlane=std::min(camera.nearPlane,.04f);
-    for (const auto& [id,e]:c.world.entities()) if (e.probe) c.world.get(id).probe.reset();
-    for (const auto& id:settings.at("exclude")) source.world.get(id.get<std::string>());
-    for (const auto& id:settings.at("exclude")) c.world.destroy(id.get<std::string>());
-    c.world.environment.bloom=0;
-    c.world.environment.samples=1; // toolchain downsamples the supersampled faces
+    const auto& basis = request.basis;
+    const int n = c.width;
     glDisable(GL_SCISSOR_TEST);
     glPixelStorei(GL_PACK_ALIGNMENT,4);
-    if (settings.contains("grid"))
-        return bakeField(c, settings, report);
+    if (request.bounces)
+        return bakeField(request, report);
 
     // glReadPixels writes the lower screen row first. Match the +X..-Z
     // face and (s,t) conventions used by OpenGL and toolchain/assets/ibl.py.

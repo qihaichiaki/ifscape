@@ -163,7 +163,7 @@ def render(project, work, reports, jobs, renderer):
     return {"leak": blocked, "unoccluded": unblocked, "runtime": stages[2], "renderer": renderer}
 
 
-def white_furnace(project, work, reports, jobs):
+def white_furnace(project, work, reports, jobs, renderer):
     # Unit unlit white plus one unit of emission. Neither the sun, bloom,
     # screen exposure, nor repeated bounces should change the result.
     panels = []
@@ -185,6 +185,8 @@ def white_furnace(project, work, reports, jobs):
     command = (
         "bake",
         project.path,
+        "--renderer",
+        renderer,
         "--scene",
         "white",
         "--at",
@@ -225,6 +227,8 @@ def main():
         record = cli(
             "bake",
             project.path,
+            "--renderer",
+            args.renderer,
             "--grid",
             8,
             3,
@@ -254,7 +258,11 @@ def main():
         require(
             check["points"] == 168
             and check["bytes"] == 48 + 168 * 1168
-            and record["capture"]["faces"] == 1008 * passes,
+            and (
+                record["capture"]["rays"] == 1008 * 256 * passes
+                if args.renderer == "d3d12"
+                else record["capture"]["faces"] == 1008 * passes
+            ),
             record,
         )
         # Test face orientation, reach and exclusion at the probe nearest the white sphere.
@@ -262,7 +270,7 @@ def main():
         require(sample["near"] > 1.17 and sample["rgb"][0] > 0.15 and sample["rgb"][2] < 0.01, sample)
         evidence[name] = record["capture"]
     evidence.update(render(project, work, reports, args.jobs, args.renderer))
-    evidence["white"] = white_furnace(project, work, reports, args.jobs)
+    evidence["white"] = white_furnace(project, work, reports, args.jobs, args.renderer)
     write_json(reports / "irradiance.json", evidence)
     print(evidence)
 

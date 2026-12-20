@@ -386,6 +386,7 @@ Json Scene::stats() const {
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;
     result["probes"] = maps_.size();
+    result["probeVolumes"] = state.probes.y - state.probes.x;
     result["irradiance"] = fieldStats();
     result["scatteringLights"] = uint(state.traceSettings.w);
     size_t bytes = 0;

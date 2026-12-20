@@ -59,11 +59,29 @@ def chart(project):
     write_json(project/"scenes/chart.json", dict(name="chart", camera3d=camera, environment=env, entities=entities))
 
 
-def run(work, reports, jobs):
+def run(work, reports, jobs, renderer=None):
     project = work / "opal"
     studio(project)
-    baked = cli("bake",project,"--anchor","booth","--frames",10,"--exclude","blocker","--size",64,
-                "--out","studio.ibl","--preview",reports/"booth.png","-j",jobs)
+    override = ["--renderer", renderer] if renderer else []
+    baked = cli(
+        "bake",
+        project,
+        "--anchor",
+        "booth",
+        "--frames",
+        10,
+        "--exclude",
+        "blocker",
+        "--size",
+        64,
+        "--out",
+        "studio.ibl",
+        "--preview",
+        reports / "booth.png",
+        "-j",
+        jobs,
+        *override,
+    )
     assert baked["capture"]["frame"] == 10 and baked["capture"]["origin"] == [1,2,3], baked
     faces = np.fromfile(baked["file"], dtype="<f2", count=6*64*64*4,
                         offset=HEADER.size+LUT*LUT*4).reshape(6,64,64,4)
@@ -73,23 +91,42 @@ def run(work, reports, jobs):
     chart(project)
     evidence = {"capture":baked, "faces":centres.tolist()}
     images = []
-    for host in ("windows","web"):
+    for host in ("windows",) if renderer else ("windows", "web"):
         path = reports/(host+".png")
         report = reports/(host+".json")
-        cli("screenshot", project, "--scene", "chart", "--frames", 3, "--platform", host, "--out", path,
-            "--report", report, "-j", jobs)
+        cli(
+            "screenshot",
+            project,
+            "--scene",
+            "chart",
+            "--frames",
+            3,
+            "--platform",
+            host,
+            "--out",
+            path,
+            "--report",
+            report,
+            "-j",
+            jobs,
+            *override,
+        )
         data = json.loads(report.read_text(encoding="utf-8"))
         assert abs(data["final"]["state"]["intensity"]-.85) < .001
         stats = data["final"]["resources"]["gpu"]["stage"]
-        assert stats["probeCount"] == 1 and stats["probeVolumes"] == 2
+        if renderer == "d3d12":
+            assert stats["probes"] == 1 and stats["probeVolumes"] == 2 and baked["capture"]["renderer"] == "d3d12"
+        else:
+            assert stats["probeCount"] == 1 and stats["probeVolumes"] == 2
         assert data["released"]["gpuObjects"] == 0 and not data["errors"]
         image = np.asarray(Image.open(path).convert("RGB"), dtype=float)
         assert image.std()>25 and np.std(image[100:170,60:130])>32
         images.append(image)
         evidence[host] = stats
-    delta = np.abs(images[0]-images[1])
-    evidence["mae"] = float(delta.mean())
-    assert delta.mean()<1.5 and (delta.max(axis=2)>24).mean()<.02
+    if len(images) == 2:
+        delta = np.abs(images[0] - images[1])
+        evidence["mae"] = float(delta.mean())
+        assert delta.mean() < 1.5 and (delta.max(axis=2) > 24).mean() < 0.02
     write_json(reports/"lighting.json", dict(ok=True, **evidence))
     print(json.dumps(evidence))
 
@@ -99,5 +136,6 @@ if __name__=="__main__":
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--renderer", choices=["gl43", "d3d12"], help="exercise one Windows renderer")
     args = parser.parse_args()
-    run(args.work.resolve(),args.reports.resolve(),args.jobs)
+    run(args.work.resolve(), args.reports.resolve(), args.jobs, args.renderer)
