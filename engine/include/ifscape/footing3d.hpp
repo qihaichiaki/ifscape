@@ -19,6 +19,8 @@ struct FootPose3D {
     Vec3 hip{0}, knee{0}, joint{0}, heel{0}, ball{0}, tip{0}, side{0};
     std::optional<FootStride3D> stride;
     float plant = 0; // 1 holds the ball of this foot at its planted world XZ
+    float align = 0; // 1 adds the slope's tilt to the authored orientation
+    Vec3 upInAnkle{0, 1, 0}; // world up in ankle-local space, only needed for alignment
 };
 
 // Model-specific measurements in joint-local coordinates. With no toe
@@ -29,6 +31,7 @@ struct Foot3D {
     float halfWidth=.05f; // ankle-local X
     std::optional<FootStride3D> stride;
     float plant = 0;
+    float align = 0;
     FootPose3D sample(const Context& context,const std::string& id) const;
 };
 

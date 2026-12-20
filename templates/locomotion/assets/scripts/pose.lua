@@ -34,13 +34,18 @@ local function smooth(t)
 end
 
 local function support(s, frame, offset)
-    if s.speed < 0.24 or frame.state ~= "move" then return 0 end
+    if frame.state ~= "move" then return 0,0 end
     -- The support windows measured by asset gait occupy 40% of a walk
     -- and 13% of a jog. A mixed leg starts lifting well before mid-blend.
     local blend = (s.blendSpeed-s.walkSpeed)/(s.jogSpeed-s.walkSpeed)
     local span = 0.40 - 0.27*smooth(blend/0.24)
     local phase = (frame.phase-offset)%1
-    return frame.fadeWeight*(1-smooth((phase-span)/0.055))
+    local lock = s.speed >= 0.24 and (1-smooth((phase-span)/0.055)) or 0
+    -- Start tilting before touchdown. At rest both feet follow the slope.
+    local tail = 0.08 + 0.08*smooth(blend)
+    local contact = math.max(1-smooth((phase-span)/tail),smooth((phase-1+tail)/tail))
+    local align = 1-smooth(s.speed/s.walkSpeed)*(1-contact)
+    return frame.fadeWeight*lock,frame.fadeWeight*align
 end
 
 local function grounding(c, s, frame)
@@ -51,8 +56,11 @@ local function grounding(c, s, frame)
         s.drop, s.locks = 0, nil
         return
     end
-    feet[1].plant = c.config.footLocks and support(s,frame,0) or 0
-    feet[2].plant = c.config.footLocks and support(s,frame,0.5) or 0
+    for i,foot in ipairs(feet) do
+        local lock,align = support(s,frame,(i-1)*0.5)
+        foot.plant = c.config.footLocks and lock or 0
+        foot.align = c.config.footAlignment and align or 0
+    end
     if s.locks then
         for _,lock in pairs(s.locks) do
             lock.position[1] = lock.position[1]+s.actor.carried[1]

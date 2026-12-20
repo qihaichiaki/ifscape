@@ -164,4 +164,35 @@ void footing3DTests() {
     check(rejected([&] { solve(f, flat); }), "reject non-finite anchor coordinates");
     fit.locks = {{"ankle"}, {"ankle"}};
     check(rejected([&] { solve(f, flat); }), "reject duplicate lock identities");
+    fit = {};
+    f = boot;
+    f.align = 1;
+    int rays = 0;
+    const auto slope = [&](Vec2 p) -> std::optional<float> {
+        ++rays;
+        return .2f * p.y;
+    };
+    solve(f, slope);
+    const auto alignedRays = rays;
+    check(fit.constraints.size() == 2 && fit.constraints[0].type == "aim" && fit.constraints[1].type == "reach",
+          "incline rotates the foot before positioning the ankle");
+    const auto normal = glm::normalize(Vec3{0, 1, -.2f});
+    check(near(fit.constraints[0].target - f.joint, normal), "ankle follows the measured ground normal");
+    rays = 0;
+    solve(boot, slope);
+    check(rays == alignedRays, "alignment reuses the existing sole probes");
+    f.align = .5f;
+    solve(f, slope);
+    check(near(fit.constraints[0].target - f.joint, glm::normalize(normal + Vec3{0, 1, 0})),
+          "blend tilt in angle space");
+    f.upInAnkle = {};
+    check(rejected([&] { solve(f, slope); }), "reject missing world up for a custom ankle pose");
+    f = boot;
+    f.align = 1;
+    std::array<FootPose3D, 9> crowd;
+    for (size_t i = 0; i < crowd.size(); ++i) {
+        crowd[i] = f;
+        crowd[i].ankle = "foot" + std::to_string(i);
+    }
+    check(rejected([&] { fit.solve(Mat4(1), crowd, slope); }), "report too many simultaneous slope controls");
 }
