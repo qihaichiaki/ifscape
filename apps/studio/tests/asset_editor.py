@@ -6,7 +6,7 @@ from pathlib import Path
 from browser import before_resource_accept, browser, page_for, require, server, shot
 from editing import command, inspect, press
 from fixtures import build_player
-from apps.studio.tests import asset_tiles
+from apps.studio.tests import asset_tiles, model_swap_editor
 from apps.studio.tests.asset_fixture import ART, NEW, SET, SCENE, KIT, fixture, imports
 from toolchain.projects.project import Project, read_object
 
@@ -196,13 +196,14 @@ def main():
         page, errors = page_for(web, run)
         try:
             asset_tiles.exercise(page, run, game, args.reports)
+            model_swap_editor.exercise(page, run, game, args.reports)
         except Exception:
             shot(page, args.reports / "gallery-failure.png")
             print(errors)
             raise
         require(not errors, errors)
         page.close()
-    print("Studio gallery, prefab previews, search, drag, undo and media invalidation passed")
+    print("Studio gallery, prefab previews, search, drag, model replacement and media invalidation passed")
 
 
 if __name__ == "__main__":

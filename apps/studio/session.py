@@ -15,7 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
-from . import asset_desk, asset_import, preview_entities, thumbnails
+from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -586,7 +586,7 @@ class Session:
                     **(
                         {
                             "arrays": composition.describe(),
-                            "catalog": thumbnails.describe(self),
+                            "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
@@ -715,6 +715,8 @@ class Session:
             if op == "instances.read":
                 return instance_bake.read(self, a)
             if op == "plan":
+                if "replace" in a:
+                    return model_swap.prepare(self, a, preview=actor == "ui")[0]
                 query = dict(a)
                 options = query.pop("instances", None)
                 plan = composition.plan(self, query, preview=actor == "ui")
@@ -1010,6 +1012,8 @@ class Session:
             self.view["solo"] = []
 
     def compose(self, args, actor):
+        if "replace" in args:
+            return model_swap.apply(self, args, actor)
         plan = composition.plan(self, args)
         pattern = plan.get("pattern", {})
         if pattern.get("kind") == "scatter":
