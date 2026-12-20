@@ -21,6 +21,7 @@ from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 from .hosts import for_target
 from .thumbnails import Sheet
+from .material_compare import Pair
 from .textures import TexturePage
 from .fbx_import import Conversion
 
@@ -89,7 +90,15 @@ def browser_state(state):
 def cli_fields(request):
     # Never report a selection failure in place of a mutation receipt.
     fields = request.get("responseFields")
-    if fields is None or request.get("op") not in ("state", "document", "hierarchy"):
+    if fields is None or request.get("op") not in (
+        "state",
+        "document",
+        "hierarchy",
+        "materials",
+        "material.compare",
+        "material.read",
+        "material.swatches",
+    ):
         return None
     require(
         isinstance(fields, list) and fields and all(isinstance(p, str) for p in fields),
@@ -298,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
-                if isinstance(result, (Sheet, TexturePage)):
+                if isinstance(result, (Sheet, TexturePage, Pair)):
                     result = result.render()
                 elif isinstance(result, Conversion):
                     result = result.run()

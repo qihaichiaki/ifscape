@@ -17,7 +17,7 @@ from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake,
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
-from . import material_library, material_reader, textures
+from . import material_compare, material_library, material_reader, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -35,6 +35,7 @@ READS = {
     "describe",
     "materials",
     "material.read",
+    "material.compare",
     "material.swatches",
     "textures",
     "lighting",
@@ -155,6 +156,7 @@ AUTHORING = {
     "plan",
     "materials",
     "material.read",
+    "material.compare",
     "material.save",
     "undo",
     "redo",
@@ -503,6 +505,8 @@ class Session:
             return None
         player = self.native.player if self.native else None
         info = self.adapter.describe(player.descriptor if player and player.running() else None)
+        if self.native and self.dimension == "3d":
+            info["features"].append("material.compare")
         if thumbnails.supported(self):
             info["features"].append("catalog.thumbnails")
             info["features"].append("material.swatches")
@@ -621,12 +625,12 @@ class Session:
             require(data.get("session") == self.id and data.get("copy") == self.project.copy_id,
                     "会话或工程副本已切换。", "wrong_session", session=self.id, copy=self.project.copy_id)
             if op == "describe":
+                reads = READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
+                can_compare = self.dimension == "3d" and (self.native or not self.args)
                 return {
                     "v": PROTOCOL,
                     "host": self.host_info(),
-                    "reads": sorted(
-                        READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
-                    ),
+                    "reads": sorted(reads if can_compare else reads - {"material.compare"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
                     "operations": list(OPERATIONS),
@@ -650,6 +654,7 @@ class Session:
                             "materials": {
                                 **material_reader.describe(),
                                 "library": material_library.describe(thumbnails.supported(self)),
+                                **({"compare": material_compare.describe()} if can_compare else {}),
                             },
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
@@ -817,6 +822,15 @@ class Session:
                 return material_reader.inspect(self, a)
             if op == "material.read":
                 return material_library.read(self, a)
+            if op == "material.compare":
+                if "base" in data:
+                    require(
+                        type(data["base"]) is int and data["base"] == self.revision,
+                        "场景版本已改变。",
+                        "stale_revision",
+                        current=self.revision,
+                    )
+                return material_compare.sample(self, a)
             if op == "material.swatches":
                 from .material_swatches import Swatches
 

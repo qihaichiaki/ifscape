@@ -453,7 +453,7 @@ def main():
             camera_and_pick(page, run)
             materials(page, run, game, args.reports)
             if args.target == "windows":
-                finishes.exercise(page, run, game, args.reports)
+                finishes.exercise(page, run, game, args.reports, build)
             broken_reference(page, run, args.reports)
             feedback(page, run, args.reports)
         except Exception:

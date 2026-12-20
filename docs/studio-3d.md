@@ -364,6 +364,10 @@ Windows D3D12 可在「涂层」独立调清漆强度、外层粗糙度和外层
 
 F8 点选反馈记录实际取样的模型和材质名。细节层级交替时拾取占比高的模型。若一个节点上有多个同名材质，贴图页可按编号检查不同底图，编辑仍会作用于同名槽。模型目录仅读取至多 8 MiB 的 JSON 元数据，超出时可能无法列出材质名与包围盒。按需查看表面和内嵌图时，每个模型连同读取的缓冲文件上限为 96 MiB，JSON 上限 16 MiB，单张图上限 8192² 像素。显示的是原始素材与当前草稿的设置，运行时脚本另行修改的外观可能不同。运行时生成或被脚本换成其他模型的对象只读。
 
+### 在同一帧比较两个材质
+
+在原生播放器的「试调材质」中暂停动态预览。点工具条的「对比」拖动分界线，或点「差异」查看变化区域。黑色代表 RGB 各通道变化都不超过 2/255，其他区域用 4 倍通道差值显示。虚线框包含所有变化，可能延伸到反射和辉光。再次点「差异」或继续调参数可回到实景。点击 PNG 导出左右并排的原尺寸对比，不带 HUD 和辅助线。两侧都沿用此刻的姿势、取景、隐藏项和动态预览时间。
+
 ### 用一份材质给多个物体上釉
 
 1. 选中物体，在「试调材质 → 共享」搜索名称或目录。Windows 脚本项目会用独立播放器渲染当前页的样球，点击「球体」切换平板，点击角度每次转动 45°。样品使用固定照明，点选后在左侧看实际模型、灯光和镜头的效果。
@@ -901,6 +905,29 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 ```
 
 `detail.maps` 的每个入口列出原始 `model` 与当前 `current` 贴图、颜色空间、通道与来源。把任一非空贴图引用放进 `textures` 的 `items` 就能读取，例如 `{"items":[{"file":"assets/sword.glb","image":0},{"file":"assets/rust.png"}],"channel":"g","size":128}`。可带上 `materials` 返回的 `stamp` 防止换版。结果按请求顺序列出原尺寸、SHA-256 和 PNG 数据网址 `preview`，单张失败时有 `code` 和 `reason`。`channel` 默认 `rgba`，可选 `r`、`g`、`b`、`a`。`size` 是缩略图长边上限，范围 48～512。每次最多 12 张且 `数量 × size² ≤ 512²`。两个操作均支持离线 `studio project`。
+
+`material.compare` 直接比较同一暂停帧，返回 `changes`、命中信息、相机和两张图的 RGB 摘要。不会提交编辑。下面两条命令分别连接已暂停的 Windows 工作台和直接启动隐藏的 Windows 开发播放器。无界面方式会构建并执行指定项目，使用独立临时进度目录，不恢复工作台草稿。可传 `--no-build --build-dir DIR` 复用当前版本的开发构建。
+
+```powershell
+python ifscape.py studio op --session ID --op material.compare --args "@trial.json" --out compare.png --json
+python ifscape.py studio project PATH --op material.compare --args "@trial.json" --out offline.png --json
+```
+
+`trial.json` 可以按设计分辨率的左上角为原点拾取表面。
+
+```json
+{
+  "point": [640, 360],
+  "patch": {"roughness": 0.23, "metallic": 0.65},
+  "view": "game"
+}
+```
+
+- 也可用 `id` 与 `slot` 代替 `point`。`patch` 保留其他设置，传入 `null` 可删除某项局部设置。`material` 整体替换槽，传 `null` 移除该槽。多目标可直接传 `edit` 的 `changes` 列表，最多 128 个材质槽。要正式应用，核对返回的 `revision` 后将 `changes` 交给 `edit`。
+- `view` 选 `scene` 或 `game`。在线默认取当前编辑视图，离线默认玩家镜头。可指定 `camera3d`、`hidden` 和 0～60 秒的 `timeOffset`。传入 `scene`、`stamp`、`content`、`generation`、`ticks`、`frame` 可约束取样版本。离线还可传 `recording`，例如 `{"steps":[{"op":"advance","frames":19}]}`，先从开局重放纯输入再比较。
+- `difference.pixels` 统计任一 RGB 通道变化超过 2 的像素数，`ratio` 为其占比。`bounds` 为 `[左,上,宽,高]` 或 `null`。`maxChannel` 与 `meanAbsolute` 均以 0～255 的显示值统计，包含微小变化。不需要图片时省略 `--out` 和 `image` 只取数据。`--out` 仅新建 PNG，默认左右并排。`image` 还可选 `before`、`after` 或 `difference`。直接请求图片且未传 `--out` 才会在 JSON 中携带 PNG 数据网址。
+
+下面的 `edit` 会替换方块的通配材质。
 
 ```json
 {

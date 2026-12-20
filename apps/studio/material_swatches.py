@@ -51,6 +51,9 @@ class Swatches(thumbnails.Sheet):
                     require(isinstance(item["file"], str), "请提供共享材质文件名。")
                     row["file"] = item["file"]
                     settings = read(item["file"])
+                    # The user can switch to another tab immediately after
+                    # clicking a rendered card. No second read for binding.
+                    row.update(material=settings, source=resources[item["file"]])
                 else:
                     try:
                         settings = resolve(item["material"], read)

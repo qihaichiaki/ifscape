@@ -96,6 +96,8 @@ export class MaterialLibrary{
           items.forEach((row,i)=>{
             const cell=cells[i];
             if(!cell.isConnected)return;
+            const {file,source,material}=row,library=this.t.model.library;
+            if(material&&!library.has(file))library.set(file,{file,source,material});
             if(row.image)$('i',cell).innerHTML=`<img src="${row.image}" alt="${esc(title(row.file))}">`;
             else cell.title=row.reason||'样品不可用';
           });
@@ -160,10 +162,16 @@ export class MaterialLibrary{
     if('cancel' in d){this.plan=null;t.refresh();return;}
     if('saveAs' in d||'update' in d||'backup' in d)return this.confirm(d);
     if(d.bind){
-      const token=this.token={};
-      const slot=m.slot,root=this.root;
-      await this.details(d.bind);
-      if(this.token!==token||m.slot!==slot||!root.isConnected)return;
+      if(!m.library.has(d.bind)){
+        // The user may click before the thumbnail arrives. Keep the slot
+        // stable while reading only its recipe, not the full usage list.
+        t.desk.inert=true;
+        try{
+          const {items}=await request(t.app,t.s,'material.read',{files:[d.bind]});
+          if(!t.desk.isConnected||t.stale())return;
+          if(!m.library.has(d.bind))m.library.set(d.bind,items[0]);
+        }finally{t.desk.inert=false;}
+      }
       if(this.keep)m.alter((_,entry,local)=>({...local,source:d.bind}));
       else m.replace({source:d.bind});
     }else if(d.inherit){

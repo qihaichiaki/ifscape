@@ -3,6 +3,7 @@ import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
 import {MaterialLibrary,prepareLibrary} from './material-library.js';
+import {MaterialComparison} from './material-compare.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
@@ -80,6 +81,7 @@ class Materials extends Trial{
     this.modelName=primary.mesh.model;
   }
   bindFields(){
+    if(this.s.host?.features?.includes('material.compare'))this.comparison=new MaterialComparison(this);
     const m=this.model;
     for(const button of $$('[data-light-tab]'))button.onclick=()=>this.fields(button.dataset.lightTab);
     $('#matSlot').onchange=e=>{m.slot=e.target.value;m.file=null;m.nodeIndex=undefined;this.fields(this.tab);};
@@ -126,6 +128,7 @@ class Materials extends Trial{
     $('#matFlash')?.classList.remove('on');
   }
   close(){
+    this.comparison?.dismiss();
     this.textures.close();
     this.library.mount(null);
     this.stopFlash();
@@ -323,6 +326,10 @@ class Materials extends Trial{
     }else if(el.dataset.axis!==undefined)value=current[field].map((x,i)=>i===Number(el.dataset.axis)?value:x);
     m.set({[field]:value});
     this.refresh(el);
+  }
+  schedule(){
+    this.comparison?.dismiss();
+    super.schedule();
   }
   async draw(){
     const plan=this.library.plan,result=await super.draw();
