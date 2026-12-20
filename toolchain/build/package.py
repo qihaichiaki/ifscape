@@ -13,8 +13,8 @@ import zipfile
 import zlib
 
 from toolchain.build.content import ordered_map, sha256
+from toolchain.build.documents import Documents, changed as documents_changed
 from toolchain.projects.project import (
-    PROJECT_NOTICES,
     ROOT,
     VERSION,
     Problem,
@@ -87,7 +87,7 @@ def _place(source, target):
         source.rename(target)
 
 
-def _install(stage, targets, claim, info, zip_only):
+def _install(stage, targets, claim, info, zip_only, recheck):
     from toolchain.workspace.locations import protect_generated
 
     folder, archive, manifest = targets
@@ -121,6 +121,8 @@ def _install(stage, targets, claim, info, zip_only):
             or (folder in old and inventory(old[folder]) != previous.get("files"))
         ):
             raise Problem("changed_package", f"Existing package changed. Use a new --dest: {folder.parent}")
+        if recheck:
+            recheck()
         for target in targets[1:] if zip_only else targets:
             _place(stage / target.name, target)
             installed.append(target)
@@ -235,7 +237,15 @@ def _payload(project, platform, binary, profile):
 
 
 def package(
-    project: Project, platform: str, binary: Path, dest: Path, *, dev=False, test_host=False, zip_only=False
+    project: Project,
+    platform: str,
+    binary: Path,
+    dest: Path,
+    *,
+    dev=False,
+    test_host=False,
+    zip_only=False,
+    expected_documents=None,
 ) -> dict:
     started = time.perf_counter()
     if dev and test_host:
@@ -245,24 +255,21 @@ def package(
     stem = f"{project.id}-dev-{platform}" if dev else f"{project.id}-{platform}"
     if project.path.is_relative_to(dest / stem):
         raise Problem("overlap", "Release output must not overlap project inputs.")
-    licenses = ROOT / "licenses"
-    if not inventory(licenses):
-        raise Problem("no_licenses", f"No license notices found in {licenses}.")
+    documents = Documents(project, ROOT / "licenses")
+    if expected_documents and expected_documents != documents.revision:
+        raise documents_changed()
     files, digest = _payload(project, platform, binary, profile)
     inputs_ms = _ms(started)
 
     def notices(tree):
-        shutil.copytree(licenses, tree / "LICENSES")
-        # Project READMEs often contain private build paths and developer notes.
-        # PLAY.md and NOTICE.txt are explicit, player-facing additions.
-        play = project.path / "PLAY.md"
+        documents.prepare(tree)
         title = project.game["title"]
         boot = (f"完整解压后启动 {project.id}.exe，保留旁边的 data 目录。" if platform == "windows"
                 else "请通过静态 HTTP 服务打开 index.html。首次点击或按键后启用声音。")
         label = {"dev": "共创体验版", "release": "正式游戏", "test": "仅供本地自动化测试"}[profile]
         text = f"# {title} · {label}\n\n{boot}\n"
-        if play.is_file() and not is_link(play):
-            text += "\n" + play.read_text(encoding="utf-8").strip() + "\n"
+        if documents.play:
+            text += "\n" + documents.play + "\n"
         if dev:
             text += "\n按 F8 留言，使用方法见 PLAYTEST.md。此版本的游戏存档只保留在本局内存。\n"
             location = (
@@ -280,10 +287,6 @@ def package(
                 newline="\n",
             )
         (tree / "README.md").write_text(text, encoding="utf-8", newline="\n")
-        for name in PROJECT_NOTICES:
-            source = project.path / name
-            if source.is_file() and not is_link(source):
-                shutil.copyfile(source, tree / name)
 
     result = publish(
         project.id,
@@ -292,11 +295,13 @@ def package(
         dest,
         stem,
         notices,
+        recheck=documents.verify,
         payload=files,
         profile=profile,
         identity=digest,
         zip_only=zip_only,
     )
+    result["documents"] = documents.summary()
     result["work"].update(inputsMs=inputs_ms, packageMs=_ms(started))
     return result
 
@@ -377,6 +382,7 @@ def publish(
     stem: str,
     prepare=None,
     *,
+    recheck=None,
     payload=None,
     profile=None,
     identity=None,
@@ -422,7 +428,7 @@ def publish(
         if profile:
             info.update(profile=profile, version=VERSION, identity=identity)
         write_json(stage / manifest.name, info)
-        _install(stage, targets, claim, info, zip_only)
+        _install(stage, targets, claim, info, zip_only, recheck)
     work.update(installMs=_ms(install_start), packageMs=_ms(started))
     return {
         **info,
