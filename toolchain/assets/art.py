@@ -88,18 +88,23 @@ def register(command):
             p.add_argument("--embedded", action="store_true", help="encode buffer and images as data URIs")
 
 
-def check(file: Path):
+def check(file: Path, *, motion_only=False):
     if file.suffix.lower() not in {".gltf", ".glb"}:
         raise Problem("bad_model", "Expected a .glb or .gltf file.")
     issues = []
     asset_root = next((d for d in file.parents if d.name == "assets"), file.parent)
-    check_model(file, asset_root, lambda pointer, message: issues.append({"path": pointer, "message": message}))
+    check_model(
+        file,
+        asset_root,
+        lambda pointer, message: issues.append({"path": pointer, "message": message}),
+        motion_only=motion_only,
+    )
     if issues:
         raise Problem("bad_model", f"{file.name} failed model validation", issues=issues)
 
 
-def describe(file: Path, *, nodes=False) -> dict:
-    check(file)
+def describe(file: Path, *, nodes=False, motion_only=False) -> dict:
+    check(file, motion_only=motion_only)
     model, _ = _metadata(file)
     primitives = [part for mesh in model.get("meshes", []) for part in mesh["primitives"]]
     triangles = 0

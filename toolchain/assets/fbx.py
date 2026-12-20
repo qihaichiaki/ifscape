@@ -77,6 +77,7 @@ def describe(metadata):
             item["duration"] = round((stop - start) / 46186158000, 6)
         takes.append(item)
     return {key: metadata[key] for key in ("version", "metersPerUnit", "axes", "importAxes")} | {
+        **({"copyright": metadata["copyright"]} if metadata["copyright"] else {}),
         "joints": len(metadata["bones"]),
         "meshes": metadata["meshes"],
         "takes": takes,

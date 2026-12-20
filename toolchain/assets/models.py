@@ -115,7 +115,15 @@ def local_model_path(file: Path, assets: Path, uri: str) -> Path:
 
 
 def check_model(
-    file: Path, assets: Path, issue, *, collision=False, selections=None, placements=None, dependencies=None
+    file: Path,
+    assets: Path,
+    issue,
+    *,
+    collision=False,
+    selections=None,
+    placements=None,
+    dependencies=None,
+    motion_only=False,
 ):
     data, binary = _metadata(file)
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
@@ -192,8 +200,11 @@ def check_model(
         elif type(item.get("bufferView")) is not int or item["bufferView"] not in views:
             issue(path, "expected an image URI or valid buffer view")
 
+    library = motion_only and not data.get("meshes")
     for _, path, skin in objects("skins"):
-        if not isinstance(skin.get("joints"), list) or not 1 <= len(skin["joints"]) <= 256:
+        if not isinstance(skin.get("joints"), list) or not skin["joints"]:
+            issue(path + "/joints", "expected a non-empty list of joints")
+        elif not library and len(skin["joints"]) > 256:
             issue(path + "/joints", "expected 1..256 joints per skin")
 
     for _, path, mesh in objects("meshes"):

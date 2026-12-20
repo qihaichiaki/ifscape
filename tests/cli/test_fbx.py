@@ -18,7 +18,7 @@ from toolchain.build.content import sha256
 from toolchain.projects.project import ROOT, Problem, read_object, scratch_dir, write_json
 
 
-def binary(version=7400, *, image=None, marker="", secondary=None):
+def binary(version=7400, *, image=None, marker="", secondary=None, notice=""):
     """Tiny container metadata. Geometry is supplied by the fake Blender process."""
     buf = bytearray(fbx_binary.MAGIC + struct.pack("<I", version))
     header = struct.Struct("<QQQB" if version >= 7500 else "<IIIB")
@@ -40,6 +40,7 @@ def binary(version=7400, *, image=None, marker="", secondary=None):
         header.pack_into(buf, start, len(buf), len(props), len(raw), len(key))
 
     axes = fbx_binary.axis_settings("Y", "-Z")
+    emit("FBXHeaderExtension", [], [("SceneInfo", [], [("MetaData", [], [("Copyright", [notice])])])])
     emit("GlobalSettings", [], [("Properties70", [], [("P", [k, "int", "", "", v]) for k, v in axes.items()])])
     objects = [
         ("Model", [1, "tip", "LimbNode"]),
@@ -94,7 +95,12 @@ class FbxImport(unittest.TestCase):
         self.assertEqual(Path(job["source"]), cwd / "model.fbx")
         self.assertEqual(Path(job["destination"]), cwd / "model.glb")
         self.assertNotIn(str(self.source), str(job))
-        Path(job["destination"]).write_bytes(model())
+
+        def rights(doc):
+            if "copyright" in job:
+                doc["asset"]["copyright"] = job["copyright"]
+
+        Path(job["destination"]).write_bytes(model(edit=rights))
         write_json(
             cwd / "status.json",
             {
@@ -217,6 +223,35 @@ class FbxImport(unittest.TestCase):
         self.fails("fbx_motion", status=True)  # This source includes a visible mesh.
         self.fails("invalid_recipe", status=True, project=self.game)
         self.assertFalse(self.target.exists())
+
+    def test_authored_library_joint_count_is_independent_of_player_skin_budget(self):
+        def skeleton(doc):
+            del doc["meshes"], doc["materials"]
+            doc["nodes"][0] = {"name": "rig"}
+            doc["nodes"].extend({"name": f"aux{i}"} for i in range(256))
+            doc["nodes"][1]["children"] = list(range(2, 258))
+            doc["skins"][0]["joints"] = list(range(1, 258))
+
+        self.target.parent.mkdir()
+        self.target.write_bytes(model(edit=skeleton))
+        result = preflight.inspect(self.target, {"fbx": {"motionOnly": True}})
+        self.assertEqual(result["joints"], [257])
+        with self.assertRaises(Problem):
+            art.describe(self.target)
+        with self.assertRaises(Problem):
+            preflight.inspect(self.target, {"fbx": {"motionOnly": True}, "budget": {"joints": 256}})
+
+    def test_preserve_authored_notice_without_duplicate_or_truncation(self):
+        original = "© Studio — 唐\n保留原样  "
+        self.source.write_bytes(binary(notice=original))
+        write_json(self.recipe, self.spec | {"copyright": "Additional team notice"})
+        with patch.object(blender.subprocess, "run", side_effect=self.run_fake):
+            result = self.call()
+        expected = original + "\nAdditional team notice"
+        self.assertEqual(result["copyright"], expected)
+        self.assertEqual(preflight.notices(expected, original), expected)
+        self.assertEqual(preflight.notices(expected, expected), expected)
+        self.assertEqual(result["fbx"]["copyright"], original)
 
     def test_studio_draft_approval_across_threads_and_cancellation(self):
         path = self.recipe.with_name("新配方.json")
@@ -371,7 +406,14 @@ class FbxImport(unittest.TestCase):
 
         # A separate animation-only FBX must restore the motions on a
         # genuinely static target. Exercise the same commands as a creator.
-        motion = {"source": "原始 文件/动作.fbx", "output": "art/动作.glb", "fbx": {"motionOnly": True}}
+        performer = "Quaternius — Universal Animation Library (CC0)"
+        material = "若境 · 面板贴图"
+        motion = {
+            "source": "原始 文件/动作.fbx",
+            "output": "art/动作.glb",
+            "fbx": {"motionOnly": True},
+            "copyright": performer,
+        }
         write_json(self.recipe, motion)
         bank = self.call()
         self.assertEqual("motionLibrary", bank["assetKind"])
@@ -380,7 +422,10 @@ class FbxImport(unittest.TestCase):
         self.assertEqual("current", self.call(reimport=True)["status"])
         with self.assertRaises(Problem):
             preflight.inspect(Path(bank["file"]))  # Gameplay models still need a renderable mesh.
-        write_json(self.recipe, {"source": "原始 文件/米.fbx", "output": "assets/静态.glb", "animations": "none"})
+        write_json(
+            self.recipe,
+            {"source": "原始 文件/米.fbx", "output": "assets/静态.glb", "animations": "none", "copyright": material},
+        )
         rig = self.call()
         self.assertFalse(rig["animations"])
         parser = ArgumentParser()
@@ -393,8 +438,10 @@ class FbxImport(unittest.TestCase):
         inputs = (bank["file"], rig["file"])
         plan = command("retarget-plan", *inputs, "--root", "root", "--out", profile)
         self.assertEqual("ready", plan["status"])
+        self.assertEqual(plan["copyright"], {"source": performer, "target": material})
         self.assertEqual(plan["coverage"]["mapped"], len(reference["skinJoints"][0]))
         baked = command("retarget", *inputs, "--profile", profile, "--out", self.target)
+        self.assertEqual(baked["copyright"], material + "\n" + performer)
         self.assertCountEqual(baked["animations"], expected)
         root = command(
             "root-motion",
