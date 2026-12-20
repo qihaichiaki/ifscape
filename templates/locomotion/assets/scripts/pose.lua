@@ -49,7 +49,7 @@ local function support(s, frame, offset)
     return frame.fadeWeight*lock,frame.fadeWeight*align
 end
 
-local function grounding(c, s, frame)
+local function grounding(c, s, frame, platform)
     -- Clear last tick's corrections before sampling this tick's authored pose.
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
@@ -62,14 +62,8 @@ local function grounding(c, s, frame)
         foot.plant = c.config.footLocks and lock or 0
         foot.align = c.config.footAlignment and align or 0
     end
-    if s.locks then
-        for _,lock in pairs(s.locks) do
-            lock.position[1] = lock.position[1]+s.actor.carried[1]
-            lock.position[2] = lock.position[2]+s.actor.carried[3]
-        end
-    end
     local fit = c.footing3D("actor", feet, {
-        drop=s.drop, locks=s.locks, maxDrop=0.09, maxLift=0.26, maxShift=0.21,
+        drop=s.drop, locks=s.locks, support=platform, maxDrop=0.09, maxLift=0.26, maxShift=0.21,
         nearPlant=c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
@@ -98,7 +92,7 @@ local function sound(c, s, frame)
     end
 end
 
-function pose.step(c, s, dt)
+function pose.step(c, s, dt, platform)
     c.set("actor", {position=s.actor.feet, rotation={0,s.yaw,0}})
     -- Enter the stop before crossing the narrow walk-to-idle speed range.
     -- A reversal briefly brakes in the old direction. Slow analog motion
@@ -122,7 +116,7 @@ function pose.step(c, s, dt)
     s.phase = math.floor(frame.phase*1000000 + 0.5) / 1000000
     s.stride = frame.stride
     upperBody(c, s, dt)
-    grounding(c, s, frame)
+    grounding(c, s, frame, platform)
     sound(c, s, frame)
 end
 

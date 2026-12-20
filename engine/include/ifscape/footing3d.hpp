@@ -35,8 +35,8 @@ struct Foot3D {
     FootPose3D sample(const Context& context,const std::string& id) const;
 };
 
-// Per-actor transient state. Translate position with a moving support, and
-// clear locks after a teleport, rig replacement or loss of ground contact.
+// Per-actor transient state. Use Footing3D::carry with a moving support.
+// Clear locks after a teleport, rig replacement or loss of ground contact.
 struct FootLock3D {
     std::string ankle;
     Vec2 position{0}, shift{0}; // last corrected ball and correction, world XZ
@@ -62,6 +62,9 @@ struct Footing3D {
     float drop=0;
     std::vector<PoseConstraint3D> constraints;
     std::vector<FootLock3D> locks;
+    // Before step/solve, move active world-space locks with the support.
+    // Pass last tick's feet, then Character3D::carried and carriedYaw.
+    void carry(Vec3 from, Vec3 travel, float yaw = 0);
     void step(const Context&,const std::string& id,std::span<const Foot3D> feet,
               const FootingTuning3D& tuning={});
     void solve(Mat4 model,std::span<const FootPose3D> feet,const Ground& ground,

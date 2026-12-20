@@ -26,9 +26,9 @@ end
 local function afterPhysics(c, dt)
     if c.frozen then return end
     local s = c.state
-    drive.step(c, s, dt)
+    local support = drive.step(c, s, dt)
     if s.actor.feet[2] < -4 then c.reset(); return end
-    pose.step(c, s, dt)
+    pose.step(c, s, dt, support)
     camera.follow(c, s)
 end
 
