@@ -89,6 +89,44 @@ void publishCapture(Json& item,const Bytes& png,const fs::path& output) {
 }
 } // namespace
 
+// A sparse study should only pay to render ticks leading up to its images.
+// Store one endpoint per capture. Overlapping windows share draws, including
+// across taps and pauses, without changing simulation, audio or input steps.
+struct RenderHistory {
+    std::vector<uint64_t> targets;
+    size_t index{};
+    uint64_t tick{}, draws{}, previous{};
+    explicit RenderHistory(const Json& script) : previous(count(script, "renderHistory")) {
+        if (previous < 1 || previous > 32 || script.contains("pace"))
+            throw std::invalid_argument("use 1..32 renderHistory ticks with an unpaced replay");
+        uint64_t end = 0;
+        bool paused = false;
+        for (const auto& step : script.at("steps")) {
+            const auto op = step.at("op").get<std::string>();
+            if (op == "pause")
+                paused = step.at("value");
+            else if (op == "tap")
+                end += 2;
+            else if (op == "step" || (op == "advance" && !paused))
+                end += count(step, "frames");
+            else if (op == "capture")
+                targets.push_back(end);
+            else if (op == "benchmark")
+                throw std::invalid_argument("cannot benchmark with renderHistory");
+        }
+        if (targets.empty())
+            throw std::invalid_argument("renderHistory requires a capture");
+    }
+    bool warm() {
+        while (index < targets.size() && targets[index] < tick)
+            ++index;
+        if (index == targets.size() || targets[index] == tick || targets[index] - tick > previous)
+            return false;
+        ++draws;
+        return true;
+    }
+};
+
 // Only explicit offline replays advance the native mixer here. Keep the
 // accumulator outside the session so resets cannot erase earlier peaks.
 struct OfflineMix {
@@ -173,8 +211,8 @@ Json Runtime::benchmark(int frames, int warmup, bool render, Json* trace) {
             {"p50Ms",percentile(.50)},{"p95Ms",percentile(.95)},{"p99Ms",percentile(.99)},
             {"maxMs",samples.back()},{"fps",total>0?frames*1000./total:0}};
 }
-void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,PendingFrames* pending,
-                    OfflineMix* mix) {
+void Runtime::apply(const Json& step, Json& report, const fs::path& output, StepTrace* trace, PendingFrames* pending,
+                    OfflineMix* mix, RenderHistory* history) {
     const auto op=step.at("op").get<std::string>();
     auto& c=context();
     // A player may quit early. Never label a shorter run as the requested tick.
@@ -185,9 +223,16 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
     }
     const auto advance=[&] {
         if (!active()) return;
+        if (history && history->tick == 0 && history->warm())
+            drawGameOnly(true, false);
         tick();
         if (mix) mix->sample(live_->sound);
         if (trace) trace->sample(*this,generation_);
+        if (history) {
+            ++history->tick;
+            if (history->warm())
+                drawGameOnly(true, false);
+        }
     };
     if (op=="inspect") {
         return;
@@ -251,9 +296,9 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
     } else if (op == "capture") {
         const auto name=step.at("name").get<std::string>();
         if (step.value("gameOnly", false))
-            drawGameOnly();
+            drawGameOnly(history != nullptr || pending != nullptr);
         else
-            present(true);
+            present(true, nullptr, history != nullptr || pending != nullptr);
         Json item={{"frame",c.frame},{"name",name}};
         if (step.contains("atTick")) item["tick"]=step["atTick"];
         const uint64_t bytes=uint64_t(width_)*height_*4;
@@ -392,17 +437,22 @@ void Runtime::endReplay(Json& report) {
 Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media) {
     Json report;
     std::optional<OfflineMix> mix;
+    std::optional<RenderHistory> history;
     size_t index=0;
     try {
         auto trace=beginReplay(script,report,media);
+        if (script.contains("renderHistory"))
+            history.emplace(script);
         if (script.value("mixAudio",false)) mix.emplace();
 #ifndef __EMSCRIPTEN__
         if (mix && script.value("_wave",false)) mix->wave.open(output);
 #endif
         for (const auto& step:script.at("steps")) {
-            apply(step,report,output,trace.get(),nullptr,mix ? &*mix : nullptr);
+            apply(step, report, output, trace.get(), nullptr, mix ? &*mix : nullptr, history ? &*history : nullptr);
             ++index;
         }
+        if (history)
+            report["renderHistory"] = {{"previous", history->previous}, {"warmupDraws", history->draws}};
 #ifndef __EMSCRIPTEN__
         if (mix && script.value("_wave",false)) {
             mix->wave.finish(Sound::rate);

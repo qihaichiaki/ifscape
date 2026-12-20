@@ -8,6 +8,7 @@
 #include "effects.hpp"
 #include "probes.hpp"
 #include "shadow_cache.hpp"
+#include "temporal.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -17,7 +18,7 @@ public:
   void prepare(const World& world);
   void preload(const std::string& file);
   void clearFrame();
-  int draw(const Context& ctx, Viewport viewport);
+  int draw(const Context& ctx, Viewport viewport, bool continuous);
 #if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
     Bytes probe(const Context& ctx,const Json& settings,Json& report);
 #endif
@@ -43,6 +44,7 @@ private:
         float distance,transition;
         bool transparent, mirrored;
         Probes::Pair probes{};
+        uint64_t owner{};
     };
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
@@ -54,6 +56,8 @@ private:
     Shadows shadows_;
     LightGrid lights_;
     ShadowCache history_;
+    std::optional<Temporal> temporal_;
+    bool temporalActive_{}, temporalRequested_{};
     std::optional<Sea> sea_;
     std::optional<Clouds> clouds_;
     Effects effects_;
@@ -73,8 +77,9 @@ private:
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     int shadowCalls_{}, shadowTriangles_{}, rejected_{};
     Model& asset(const std::string& file);
-    const Target& lightFrame(const Context& ctx,Viewport viewport);
-    void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit);
+    const Target& lightFrame(const Context& ctx, Viewport viewport, bool continuous = false);
+    void enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
+                 uint64_t owner = 0);
     void gather(const Context& ctx,bool effects);
     void fragments(const Context& ctx);
     void buildQueue(const Mat4& vp, Pass pass);

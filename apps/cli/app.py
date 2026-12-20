@@ -148,7 +148,14 @@ def parser():
             register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
-        if name in ("inspect", "benchmark", "screenshot", "test"):
+        if name in ("inspect", "study", "screenshot"):
+            sub.add_argument(
+                "--history",
+                type=_integer(1, 32),
+                metavar="N",
+                help="draw up to N preceding ticks for temporal effects before each Windows capture",
+            )
+        if name in ("inspect", "benchmark", "screenshot", "test", "study"):
             sub.add_argument(
                 "--renderer", choices=("auto", "gl33", "gl43"), help="override the Windows renderer for this run"
             )

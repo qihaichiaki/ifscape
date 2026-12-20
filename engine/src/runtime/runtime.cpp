@@ -498,16 +498,16 @@ void Runtime::submit(bool diagnostics) {
 }
 // Repaint the current game tick, including its own screen-space HUD.
 // Feedback, replay and a native Studio pause must agree on this image.
-void Runtime::drawGameOnly() {
+void Runtime::drawGameOnly(bool continuous, bool finish) {
     if (!live_ || !live_->graphics)
         throw std::runtime_error("capture needs a renderer");
     submit(false);
-    live_->graphics->draw(context(), width_, height_, true);
+    live_->graphics->draw(context(), width_, height_, finish, nullptr, continuous);
 #ifdef IFSCAPE_DEV
     live_->beforeObserver = nullptr;
 #endif
 }
-void Runtime::present(bool finish, FrameSample* sample) {
+void Runtime::present(bool finish, FrameSample* sample, bool continuous) {
     if (!live_ || !live_->graphics) throw std::runtime_error("rendering requires an active window or WebGL canvas");
     const auto startTime=Clock::now();
     submit();
@@ -521,7 +521,7 @@ void Runtime::present(bool finish, FrameSample* sample) {
         c.ui.rect({(c.width-width)*.5f,font*1.4f,width,font*2.3f},hex("#0b1727",.93f),font*.55f);
         c.ui.text(playerNotice_,{c.width*.5f,font*1.9f},font,hex("#c1ffef"),Align::Center);
     }
-    live_->graphics->draw(context(), width_, height_, finish, sample);
+    live_->graphics->draw(context(), width_, height_, finish, sample, continuous);
 #ifdef IFSCAPE_DEV
     live_->beforeObserver = nullptr;
 #endif

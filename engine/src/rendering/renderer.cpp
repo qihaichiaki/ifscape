@@ -37,7 +37,7 @@ public:
         if (stage_) stage_->clearFrame();
         calls_=0;
     }
-    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample) override {
+    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
         timer_.begin(sample != nullptr);
         width_=w; height_=h;
         glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -51,7 +51,7 @@ public:
         timer_.mark("clear");
         if (needsStage(c)) {
             if (!stage_) stage().prepare(c.world);
-            calls_=stage_->draw(c,v);
+            calls_ = stage_->draw(c, v, continuous);
         } else {
             if (stage_) stage_->clearFrame();
             calls_=0;

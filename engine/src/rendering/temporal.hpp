@@ -1,0 +1,63 @@
+#pragma once
+#include "pipeline.hpp"
+#include <span>
+#include <unordered_map>
+
+namespace ifscape::render {
+// History belongs to one continuously presented game view. An observer or
+// reflected camera never rotates these slots, even while the game is held.
+class Temporal {
+  public:
+    explicit Temporal(Assets& assets);
+    static bool supported();
+    void begin(const Context& c, Viewport viewport, const Mat4& vp);
+    void attach(const Target& scene);
+    const Mat4& sampleMatrix() const { return jittered_; }
+    void batch();
+    void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
+                std::span<const float> morph, float sway);
+    void bind(GLuint currentBones);
+    void resolve(const Target& scene);
+    size_t bytes() const;
+    Json describe() const;
+    Program material;
+
+  private:
+    struct Frame {
+        Mat4 vp{1.f};
+        Vec3 wind{};
+        Camera3D camera;
+    };
+    struct Key {
+        uint64_t owner;
+        unsigned primitive;
+        bool operator==(const Key&) const = default;
+    };
+    struct Hash {
+        size_t operator()(const Key& k) const { return size_t(k.owner) * 0x9e3779b1u + k.primitive; }
+    };
+    struct Surface {
+        Mat4 model{0};
+        float sway{};
+        uint64_t stamp{};
+        std::vector<float> morph;
+        std::vector<Mat4> bones;
+    };
+    using Rows = std::array<Vec4, 3>;
+    Program filter_;
+    Buffer priorBones_, instances_;
+    VertexArray screen_;
+    Target motion_;
+    std::array<Target, 2> history_;
+    std::array<Frame, 2> views_;
+    std::unordered_map<Key, std::array<Surface, 2>, Hash> surfaces_;
+    std::vector<Rows> batch_;
+    const Surface* single_{};
+    const Context* context_{};
+    const char* reset_{};
+    Mat4 jittered_{1.f};
+    Vec2 jitter_{};
+    uint64_t serial_{}, frame_{}, samples_{};
+    size_t write_{}, tracked_{}, invalid_{}, skins_{}, moving_{}, morphChanges_{};
+};
+} // namespace ifscape::render

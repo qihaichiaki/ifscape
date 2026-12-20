@@ -1,0 +1,196 @@
+#include "temporal.hpp"
+#include "animation/rig.hpp"
+#include "native_device.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace ifscape::render {
+namespace {
+// Stratified along both axes. Keep adjacent taps dispersed even at a
+// half-pixel pan, where an alternating +/- quarter pixel would phase lock.
+constexpr Vec2 sequence[] = {{5, 9},    {13, 15}, {-5, -1}, {-1, -7},  {-9, 5},  {-13, 13}, {9, -9}, {3, -3},
+                             {-7, -13}, {-3, 11}, {15, 7},  {-11, -5}, {7, -15}, {11, 1},   {1, 3},  {-15, -11}};
+bool cut(const Camera3D& before, const Camera3D& now) {
+    if (now.ortho != before.ortho || now.nearPlane != before.nearPlane || now.farPlane != before.farPlane)
+        return true;
+    const Vec3 oldRay = before.target - before.eye, newRay = now.target - now.eye;
+    const float zoom = now.ortho ? now.height / before.height : now.fov / before.fov;
+    return zoom < .8f || zoom > 1.25f || glm::dot(glm::normalize(oldRay), glm::normalize(newRay)) < .85f ||
+           glm::dot(glm::normalize(before.up), glm::normalize(now.up)) < .85f ||
+           glm::distance(before.eye, now.eye) > std::max(1.5f, .5f * glm::length(oldRay));
+}
+} // namespace
+
+bool Temporal::supported() {
+#ifdef __EMSCRIPTEN__
+    return false;
+#else
+    return device().compute;
+#endif
+}
+
+Temporal::Temporal(Assets& assets)
+    : material(assets, "world.vert", "world.frag", Program::Variant::Motion),
+      filter_(assets, "sky.vert", "temporal.frag") {
+    glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
+    glBufferData(GL_UNIFORM_BUFFER, animation::maxSkinJoints * sizeof(Mat4), nullptr, GL_STREAM_DRAW);
+    checkGL("temporal initialization");
+}
+void Temporal::begin(const Context& c, Viewport v, const Mat4& vp) {
+    const auto& camera = c.world.camera3d;
+    const char* reason = nullptr;
+    if (!serial_ || &c != context_)
+        reason = "scene";
+    else if (v.width != motion_.width() || v.height != motion_.height())
+        reason = "resize";
+    else if (c.frame < frame_ || c.frame - frame_ > 3)
+        reason = "gap";
+    else if (cut(views_[write_].camera, camera) || (frame_ == c.frame && views_[write_].vp != vp))
+        reason = "camera";
+    // Repeating a capture at the same tick must repeat the very same resolve,
+    // reading the last distinct tick rather than feeding the capture back.
+    if (reason || c.frame != frame_) {
+        if (reason) {
+            surfaces_.clear();
+            samples_ = 0;
+        } else if (!(serial_ % 32)) {
+            std::erase_if(surfaces_, [&](const auto& entry) { return entry.second[write_].stamp != serial_; });
+        }
+        reset_ = reason;
+        ++serial_;
+        ++samples_;
+        write_ ^= 1;
+        context_ = &c;
+        frame_ = c.frame;
+        motion_.resize(v.width, v.height, true, false);
+        for (auto& output : history_)
+            output.resize(v.width, v.height, true, false);
+    }
+    views_[write_] = {vp, Vec3(c.world.environment.wind, float(c.worldTime)), camera};
+    jitter_ = samples_ == 1 ? Vec2(0) : sequence[(samples_ - 2) % std::size(sequence)] / 32.f;
+    const Vec2 ndc = 2.f * jitter_ / Vec2(v.width, v.height);
+    jittered_ = vp;
+    for (int i = 0; i < 4; ++i) {
+        jittered_[i].x += vp[i].w * ndc.x;
+        jittered_[i].y += vp[i].w * ndc.y;
+    }
+    tracked_ = invalid_ = skins_ = moving_ = morphChanges_ = 0;
+}
+void Temporal::attach(const Target& scene) {
+    scene.pairWith(motion_);
+    constexpr float sky[4] = {};
+    glClearBufferfv(GL_COLOR, 1, sky);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 1, priorBones_.id());
+    const auto& prior = views_[write_ ^ 1];
+    const auto& camera = views_[write_].camera;
+    material.set("priorVP", prior.vp);
+    material.set("priorWind", prior.wind);
+    material.set("orthographic", camera.ortho ? Vec2(camera.nearPlane, camera.farPlane) : Vec2(0));
+    material.set("jitter", jitter_);
+    material.set("writeMotion", 1);
+}
+void Temporal::batch() {
+    batch_.clear();
+    single_ = nullptr;
+}
+void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
+                      std::span<const float> morph, float sway) {
+    // Instances may reorder, change draw groups and disappear behind the
+    // camera. Draw order alone or an entity name reused after destruction
+    // would transfer the previous pose to a different object.
+    const Surface* valid = nullptr;
+    if (owner) {
+        auto& pair = surfaces_[{owner, primitive}];
+        auto& now = pair[write_];
+        const auto& old = pair[write_ ^ 1];
+        const bool consecutive = samples_ > 1 && old.stamp == serial_ - 1;
+        const bool sameShape = std::ranges::equal(old.morph, morph);
+        if (consecutive && !sameShape)
+            ++morphChanges_;
+        if (consecutive && sameShape && old.sway == sway && (!bones || bones->size() == old.bones.size())) {
+            valid = &old;
+            if (bones)
+                ++skins_;
+            if (old.model != model)
+                ++moving_;
+        }
+        now.stamp = serial_;
+        now.model = model;
+        now.sway = sway;
+        now.morph.assign(morph.begin(), morph.end());
+        if (bones)
+            now.bones = *bones;
+    }
+    if (valid)
+        ++tracked_;
+    else
+        ++invalid_;
+    const auto rows = valid ? glm::transpose(valid->model) : Mat4(0);
+    batch_.push_back({rows[0], rows[1], rows[2]});
+    single_ = valid;
+}
+void Temporal::bind(GLuint currentBones) {
+    if (batch_.size() == 1) {
+        material.set("priorModel", single_ ? single_->model : Mat4(0));
+        if (single_ && !single_->bones.empty()) {
+            const auto& bones = single_->bones;
+            glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(bones.size() * sizeof(Mat4)), bones.data());
+            glBindBuffer(GL_UNIFORM_BUFFER, currentBones);
+        }
+        return;
+    }
+    // Affine transform needs only three rows, leaving the existing material
+    // attributes and instanced draws intact on devices with 16 attributes.
+    glBindBuffer(GL_ARRAY_BUFFER, instances_.id());
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(batch_.size() * sizeof(Rows)), batch_.data(), GL_STREAM_DRAW);
+    for (GLuint i = 0; i < 3; ++i) {
+        glVertexAttribPointer(13 + i, 4, GL_FLOAT, GL_FALSE, sizeof(Rows), reinterpret_cast<void*>(i * sizeof(Vec4)));
+        glEnableVertexAttribArray(13 + i);
+        glVertexAttribDivisor(13 + i, 1);
+    }
+}
+void Temporal::resolve(const Target& scene) {
+    // Keep glass, water, particles, lens effects and UI out of history.
+    // Preserve the original depth attachment for all subsequent passes.
+    material.use();
+    material.set("writeMotion", 0);
+    auto& output = history_[write_];
+    output.bind();
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(screen_.id());
+    filter_.use();
+    scene.color(0);
+    history_[write_ ^ 1].color(1);
+    motion_.color(2);
+    filter_.set("source", 0);
+    filter_.set("history", 1);
+    filter_.set("motion", 2);
+    filter_.set("age", int(std::min<uint64_t>(samples_, 16)));
+    filter_.set("jitter", jitter_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    output.copyTo(scene, false);
+    scene.bind();
+    glDepthMask(GL_TRUE);
+    glActiveTexture(GL_TEXTURE0);
+    checkGL("temporal resolve");
+}
+size_t Temporal::bytes() const {
+    return motion_.bytes() + history_[0].bytes() + history_[1].bytes();
+}
+Json Temporal::describe() const {
+    return {{"requested", true},
+            {"enabled", true},
+            {"supported", true},
+            {"samples", samples_},
+            {"jitter", {jitter_.x, jitter_.y}},
+            {"reset", reset_ ? Json(reset_) : Json(nullptr)},
+            {"targetBytes", bytes()},
+            {"tracked", tracked_},
+            {"invalid", invalid_},
+            {"skinned", skins_},
+            {"moving", moving_},
+            {"morphChanges", morphChanges_}};
+}
+} // namespace ifscape::render

@@ -140,6 +140,12 @@ def all_checks(work, reports, jobs, base):
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     yield Check(
+        "temporal",
+        "tests/visual/temporal.py",
+        "windows+art",
+        ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
+    )
+    yield Check(
         "shadow_refresh",
         "tests/visual/shadow_refresh.py",
         "windows",
@@ -449,7 +455,7 @@ AREAS = {
     "docs/acoustic-scenes.md": "acoustic_scenes",
     "engine/src/replay/": "cli.projects cli.timing trace_coverage paced_replay",
     "engine/src/scripting/": "cli.scripts scripting regions",
-    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights shadow_refresh mist",
+    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights shadow_refresh temporal mist",
     "engine/shaders/": "platform2d_render probes spotlights native_lights mist",
     "tests/fixtures/platform2d/": "cli.replay_preview trace_coverage paced_replay platform2d_render regions",
     "tests/fixtures/media/": "cli.art cli.compare tutorial",

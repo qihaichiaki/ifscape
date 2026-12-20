@@ -241,6 +241,10 @@ struct Environment {
     float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
     float ambientOcclusion = .55f, occlusionRadius = .65f;
     bool fxaa = true;
+    // Native temporal reconstruction during continuous play. The portable
+    // sample count and FXAA remain the fallback for single-frame views.
+    bool temporalAA = false;
+    float temporalSharpness = .18f;
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;

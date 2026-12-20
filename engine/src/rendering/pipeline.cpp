@@ -53,10 +53,17 @@ void Target::pairWith(const Target& other) const {
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
         throw std::runtime_error("incomplete paired colour buffers");
 }
-void Target::copyTo(const Target& dst) const {
+void Target::unpair() const {
+    bind();
+    constexpr GLenum primary = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &primary);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
+}
+void Target::copyTo(const Target& dst, bool depth) const {
     glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo_.id());
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst.fbo_.id());
-    glBlitFramebuffer(0,0,width_,height_,0,0,dst.width_,dst.height_,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+    glBlitFramebuffer(0, 0, width_, height_, 0, 0, dst.width_, dst.height_,
+                      GL_COLOR_BUFFER_BIT | (depth ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
 }
 void Target::resolve(GLuint source) const {
     glBindFramebuffer(GL_READ_FRAMEBUFFER,source);
@@ -144,9 +151,10 @@ Pipeline::Pipeline(Assets& assets, FrameTimer& timer)
     hdr_=emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),"EXT_color_buffer_float");
 #endif
 }
-void Pipeline::resize(Viewport v,const World& w) {
+void Pipeline::resize(Viewport v, const World& w, bool temporal) {
+    temporal_ = temporal;
     scene.resize(v.width,v.height,hdr_,true);
-    coverage.resize(scene.width(),scene.height(),hdr_,w.environment.samples);
+    coverage.resize(scene.width(), scene.height(), hdr_, temporal ? 1 : w.environment.samples);
     graded_.resize(v.width,v.height,false,false);
     if (w.camera3d.aperture>0 && !w.camera3d.ortho) {
         if (!lens_) lens_.emplace(assets_);
@@ -300,7 +308,10 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_ALWAYS); glDepthMask(GL_TRUE);
     present_.use();
     graded_.color(0); surface.depth(1);
-    present_.set("source",0); present_.set("depthMap",1); present_.set("fxaa",int(env.fxaa));
+    present_.set("source", 0);
+    present_.set("depthMap", 1);
+    present_.set("fxaa", int(!temporal_ && env.fxaa));
+    present_.set("sharpness", temporal_ ? env.temporalSharpness : 0.f);
     draw();
     glDepthFunc(GL_LESS);
     glActiveTexture(GL_TEXTURE0);
