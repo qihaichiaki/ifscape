@@ -12,6 +12,8 @@ template <class F> void mediaIn(const World& world, const F& mark) {
     for (const auto& [id, e] : world.entities()) {
         if (e.light)
             mark(e.light->cookie, true);
+        for (const auto& [_, field] : e.particles3d)
+            mark(field.texture, false);
         if (e.decal)
             for (const auto* path : e.decal->textures())
                 mark(*path, true);

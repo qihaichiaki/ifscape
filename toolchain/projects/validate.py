@@ -404,6 +404,16 @@ class Check:
             priority = light.get("priority", 0)
             if type(priority) is not int or not -32768 <= priority <= 32767:
                 self.issue(path + "/light/priority", "expected an integer in -32768..32767")
+        if "particles3d" in obj:
+            layers = self.obj(path, obj, "particles3d")
+            if len(layers) > 64:
+                self.issue(path + "/particles3d", "expected up to 64 named particle layers")
+            for name, layer in layers.items():
+                loc = path + "/particles3d/" + name.replace("~", "~0").replace("/", "~1")
+                if not name or len(name.encode("utf-8")) > 128 or not isinstance(layer, dict):
+                    self.issue(loc, "expected a particle layer object with a name of 1..128 bytes")
+                else:
+                    self.particle_fields(loc, layer)
         if "decal" in obj:
             decal = self.obj(path, obj, "decal")
             loc = path + "/decal"
@@ -598,6 +608,73 @@ class Check:
                 name = cap.get(key, "")
                 if not isinstance(name, str) or name == "*" or "\0" in name:
                     self.issue(at + "/" + key, "expected a glTF node name or #index")
+
+    def particle_fields(self, path, layer):
+        self.fields(
+            path,
+            layer,
+            vectors={"box": 3, "velocity": 3, "variation": 3, "acceleration": 3, "sway": 3},
+            numbers="start duration rate burst life lifeSpread speed drag frequency size endSize sizeSpread rotation spin stretch glow fadeIn fadeOut softDistance frameRate seed columns rows frames",
+            flags="prewarm randomRotation",
+            colors="color endColor",
+        )
+        self.ranges(path, layer, unit="fadeIn fadeOut lifeSpread sizeSpread", positive="life")
+        for key in ("box", "velocity", "variation", "acceleration", "sway"):
+            value = layer.get(key)
+            if vector(value, 3) and (max(map(abs, value)) > 100000 or (key in ("box", "variation") and min(value) < 0)):
+                self.issue(path + "/" + key, "expected absolute values up to 100000, nonnegative for box and variation")
+        for key in ("color", "endColor"):
+            value = layer.get(key)
+            if vector(value, 4) and not 0 <= min(value) <= max(value) <= 1:
+                self.issue(path + "/" + key, "expected RGBA in [0,1]")
+        for key, limit in (
+            ("start", 1e9),
+            ("duration", 1e9),
+            ("life", 120),
+            ("rate", 1048576),
+            ("drag", 1000),
+            ("speed", 100000),
+            ("size", 10000),
+            ("endSize", 10000),
+            ("frequency", 1000),
+            ("rotation", 1e6),
+            ("spin", 1e6),
+            ("stretch", 120),
+            ("glow", 1024),
+            ("softDistance", 10000),
+            ("frameRate", 1000),
+        ):
+            low = -limit if key in ("rotation", "spin", "start") else 0
+            if number(layer.get(key)) and not low <= layer[key] <= limit:
+                self.issue(path + "/" + key, f"expected a number in [{low:g},{limit:g}]")
+        for key, low, high in (
+            ("seed", -2147483648, 2147483647),
+            ("burst", 0, 1048576),
+            ("frames", 0, 65536),
+            ("columns", 1, 256),
+            ("rows", 1, 256),
+        ):
+            if key in layer and (type(layer[key]) is not int or not low <= layer[key] <= high):
+                self.issue(path + "/" + key, f"expected an integer in [{low},{high}]")
+        timing = (layer.get("rate", 0), layer.get("life", 1), layer.get("duration", 0), layer.get("burst", 0))
+        if all(number(v) and 0 <= v <= 1e9 for v in timing):
+            rate, life, duration, burst = timing
+            span = life if layer.get("prewarm") or not duration else min(life, duration)
+            if math.ceil(rate * span) + burst > 1048576:
+                self.issue(path, "expected at most 1048576 live candidates in one layer")
+        texture = layer.get("texture", "")
+        if texture != "":
+            if not isinstance(texture, str) or not texture.lower().endswith((".png", ".jpg", ".jpeg")):
+                self.issue(path + "/texture", "expected a PNG or JPEG particle texture under assets/")
+            else:
+                self.reference(path + "/texture", texture)
+        sheet = (layer.get("columns", 1), layer.get("rows", 1), layer.get("frames", 0), layer.get("frameRate", 0))
+        if all(number(v) for v in sheet):
+            columns, rows, frames, _ = sheet
+            if frames > columns * rows:
+                self.issue(path + "/frames", "frame count exceeds particle sheet dimensions")
+            if sheet != (1, 1, 0, 0) and not texture:
+                self.issue(path + "/texture", "animated particles need a texture")
 
     def mesh_fields(self, path, mesh):
         # Reuse only successful checks of flat render settings in this scene.
