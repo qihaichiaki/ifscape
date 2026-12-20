@@ -1,5 +1,6 @@
 #pragma once
 #include "indirect.hpp"
+#include "rays.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -14,6 +15,9 @@ class Stage {
     std::shared_ptr<Targets> buffers_;
     Indirect indirect_;
     Pipeline solid_, transparent_, sky_, resolve_;
+    Pipeline shadowSolid_, shadowAlpha_;
+    std::unique_ptr<RayScene> rays_;
+    bool tracing_{};
     int passes_{};
 
   public:

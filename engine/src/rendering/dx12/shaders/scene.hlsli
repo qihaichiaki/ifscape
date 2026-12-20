@@ -20,6 +20,7 @@ struct SceneData {
     float4 night;
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved
+    float4 traceSettings; // shadow softness, scene distance, ambient radius, ray count
     float4 planes[6];
 };
 
@@ -44,6 +45,7 @@ struct DrawData {
     uint4 flags;         // occlusion map, surface bits, skin offset, placement SRV
     uint4 range;         // placements, first visible slot, vertex count, surface ID
     uint4 morph;         // float offsets for position, normal, tangent and stride
+    uint4 trace;         // BLAS address low/high, instance offset, dynamic vertex base
 };
 
 struct SceneLight {

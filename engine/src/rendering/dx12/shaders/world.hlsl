@@ -2,6 +2,9 @@
 #include "vertex.hlsli"
 #include "lighting.hlsli"
 #include "material.hlsli"
+#ifdef IFSCAPE_RAYS
+#include "rays.hlsli"
+#endif
 
 float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     DrawData item = draws[drawId];
@@ -39,12 +42,22 @@ float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     }
     direct *= frame.sunLight.rgb;
     float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
+#ifdef IFSCAPE_RAYS
+    bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
+    float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
+    if (receive && frame.sunLight.w > 0 && any(direct > 0))
+        direct *= visibility(origin, sun, frame.traceSettings.y);
+#endif
     [loop]
     for (uint k = 0; k < frame.counts.z; ++k) {
         float3 l;
         float3 energy = localRadiance(lights[k], i.world, l);
         if (dot(n, l) > 0 && any(energy > 0)) {
             energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
+#ifdef IFSCAPE_RAYS
+            if (receive && lights[k].volume.x > 0 && any(energy > 0))
+                energy *= visibility(origin, l, distance(origin, lights[k].origin.xyz));
+#endif
             direct += lighting(n, v, l, diffuse, f0, rough) * energy;
         }
     }

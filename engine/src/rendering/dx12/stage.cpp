@@ -2,9 +2,12 @@
 #include "pipeline.hpp"
 #include "MeshVS.dxil.hpp"
 #include "MeshPS.dxil.hpp"
+#include "RayMeshPS.dxil.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "SkyPS.dxil.hpp"
 #include "ResolvePS.dxil.hpp"
+#include <algorithm>
+#include <stdexcept>
 
 namespace ifscape::render::dx12 {
 Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), z(d) {
@@ -46,6 +49,20 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     auto& b = *buffers_;
     const auto cmd = d_.cmd.Get();
     scene.gather(c, viewport);
+    tracing_ = scene.opaque && ((scene.state.sunLight.w > 0 && c.world.environment.intensity > 0) ||
+                                std::any_of(scene.lights.begin(), scene.lights.end(),
+                                            [](const SceneLight& light) { return light.volume.x > 0; }));
+    if (tracing_) {
+        if (!d_.rays)
+            throw std::runtime_error("D3D12 shadows require DXR Tier 1.1");
+        if (!rays_) {
+            const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_RayMeshPS);
+            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            shadowAlpha_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d_);
+            rays_ = std::make_unique<RayScene>(d_);
+        }
+        tracing_ = rays_->plan(scene);
+    }
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -55,6 +72,11 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     d_.mark("gather");
     indirect_.build(scene, frame, draws);
     d_.mark("visibility");
+    if (tracing_) {
+        const auto tlas = rays_->build(scene, frame, draws, bones, morphs);
+        cmd->SetGraphicsRootShaderResourceView(8, tlas);
+        d_.mark("rayScene");
+    }
     const auto hdr = b.rtv.cpu(0);
     const auto z = depth();
     d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -69,7 +91,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
     if (scene.opaque) {
-        cmd->SetPipelineState(solid_.Get());
+        cmd->SetPipelineState(tracing_ ? shadowSolid_.Get() : solid_.Get());
         indirect_.execute(0, scene.opaque);
         ++passes_;
     }
@@ -78,7 +100,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->DrawInstanced(3, 1, 0, 0);
     d_.mark("sky");
     if (scene.opaque < scene.draws.size()) {
-        cmd->SetPipelineState(transparent_.Get());
+        cmd->SetPipelineState(tracing_ ? shadowAlpha_.Get() : transparent_.Get());
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         ++passes_;
     }
@@ -95,6 +117,8 @@ Json Stage::stats() const {
     auto result = scene.stats();
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
+    if (tracing_)
+        result["dxr"] = rays_->stats();
     if (buffers_)
         result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12;
     return result;
