@@ -126,6 +126,33 @@ class PrefabInstances(unittest.TestCase):
                 self.assertEqual(delta["world"][CHILD], current["world"][CHILD])
         self.assertEqual(self.scene.read_bytes(), self.raw)
 
+    def test_sparse_edits_never_modify_an_immutable_owner_even_on_rejection(self):
+        doc = self.s.doc
+        east, west = doc.rows[ROOT_ID], doc.rows["west"]
+        doc.edit({"path": INTENSITY, "value": 34}, "ui")
+        draft = doc.rows[ROOT_ID]
+        self.assertIsNot(draft, east)
+        self.assertIs(doc.rows["west"], west)
+        self.assertEqual(east["children"], {"panel": None})
+        self.assertEqual(draft["children"]["beam"]["children"]["lamp~1"]["light"]["intensity"], 34)
+        saved = doc.preview()
+        self.save()
+        self.assertEqual(saved[doc.scene], self.scene.read_bytes())
+        with self.assertRaises(Problem):
+            doc.materialize({INTENSITY: 55, "/entities/west/scale": [0, 1, 1]})
+        self.assertEqual(doc.preview(), saved)
+        self.assertIs(doc.rows[ROOT_ID], draft)
+        self.assertNotIn("scale", west)
+        doc.edit({"path": "/entities/west/position", "value": [-1, 2, 3]}, "ui")
+        self.assertIsNot(doc.rows["west"], west)
+        self.assertEqual(west["position"], [-2, 0, 0])
+        self.assertEqual(draft["children"]["beam"]["children"]["lamp~1"]["light"]["intensity"], 34)
+        doc.travel(True)
+        self.assertEqual(doc.preview(), saved)
+        doc.travel(True)
+        self.assertEqual(doc.preview()[doc.scene], self.raw)
+        self.assertEqual(self.scene.read_bytes(), saved[doc.scene])
+
     def test_edit_patch_equals_full_packet_and_follows_moving_parents(self):
         doc = self.s.doc.packet()
         for path, value, local, world in (
