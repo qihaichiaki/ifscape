@@ -146,6 +146,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
     )
     yield Check(
+        "prefetch",
+        "tests/regression/prefetch.py",
+        "windows+art",
+        ("--work", work / "prefetch", "--reports", reports / "prefetch", *parallel),
+    )
+    yield Check(
         "horizon",
         "tests/visual/horizon.py",
         "windows+art",

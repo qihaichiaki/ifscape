@@ -4,12 +4,14 @@
 #include "cell_library.hpp"
 
 namespace ifscape {
+struct Graphics;
 class CellStream {
   public:
     CellStream(const Json& spec, const Paths& paths, const World& world);
     bool update(Context& ctx);
     bool requestedTrim() const { return pendingTrim_; }
     void trimmed(uint64_t files, uint64_t bytes);
+    void prefetch(Graphics& renderer);
     bool overrideSources(Context& ctx, std::vector<Vec3> points, const std::vector<std::string>& pins);
     Json state() const;
     void inspect(Json& report) const;
@@ -25,6 +27,7 @@ class CellStream {
     uint64_t frame_{}, activations_{}, departures_{};
     bool pendingTrim_{};
     uint64_t trims_{}, discardedFiles_{}, discardedBytes_{};
+    uint64_t planned_{};
     std::optional<size_t> owner(std::string_view id) const;
     bool change(Context& ctx, std::vector<Vec3> points, Set pins);
     void transfer(World& world, const Set& arriving, const Set& departing);

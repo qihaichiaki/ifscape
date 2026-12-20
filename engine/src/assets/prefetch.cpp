@@ -1,0 +1,147 @@
+#include "prefetch.hpp"
+#ifndef __EMSCRIPTEN__
+#include <stb_image.h>
+#include <algorithm>
+#include <stdexcept>
+
+namespace ifscape {
+MediaPrefetch::MediaPrefetch(Paths paths) : paths_(std::move(paths)), worker_([this] { process(); }) {
+}
+MediaPrefetch::~MediaPrefetch() {
+    {
+        std::lock_guard lock(mutex_);
+        done_ = true;
+    }
+    signal_.notify_one();
+    worker_.join();
+}
+void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
+    std::map<std::string, Job> next;
+    std::unique_lock lock(mutex_);
+    queue_.clear();
+    budget_ = budget;
+    resident_ = 0;
+    for (const auto& name : names) {
+        auto [slot, fresh] = next.try_emplace(name);
+        if (!fresh)
+            continue;
+        auto& job = slot->second;
+        auto prior = jobs_.find(name);
+        if (prior != jobs_.end() && prior->second.state != State::Skipped &&
+            prior->second.payload.bytes() <= budget_ - resident_) {
+            job = std::move(prior->second);
+            resident_ += job.payload.bytes();
+        } else
+            job.ticket = ++ticket_;
+        if (job.state == State::Queued)
+            queue_.push_back(name);
+    }
+    next.swap(jobs_);
+    lock.unlock();
+    signal_.notify_one();
+}
+Bytes MediaPrefetch::take(const std::string& name, ImagePixels* image) {
+    std::unique_lock lock(mutex_);
+    auto found = jobs_.find(name);
+    if (found == jobs_.end())
+        return {};
+    auto job = std::move(found->second);
+    jobs_.erase(found);
+    if (job.state != State::Ready) {
+        ++misses_;
+        return {};
+    }
+    ++hits_;
+    resident_ -= job.payload.bytes();
+    if (image && job.payload.image.rgba) {
+        ++pixelsUsed_;
+        *image = std::move(job.payload.image);
+    }
+    lock.unlock();
+    return std::move(job.payload.data);
+}
+
+MediaPrefetch::Payload MediaPrefetch::read(const std::string& name, size_t limit) const {
+    Payload result;
+    const auto file = paths_.resolve(name);
+    if (fs::file_size(file) > std::min(limit, maxAssetBytes))
+        return result;
+    result.data = readBytes(file, limit);
+    auto ext = assetExtension(name);
+    if (ext != ".png" && ext != ".jpg" && ext != ".jpeg")
+        return result;
+    int w{}, h{}, channels{};
+    auto size = static_cast<int>(result.data.size());
+    if (!stbi_info_from_memory(result.data.data(), size, &w, &h, &channels) || w <= 0 || h <= 0 ||
+        uint64_t(w) * h * 4 > limit - result.data.size())
+        return result;
+    // Only decode when both representations fit the retained payload budget.
+    // Metadata and the decoder's internal temporary working space are extra.
+    auto* data = stbi_load_from_memory(result.data.data(), size, &w, &h, &channels, 4);
+    if (data)
+        result.image = {{data, stbi_image_free}, w, h};
+    return result;
+}
+
+void MediaPrefetch::process() {
+    std::unique_lock lock(mutex_);
+    for (;;) {
+        signal_.wait(lock, [&] { return done_ || !queue_.empty(); });
+        if (done_)
+            return;
+        auto name = std::move(queue_.front());
+        queue_.pop_front();
+        auto found = jobs_.find(name);
+        if (found == jobs_.end() || found->second.state != State::Queued)
+            continue;
+        const auto ticket = found->second.ticket;
+        const size_t left = budget_ - resident_;
+        found->second.state = State::Reading;
+        lock.unlock();
+        Payload value;
+        bool failed = false;
+        try {
+            value = read(name, left);
+        } catch (const std::exception&) {
+            failed = true;
+        }
+        lock.lock();
+        ++reads_;
+        auto current = jobs_.find(name);
+        if (current == jobs_.end() || current->second.ticket != ticket) {
+            ++stale_;
+            continue;
+        }
+        auto& job = current->second;
+        if (failed || value.data.empty() || value.bytes() > budget_ - resident_) {
+            job.state = State::Skipped;
+            if (failed)
+                ++failed_;
+            else
+                ++skipped_;
+        } else {
+            resident_ += value.bytes();
+            peak_ = std::max(peak_, resident_);
+            if (value.image.rgba)
+                ++decoded_;
+            job.payload = std::move(value);
+            job.state = State::Ready;
+        }
+    }
+}
+Json MediaPrefetch::stats() const {
+    std::lock_guard lock(mutex_);
+    size_t ready = 0, pending = 0;
+    for (const auto& [name, job] : jobs_) {
+        if (job.state == State::Ready)
+            ++ready;
+        else if (job.state == State::Queued || job.state == State::Reading)
+            ++pending;
+    }
+    return {{"budgetBytes", budget_}, {"bytes", resident_},     {"peakBytes", peak_},  {"ready", ready},
+            {"pending", pending},     {"reads", reads_},        {"hits", hits_},       {"misses", misses_},
+            {"failed", failed_},      {"overBudget", skipped_}, {"decoded", decoded_}, {"pixelsUsed", pixelsUsed_},
+            {"stale", stale_}};
+}
+} // namespace ifscape
+#endif

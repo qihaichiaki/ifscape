@@ -28,6 +28,17 @@ struct Paths {
     fs::path resolve(std::string_view relative,bool exact=false) const;
 };
 
+struct ImagePixels {
+    std::shared_ptr<uint8_t> rgba;
+    int width{}, height{};
+    size_t bytes() const { return rgba ? size_t(width) * height * 4 : 0; }
+};
+struct MediaHint {
+    std::string path;
+    bool repeat{};
+};
+class MediaPrefetch;
+
 class Assets {
 public:
   // Distinct logical paths stay visible to reload and audit. An identity
@@ -41,7 +52,10 @@ public:
     Assets(const Assets&) = delete;
     Assets& operator=(const Assets&) = delete;
     const Bytes& bytes(const std::string& name, size_t byteLimit = maxAssetBytes);
-    Source source(const std::string& name, size_t byteLimit = maxAssetBytes);
+    Source source(const std::string& name, size_t byteLimit = maxAssetBytes, ImagePixels* pixels = nullptr);
+    Bytes transient(const std::string& name, size_t byteLimit);
+    void prepareMedia(const std::vector<std::string>& files, size_t bytes);
+    bool cached(const std::string& name) const { return cache_.contains(name); }
     std::string text(const std::string& name);
     Json json(const std::string& name);
     // Sidecar names and embedded texture keys, kept for as long as the
@@ -76,6 +90,10 @@ public:
     static uint64_t liveFiles();
 private:
     Paths paths_;
+#ifndef __EMSCRIPTEN__
+    std::unique_ptr<MediaPrefetch> prefetch_;
+#endif
+    Bytes read(const std::string& name, size_t byteLimit, ImagePixels* pixels);
     struct Order {
         bool operator()(const Bytes& a, const Bytes& b) const;
     };

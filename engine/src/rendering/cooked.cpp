@@ -64,7 +64,7 @@ void upload(Texture& texture, const Bytes& encoded, const std::vector<Level>& le
 }
 } // namespace
 
-const Texture* Textures::cooked(const std::string& name) {
+const std::string* Textures::encoded(const std::string& name) {
     if (!device().compute || !name.starts_with("assets/"))
         return nullptr;
     if (!cooked_) {
@@ -99,6 +99,24 @@ const Texture* Textures::cooked(const std::string& name) {
     const auto& id = found->second;
     if (store.fallback.contains(id) || store.failed.contains(id))
         return nullptr;
+    return &id;
+}
+std::string Textures::warmPath(const MediaHint& hint) {
+    if (hint.repeat) {
+        if (const auto* key = encoded(hint.path)) {
+            if (cooked_->uploads.contains(*key))
+                return {};
+            return std::string(folder) + *key + ".dds";
+        }
+    }
+    return hint.path;
+}
+const Texture* Textures::cooked(const std::string& name) {
+    const auto* encodedId = encoded(name);
+    if (!encodedId)
+        return nullptr;
+    const auto& id = *encodedId;
+    auto& store = *cooked_;
     const auto key = std::make_pair(name, true);
     if (auto prior = store.uploads.find(id); prior != store.uploads.end()) {
         aliases_.emplace(key, prior->second);
@@ -109,8 +127,7 @@ const Texture* Textures::cooked(const std::string& name) {
     // Validate before allocating a GPU object. Discard the encoded copy
     // immediately after upload; the source remains available for fallback.
     try {
-        const auto file = assets_.paths().resolve(std::string(folder) + id + ".dds");
-        const auto data = readBytes(file, 96 * 1024 * 1024);
+        const auto data = assets_.transient(std::string(folder) + id + ".dds", 96 * 1024 * 1024);
         const auto levels = layout(data);
         Texture texture;
         upload(texture, data, levels);
@@ -140,6 +157,9 @@ void Textures::describeCooked(Json& result) const {
         result["cookedTextures"]["error"] = s.error;
 }
 #else
+std::string Textures::warmPath(const MediaHint& hint) {
+    return hint.path;
+}
 const Texture* Textures::cooked(const std::string&) {
     return nullptr;
 }

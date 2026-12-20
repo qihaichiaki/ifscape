@@ -1,4 +1,6 @@
 #include "cell_library.hpp"
+#include "media.hpp"
+#include "prefabs.hpp"
 #include <chrono>
 #include <stdexcept>
 
@@ -32,6 +34,16 @@ std::shared_ptr<const CellLibrary::Blueprint> CellLibrary::load(const std::strin
         if (document.contains("partition"))
             throw std::invalid_argument("nested partitions are not allowed");
         result->world = World::fromJson(document, read);
+#ifndef __EMSCRIPTEN__
+        std::set<std::pair<std::string, bool>> seen;
+        mediaIn(result->world, [&](const std::string& path, bool repeat) {
+            if (!assetPath(path) || !seen.emplace(path, repeat).second)
+                return;
+            const auto ext = assetExtension(path);
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".glb" || ext == ".gltf" || ext == ".ibl")
+                result->hints.push_back({path, repeat});
+        });
+#endif
     } catch (...) {
         // A broken file in the outer ring must never cancel an unrelated
         // transfer. Surface its error only when its cell becomes active.
@@ -59,6 +71,7 @@ void CellLibrary::request(const std::vector<std::string>& ordered) {
     }
     next.swap(files_);
 #ifndef __EMSCRIPTEN__
+    ++revision_;
     lock.unlock();
     signal_.notify_all();
 #endif
@@ -91,6 +104,21 @@ const World& CellLibrary::acquire(const std::string& file) {
     return slot->world;
 }
 #ifndef __EMSCRIPTEN__
+bool CellLibrary::hints(uint64_t& revision, const std::vector<std::string>& order,
+                        std::vector<MediaHint>& output) const {
+    std::lock_guard lock(mutex_);
+    if (revision_ == revision)
+        return false;
+    for (const auto& name : order) {
+        auto it = files_.find(name);
+        if (it == files_.end() || !it->second || it->second->error)
+            continue;
+        const auto& hints = it->second->hints;
+        output.insert(output.end(), hints.begin(), hints.end());
+    }
+    revision = revision_;
+    return true;
+}
 void CellLibrary::process() {
     std::unique_lock lock(mutex_);
     for (;;) {
@@ -103,8 +131,10 @@ void CellLibrary::process() {
         auto result = load(loading_);
         lock.lock();
         ++reads_;
-        if (auto found = files_.find(loading_); found != files_.end())
+        if (auto found = files_.find(loading_); found != files_.end()) {
             found->second = std::move(result);
+            ++revision_;
+        }
         loading_.clear();
         signal_.notify_all();
     }

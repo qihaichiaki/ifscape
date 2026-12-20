@@ -21,12 +21,16 @@ class CellLibrary {
     void request(const std::vector<std::string>& ordered);
     const World& acquire(const std::string& file);
     Json stats() const;
+#ifndef __EMSCRIPTEN__
+    bool hints(uint64_t& revision, const std::vector<std::string>& order, std::vector<MediaHint>& output) const;
+#endif
 
   private:
     struct Blueprint {
         World world;
         std::map<std::string, size_t> documents;
         std::exception_ptr error;
+        std::vector<MediaHint> hints;
     };
     Paths paths_;
     std::map<std::string, std::shared_ptr<const Blueprint>> files_;
@@ -39,6 +43,7 @@ class CellLibrary {
     std::deque<std::string> queue_;
     std::string loading_;
     bool stopping_{};
+    uint64_t revision_{1};
     std::thread worker_;
     void process();
 #endif

@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "prefetch.hpp"
 #ifdef IFSCAPE_DEV
 #include "core/hash.hpp"
 #endif
@@ -94,6 +95,9 @@ fs::path Paths::resolve(std::string_view relative,[[maybe_unused]] bool exact) c
 Assets::Assets(Paths paths) : paths_(std::move(paths)) {}
 Assets::~Assets() { clear(); }
 void Assets::clear() {
+#ifndef __EMSCRIPTEN__
+    prefetch_.reset();
+#endif
     totalBytes -= resident_;
     totalFiles -= cache_.size();
     cache_.clear();
@@ -113,7 +117,39 @@ bool Assets::Order::operator()(const Bytes& a, const Bytes& b) const {
         return a.size() < b.size();
     return !a.empty() && std::memcmp(a.data(), b.data(), a.size()) < 0;
 }
-Assets::Source Assets::source(const std::string& name, size_t byteLimit) {
+void Assets::prepareMedia(const std::vector<std::string>& files, size_t bytes) {
+#ifndef __EMSCRIPTEN__
+    if (!bytes) {
+        prefetch_.reset();
+        return;
+    }
+    if (!prefetch_)
+        prefetch_ = std::make_unique<MediaPrefetch>(paths_);
+    prefetch_->plan(files, bytes);
+#else
+    (void)files;
+    (void)bytes;
+#endif
+}
+Bytes Assets::read(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
+#ifndef __EMSCRIPTEN__
+    if (prefetch_ && !tracking_) {
+        auto result = prefetch_->take(name, pixels);
+        if (!result.empty()) {
+            if (result.size() > byteLimit)
+                throw std::runtime_error("invalid asset size: " + name);
+            return result;
+        }
+    }
+#else
+    (void)pixels;
+#endif
+    return readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
+}
+Bytes Assets::transient(const std::string& name, size_t byteLimit) {
+    return read(name, byteLimit, nullptr);
+}
+Assets::Source Assets::source(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
     if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
     if (found != cache_.end()) {
@@ -123,7 +159,7 @@ Assets::Source Assets::source(const std::string& name, size_t byteLimit) {
         ++hits_;
         return {data, record.identity};
     }
-    auto data = readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
+    auto data = read(name, byteLimit, pixels);
     auto [entry, created] = pool_.try_emplace(std::move(data), Content{++serial_, 0});
     try {
         cache_.emplace(name, entry);
@@ -196,8 +232,13 @@ Json Assets::stats(const Assets* data) const {
             files[name]=bytes.size();
         }
     }
-    return {{"count", files.size()},     {"bytes", size},  {"hits", hits},
-            {"residentBytes", resident}, {"blobs", blobs}, {"files", std::move(files)}};
+    Json result = {{"count", files.size()},     {"bytes", size},  {"hits", hits},
+                   {"residentBytes", resident}, {"blobs", blobs}, {"files", std::move(files)}};
+#ifndef __EMSCRIPTEN__
+    if (prefetch_)
+        result["prefetch"] = prefetch_->stats();
+#endif
+    return result;
 }
 bool Assets::unchanged(Json& report) const {
     // Use the actual bytes, including shader sources, font metrics and files
