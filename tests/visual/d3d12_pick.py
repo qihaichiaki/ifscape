@@ -46,6 +46,18 @@ def prepare(folder):
             ),
             dict(id="hud", position=[300, 200, 0], sprite=dict(size=[40, 30], color="#ff99ee", layer=4)),
             dict(id="badge", position=[300, 200, 0], sprite=dict(texture="assets/badge.png", size=[40, 30], layer=5)),
+            dict(
+                id="holder",
+                position=[20, 0, 0],
+                mesh=dict(model="assets/actor.glb", animation="Idle_Loop", time=0.46),
+            ),
+            dict(
+                id="grip",
+                parent="holder",
+                parentNode="hand_r",
+                scale=[0.25, 0.25, 0.25],
+                mesh=dict(model="@cube", color="#ff00ff", unlit=True),
+            ),
         ]
     )
     badge = Image.new("RGBA", (2, 1))
@@ -54,6 +66,37 @@ def prepare(folder):
     shutil.copyfile(ROOT / "templates/locomotion/assets/models/actor.glb", folder / "assets/actor.glb")
     write_json(folder / game["scene"], scene)
     return game
+
+
+def rollback(player):
+    """A hidden, animated owner still drives the visible prop during a gesture."""
+    baseline = player.session("hold")
+    query = dict(
+        hidden=["holder", "hud", "badge"],
+        camera3d=dict(eye=[20, 1, 5], target=[20, 1, 0], ortho=True, height=4),
+    )
+    image = player.session("observe", query=query)["image"]
+    rgb = np.asarray(Image.open(BytesIO(base64.b64decode(image.split(",")[1]))).convert("RGB"))
+    y, x = np.nonzero((rgb[:, :, 0] > 200) & (rgb[:, :, 2] > 200) & (rgb[:, :, 1] < 100))
+    require(len(x) > 10, "Could not locate animated prop")
+    point = [int(np.mean(x)), int(np.mean(y))]
+    offset = 0.75
+    after = [point[0] + offset * rgb.shape[0] / 4, point[1]]
+    move = dict(id="holder", position=[20 + offset, 0, 0])
+    for pixel, patch in ((point, {}), (after, {"preview": move}), (point, {})):
+        hit = player.session("observe", query={**query, "point": pixel, **patch})
+        require(hit["pick"]["id"] == "grip", hit)
+    edits = [move, dict(id="grip", rotation=[20, 70, 0], scale=[1, 1, 1])]
+    for broken in (
+        dict(hidden=["gates", "gates", "curtain", 7]),
+        dict(hidden=["gates", "curtain"], point=point, rect=[-1, 1, 1, 1]),
+    ):
+        reply = player.session("observe", query={**query, "previews": edits, **broken})
+        require(not reply["ok"], "Malformed observer request accepted")
+        held = player.session("hold")
+        require(held["final"]["entities"] == baseline["final"]["entities"], "Preview changed gameplay entities")
+        require(held["session"] == baseline["session"], "Preview changed gameplay time")
+        require(player.session("observe", query=query)["image"] == image, "Stale attachment or visibility")
 
 
 def check(player, reports):
@@ -126,6 +169,7 @@ def check(player, reports):
         require(item["id"] == "skin" and item["surface"]["usedModel"] == "assets/actor.glb", item)
         pose.append(item["surface"]["world"])
     require(not np.allclose(*pose), pose)
+    rollback(player)
     require(image() == source, "observer gestures changed the original image")
     require(player.session("hold")["session"] == original["session"], "picking advanced the player")
     require(player.request({"op": "step", "frames": 1})["ok"], "failed to advance after picking")
