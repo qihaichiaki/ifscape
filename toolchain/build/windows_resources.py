@@ -1,11 +1,11 @@
-"""Personalize the package's unsigned Lua host with Windows resource APIs."""
+"""One set of Windows resources for linked games and portable Lua players."""
 
 from __future__ import annotations
 
 import ctypes
 import struct
 
-from toolchain.projects.project import Problem, VERSION
+from toolchain.projects.project import Problem, ROOT, VERSION, parse_object
 
 LANGUAGE = 0x409  # engine/src/platform/application.rc.in
 
@@ -28,8 +28,8 @@ def _field(name, value=b"", *children, text=False):
 
 
 def version_info(project):
-    title = project.game["title"]
-    if not isinstance(title, str) or "\0" in title:
+    title = project.game.get("title")
+    if not isinstance(title, str) or not title.strip() or "\0" in title:
         raise Problem("invalid_title", "请检查 game.json 的 title。")
     values = {
         "FileDescription": title,
@@ -63,15 +63,67 @@ def icons(data):
     if reserved or kind != 1 or count == 0 or len(data) < start:
         raise error
     group, images = bytearray(data[:6]), []
+    remaining = len(data) - start
     for index in range(count):
         at = 6 + index * 16
         size, offset = struct.unpack_from("<II", data, at + 8)
-        if offset < start or size < 12 or offset + size > len(data):
+        remaining -= size
+        if offset < start or size < 12 or offset + size > len(data) or remaining < 0:
             raise error
         group.extend(data[at : at + 12])
         group.extend(struct.pack("<H", index + 1))
         images.append(data[offset : offset + size])
     return group, images
+
+
+def _record(kind, key, payload, flags, language=LANGUAGE):
+    # Win32 .res records use ordinal types and either ordinal or UTF-16 names.
+    # Both the fixed header fields and the next record begin on DWORD boundaries.
+    name = struct.pack("<HH", 0xFFFF, key) if isinstance(key, int) else _text(key)
+    name += b"\0" * (-len(name) % 4)
+    header = struct.pack("<IIHH", len(payload), 28 + len(name), 0xFFFF, kind)
+    attributes = struct.pack("<IHHII", 0, flags, language, 0, 0)
+    return header + name + attributes + payload + b"\0" * (-len(payload) % 4)
+
+
+def link_resource(project, icon):
+    """Emit the null header, icon images, GLFW group and VS_VERSION_INFO as one linker input."""
+    group, images = icons(icon)
+    records = [_record(0, 0, b"", 0, 0)]
+    records.extend(_record(3, index, data, 0x1010) for index, data in enumerate(images, 1))
+    records.append(_record(14, "GLFW_ICON", group, 0x1030))
+    records.append(_record(16, 1, version_info(project), 0x30))
+    return b"".join(records)
+
+
+def stage(project, build, versions):
+    """Bind metadata to staged inputs. A byte-identical resource must not trigger the linker."""
+    from toolchain.build import identity
+    from toolchain.build.build import check_output, replace_output
+    from toolchain.build.lua_players import ICON
+
+    resources = versions["resources"]
+    data = build / "bin/data"
+
+    def read(name):
+        path = data / name
+        if check_output(path) and path.resolve() == path:
+            content = path.read_bytes()
+            if identity.digest(content) == resources[name]:
+                return content
+        raise Problem("stale_build", f"构建期间 {name} 发生变化，请重试。")
+
+    if parse_object(read("game.json"), "game.json") != project.game:
+        raise Problem("stale_build", "构建期间 game.json 发生变化，请重试。")
+    custom = "assets/icon.ico"
+    icon = read(custom) if custom in resources else (ROOT / ICON).read_bytes()
+    payload = link_resource(project, icon)
+    target = build / "ifscape-player.res"
+    info = check_output(target)
+    if info and info.st_size == len(payload) and target.read_bytes() == payload:
+        return False
+    replace_output(target, payload)
+    return True
 
 
 def personalize(path, project, icon, default_icon):

@@ -278,6 +278,13 @@ class LuaPlayerTests(LuaPlayerFixture):
         data = windows_resources.version_info(self.game)
         self.assertIn("山风".encode("utf-16le"), data)
         self.assertIn("flight.exe".encode("utf-16le"), data)
-        for sample in (b"", b"garbage", b"\0\0\x01\0\x01\0" + b"\0" * 16):
+        # Repeating one large image in many directory entries must not multiply memory use.
+        duplicate = b"\0\0\x01\0\x02\0" + (b"\0" * 8 + b"\x0c\0\0\0\x26\0\0\0") * 2 + b"i" * 12
+        for sample in (b"", b"garbage", b"\0\0\x01\0\x01\0" + b"\0" * 16, duplicate):
             with self.assertRaisesRegex(Problem, "icon.ico"):
                 windows_resources.icons(sample)
+        for bad in (None, " ", "name\0end", "🎨" * 20000):
+            self.game.game["title"] = bad
+            with self.assertRaises(Problem) as caught:
+                windows_resources.version_info(self.game)
+            self.assertEqual(caught.exception.code, "invalid_title")

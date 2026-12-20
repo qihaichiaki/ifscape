@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 import re
-import tempfile
 import time
 
 from toolchain.build import identity
@@ -92,20 +90,6 @@ def _prepare(project, *, resources=None, files=None):
         raise Problem("texture_cook_failed", f"Windows BC7 texture planning failed: {exc}", **details) from exc
 
 
-def _replace(path, *chunks):
-    from toolchain.build.build import check_output
-
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    pending = Path(stream.name)
-    try:
-        with stream:
-            stream.writelines(chunks)
-        check_output(path)
-        locations.retry_sharing(lambda: pending.replace(path), recheck=lambda: check_output(path))
-    finally:
-        pending.unlink(missing_ok=True)
-
-
 def _cached(slot, key):
     from toolchain.build.build import check_output
 
@@ -127,11 +111,11 @@ def _cached(slot, key):
 
 
 def _write(path, payload, checksum):
-    from toolchain.build.build import check_output
+    from toolchain.build.build import check_output, replace_output
 
     if check_output(path) and sha256(path) == checksum:
         return False
-    _replace(path, payload)
+    replace_output(path, payload)
     if sha256(path) != checksum:
         raise ValueError(f"Staged BC7 output changed: {path}. Build again.")
     return True
@@ -140,7 +124,7 @@ def _write(path, payload, checksum):
 def generate(project, data, selection, jobs):
     """Use at most two encoders. Each worker only returns small receipt data."""
     from toolchain.assets import cooked
-    from toolchain.build.build import check_output
+    from toolchain.build.build import check_output, replace_output
 
     start = time.perf_counter()
     unique = {}
@@ -184,7 +168,7 @@ def generate(project, data, selection, jobs):
                 elif not isinstance(raw, bytes) or not raw.startswith(b"DDS ") or len(raw) > _MAX_DDS:
                     raise ValueError("Expected a BC7 DDS with dimensions up to 8192")
                 checksum = identity.digest(raw)
-                _replace(slot, key, bytes.fromhex(checksum), raw)
+                replace_output(slot, key, bytes.fromhex(checksum), raw)
             else:
                 raw, checksum = cached
             changed = bool(raw) and _write(data / _name(digest), raw, checksum)
