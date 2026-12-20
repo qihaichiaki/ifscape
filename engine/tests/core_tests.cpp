@@ -824,6 +824,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "audio_loops.hpp"
 #include "audio_streams.hpp"
 #include "audio_rooms.hpp"
+#include "audio_headphones.hpp"
 #include "acoustic_scenes.hpp"
 #include "prefabs.hpp"
 #include "soundbank.hpp"
@@ -900,6 +901,9 @@ void assetTests() {
         audioLoopTests(assets,folder);
         audioStreamTests(assets,folder);
         audioRoomTests(assets,folder);
+#ifdef _WIN32
+        headphoneTests(assets, folder);
+#endif
         acousticSceneTests(assets,folder);
         soundBankTests(assets,folder);
         Sound audio(assets);

@@ -244,6 +244,17 @@ Sound::Block Sound::Clip::block(size_t frame) const noexcept {
     return pages ? pages->block(frame) : Block{pcm.get(),0,frames};
 }
 
+// Caller holds the mixer lock. Peeking must never evict a music page, move
+// the streaming decoder or wait for a seek just to prime a point source.
+Sound::Block Sound::Clip::cachedStart() const noexcept {
+    if (!pages)
+        return {pcm.get(), 0, frames};
+    for (const auto& page : pages->cache)
+        if (!page.first && page.count)
+            return {page.pcm.data(), 0, page.count};
+    return {};
+}
+
 #ifdef __EMSCRIPTEN__
 // A hot edit may replace the contents without changing the name, length or
 // time stamp. Only share a browser buffer when the underlying data match.

@@ -19,6 +19,8 @@ float peak(float previous,float l,float r) {
 const char* busName(AudioBus bus) { return names[size_t(bus)]; }
 void validate(AudioMix route) {
     checkBus(route.bus);
+    if (route.direction && !(glm::length(*route.direction) <= 1.00001f))
+        throw std::invalid_argument("listener direction must be finite with length at most 1");
     if (!level(route.send) || !level(route.occlusion) || !level(route.dry))
         throw std::invalid_argument("reverb send, occlusion and dry gain must be in [0,1]");
 }
@@ -30,6 +32,7 @@ void annotate(Json& cue,AudioMix route,AudioBus fallback) {
 }
 void Route::set(AudioMix next,uint32_t frames) {
     bus=next.bus;
+    direction = next.direction;
     send.set(next.send,frames);
     occlusion.set(next.occlusion,frames);
     dry.set(next.dry,frames);
@@ -178,7 +181,7 @@ size_t Mixer::begin(size_t remaining) {
     return frames;
 }
 
-void Mixer::route(Buffer& lane,Route& voice,size_t frames) {
+void Mixer::route(Buffer& lane, Route& voice, size_t frames, const float* source) {
     // A single-pole low pass at 1100 Hz, mixed with the open path. The
     // unoccluded signal reaches the room even when the direct ray is blocked.
     for (size_t i=0;i<frames;++i) {
@@ -188,7 +191,7 @@ void Mixer::route(Buffer& lane,Route& voice,size_t frames) {
         const Vec2 direct=(dry*(1-blocked)+voice.low*(.38f*blocked))*voice.dry.value();
         lane.stereo[2*i]+=direct.x;
         lane.stereo[2*i+1]+=direct.y;
-        lane.send[i]+=(dry.x+dry.y)*.5f*voice.send.value();
+        lane.send[i] += (source ? source[i] : (dry.x + dry.y) * .5f) * voice.send.value();
         voice.advance(1);
     }
 }

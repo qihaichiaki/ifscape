@@ -665,6 +665,9 @@ struct AudioMix {
     float send = 0;      // Post-fader send to the shared room, 0..1.
     float occlusion = 0; // 0..1, softens and darkens the direct path.
     float dry = 1;       // Direct path only. The room still receives the full send.
+    // Optional point source in listener coordinates (+X right, +Y up, -Z forward).
+    // A missing direction preserves stereo. The camera helpers supply it automatically.
+    std::optional<Vec3> direction{};
     bool operator==(const AudioMix&) const = default;
 };
 
@@ -673,6 +676,10 @@ public:
     virtual ~Audio() = default;
     // Request a clip before a transition. Does not create a playing voice.
     virtual void prepare(const std::string& /*file*/) {}
+    // Enable binaural playback for positional audio. Returns the actual mode.
+    // Calling again can prime a burst of sources during a loading screen.
+    virtual bool headphones(bool /*enabled*/, unsigned /*ready*/ = 4) { return false; }
+    virtual bool headphones() const { return false; }
     virtual void bus(AudioBus, float /*gain*/, float /*rampSeconds*/ = .06f) {}
     virtual void reverb(Reverb, float /*rampSeconds*/ = .18f) {}
     // Stereo balance in [-1,1]. Attenuates the opposite channel linearly

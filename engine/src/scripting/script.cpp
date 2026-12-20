@@ -1260,6 +1260,10 @@ struct Script::Impl {
         else if (op == "stopSoundScene") sounds.stop(c,scalar(1,.18f));
         else if (op == "prepareSoundScene") sounds.prepare(c,str(1));
         else if (op == "prepareAudio") c.audio.prepare(audioFile(1));
+        else if (op == "headphones")
+            return boolean(lua_isnoneornil(L, 1)
+                               ? c.audio.headphones()
+                               : c.audio.headphones(flag(1), lua_isnoneornil(L, 2) ? 4u : unsigned(integer(2))));
         else if (op == "bus") c.audio.bus(audioBus(str(1)),scalar(2),scalar(3,.06f));
         else if (op == "reverb") c.audio.reverb(room(1),scalar(2,.18f));
         else if (op == "play") c.audio.play(audioFile(1),scalar(2,1),scalar(3,0),scalar(4,1),audioMix(5));
@@ -1324,7 +1328,7 @@ struct Script::Impl {
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
-                  "spatialLoop",   "prepareAudio",  "bus",          "reverb",       "soundOcclusion",
+                  "spatialLoop",   "prepareAudio",  "headphones",   "bus",          "reverb",       "soundOcclusion",
                   "emitter3D",     "acousticZone",  "acousticInfo",
                   "soundBank",     "cue",           "soundScene",   "soundLayer",   "stopSoundScene",
                   "prepareSoundScene", "soundInfo",
