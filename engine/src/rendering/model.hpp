@@ -49,6 +49,9 @@ struct Primitive {
     Buffer vertexBuffer, indexBuffer;
     Material material;
     int count{}, node{}, skin=-1;
+#ifdef IFSCAPE_DEV
+    std::string nodeSelector;
+#endif
     unsigned drawOrder{};
     Box box;
     struct Influence { size_t joint; Box box; };

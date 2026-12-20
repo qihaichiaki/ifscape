@@ -52,6 +52,9 @@ Session::Bindings bindings(const Context& c) {
                     result.insert({"constraint",*model,constraint.node,constraint.type});
                 for (const auto& morph:m.morphs)
                     result.insert({"morph",*model,morph.node,morph.target});
+                if (!m.nodes.empty())
+                    for (const auto& [key, visible] : m.nodes.values())
+                        result.insert({"node", *model, key, {}});
             }
         }
     }
@@ -224,6 +227,10 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
             s.scriptStarted=true;
         }
         c.world.validate();
+        if (!renderer_)
+            for (const auto& [id, entity] : c.world.entities())
+                if (entity.mesh && !entity.mesh->nodes.empty())
+                    s.sockets.validateNodes(*s.assets, *entity.mesh, entity.mesh->nodes);
 #ifndef IFSCAPE_RELEASE
         checkRegionIds(c);
 #endif
@@ -668,6 +675,33 @@ void Context::quit() { session_->quit=true; }
 Mat4 Context::socket(const std::string& id,std::string_view node) const {
     if (!session_) throw std::logic_error("socket requires an active session");
     return session_->sockets.sample(*session_->assets,world,id,node);
+}
+void Context::nodes3D(const std::string& id, NodeRules3D rules) {
+    if (!session_)
+        throw std::logic_error("nodes3D requires an active session");
+    auto& e = world.get(id);
+    if (!e.mesh || e.mesh->model.starts_with("@"))
+        throw std::invalid_argument(id + ": nodes3D requires a glTF mesh");
+    session_->sockets.validateNodes(*session_->assets, *e.mesh, rules);
+    if (e.body3d && e.body3d->shape == "mesh" && e.body3d->model.empty() && e.body3d->nodes.empty()) {
+        Entity trial = e;
+        trial.mesh->nodes = rules;
+        world.collisionMesh(trial);
+    }
+    e.mesh->nodes = std::move(rules);
+}
+bool Context::nodeVisible3D(const std::string& id, std::string_view node) const {
+    if (!session_)
+        throw std::logic_error("nodeVisible3D requires an active session");
+    const auto& e = world.get(id);
+    if (!e.mesh || e.mesh->model.starts_with("@"))
+        throw std::invalid_argument(id + ": nodeVisible3D requires a glTF mesh");
+    const auto& mesh = *e.mesh;
+    const auto& layout = session_->sockets.layout(*session_->assets, mesh.model);
+    const auto index = layout.resolve(node, mesh.model);
+    std::vector<uint8_t> mask;
+    layout.select(mesh.nodes, mask, mesh.model);
+    return mask.empty() || mask[index];
 }
 float Context::morph3D(const std::string& id,std::string_view node,std::string_view target) const {
     if (!session_) throw std::logic_error("morph3D requires an active session");

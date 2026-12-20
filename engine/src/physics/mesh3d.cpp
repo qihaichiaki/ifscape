@@ -68,8 +68,12 @@ std::shared_ptr<const CollisionMesh3D> prepare(CollisionMesh3D mesh) {
     return std::make_shared<const CollisionMesh3D>(std::move(mesh));
 }
 
-std::shared_ptr<const CollisionMesh3D> readMesh(Assets& assets, const std::string& name) {
+std::shared_ptr<const CollisionMesh3D> readMesh(Assets& assets, const std::string& name, const NodeRules3D& rules) {
     const auto data = animation::openDocument(assets, name);
+    animation::NodeLayout layout;
+    animation::loadLayout(layout, *data);
+    std::vector<uint8_t> mask;
+    layout.select(rules, mask, name);
     CollisionMesh3D mesh;
     mesh.materials.emplace_back();
     for (size_t i = 0; i < data->materials_count; ++i) {
@@ -78,7 +82,7 @@ std::shared_ptr<const CollisionMesh3D> readMesh(Assets& assets, const std::strin
     }
     for (size_t i = 0; i < data->nodes_count; ++i) {
         const auto& node = data->nodes[i];
-        if (!node.mesh || !animation::selected(*data, node))
+        if (!node.mesh || layout.parents[i] == -2 || (!mask.empty() && !mask[i]))
             continue;
         check(!node.skin && !node.has_mesh_gpu_instancing,
               "mesh collider needs baked static geometry without skin or GPU instancing");
@@ -120,19 +124,26 @@ std::shared_ptr<const CollisionMesh3D> readMesh(Assets& assets, const std::strin
 
 void World::defineCollisionMesh(std::string name, CollisionMesh3D geometry) {
     check(name.size() > 1 && name.front() == '@', "generated collision models need an @name");
-    collisionMeshes_.insert_or_assign(std::move(name), prepare(std::move(geometry)));
+    collisionMeshes_[std::move(name)].insert_or_assign(NodeRules3D::Values{}, prepare(std::move(geometry)));
 }
 const std::shared_ptr<const CollisionMesh3D>& World::collisionMesh(const Entity& e) const {
     check(e.body3d && e.body3d->shape == "mesh", "expected a mesh collider");
-    const auto& file = e.body3d->model.empty() && e.mesh ? e.mesh->model : e.body3d->model;
+    const auto& body = *e.body3d;
+    const bool inherited = body.model.empty() && e.mesh;
+    const auto& file = inherited ? e.mesh->model : body.model;
+    const auto& rules = inherited && body.nodes.empty() ? e.mesh->nodes : body.nodes;
     auto it = collisionMeshes_.find(file);
-    if (it != collisionMeshes_.end())
-        return it->second;
+    if (it != collisionMeshes_.end()) {
+        const auto found = it->second.find(rules.values());
+        if (found != it->second.end())
+            return found->second;
+    }
     try {
         check(!file.empty() && !file.starts_with("@"), "undefined collision mesh");
         auto media = media_.lock();
         check(bool(media), "file-backed collision mesh requires a mounted scene");
-        return collisionMeshes_.emplace(file, readMesh(*media, file)).first->second;
+        auto source = readMesh(*media, file, rules);
+        return collisionMeshes_[file].emplace(rules.values(), std::move(source)).first->second;
     } catch (const std::exception& error) {
         throw std::runtime_error(e.id + ": " + file + ": " + error.what());
     }

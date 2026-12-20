@@ -109,6 +109,21 @@ struct MorphWeight3D {
 namespace animation {
 struct GraphState;
 }
+// Named glTF subtrees. The closest rule wins, "*" changes the default
+// and "#N" addresses an exact node index. Entity copies share the rules.
+class NodeRules3D {
+  public:
+    using Values = std::map<std::string, bool>;
+    NodeRules3D() = default;
+    NodeRules3D(Values values);
+    NodeRules3D(std::initializer_list<Values::value_type> values);
+    bool empty() const { return !data_; }
+    const Values& values() const;
+    void validate(const std::string& model, const std::string& lodModel) const;
+
+  private:
+    std::shared_ptr<const Values> data_;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -133,6 +148,7 @@ struct Mesh {
     std::vector<MorphWeight3D> morphs;
     // Runtime-only, copy-on-write playback. Cleared by play/crossFade and independent players.
     std::shared_ptr<animation::GraphState> graph;
+    NodeRules3D nodes; // geometry only, animation and sockets retain the whole rig
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
@@ -199,6 +215,7 @@ struct Body3D {
     // Static "mesh" uses the entity's scale and the model's own dimensions.
     // Leave this empty to use mesh.model, or specify a simplified proxy.
     std::string model;
+    NodeRules3D nodes; // mesh shape only, inherits mesh.nodes when both model and nodes are empty
     Vec3 displacement(Vec3 rotation) const;
 };
 struct Entity : Transform {
@@ -312,7 +329,8 @@ private:
     friend class Physics;
     friend class Runtime;
     std::weak_ptr<class Assets> media_;
-    mutable std::map<std::string, std::shared_ptr<const CollisionMesh3D>> collisionMeshes_;
+    using MeshVariants = std::map<NodeRules3D::Values, std::shared_ptr<const CollisionMesh3D>>;
+    mutable std::map<std::string, MeshVariants> collisionMeshes_;
     std::pair<bool, bool> validatePhysics(bool mount = false) const;
     uint64_t nextInstance_ = 1;
     std::map<std::string,Entity> objects_;
@@ -563,6 +581,8 @@ public:
     // Animated glTF node in world space, sampled from the full-detail rig.
     // afterPhysics sees the same pose that will be rendered this tick.
     Mat4 socket(const std::string& entity, std::string_view node) const;
+    void nodes3D(const std::string& entity, NodeRules3D rules);
+    bool nodeVisible3D(const std::string& entity, std::string_view node) const;
     float morph3D(const std::string& entity, std::string_view node, std::string_view target) const;
     Vec2 screenToWorld(Vec2 point) const;
     Vec2 worldToScreen(Vec2 point) const;

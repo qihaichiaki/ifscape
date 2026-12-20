@@ -17,6 +17,8 @@
 
 模型细节很密时，另导出一份简化的 `assets/ridge-walk.glb`。两个文件用相同的原点、朝向和单位。在 `body3d` 内加 `"model":"assets/ridge-walk.glb"` 即可。石阶可以用连续斜坡做碰撞，小装饰、栏杆缝隙和屋檐雕花通常不需要逐面模拟。只有碰撞的实体可以省去 `mesh`。
 
+同一个场景文件里可以有多个独立网格分支。[按节点选择子树](model_nodes.md)时，未指定碰撞模型与规则的静态网格继承 `mesh.nodes`。如果碰撞面单独放在 `Walkable` 分支，则给 `body3d` 配置 `"nodes":{"*":false,"Walkable":true}`，并在 `mesh.nodes` 隐藏该分支。射线、扫掠、角色控制器和导航烘焙都读取这份碰撞几何。
+
 - 网格限静态根实体。它使用实体的 `position`、`rotation` 和 `scale`，忽略基本体的 `size`。支持镜像和非均匀缩放。各轴缩放绝对值须在 0.000001 到 100000 之间。`offset` 按世界轴平移，`localOffset` 随实体旋转，两者以米计。
 - `visible`、可见模型的 LOD、材质动画和相机剔除不改变物理形状。需要行驶的物体、门或升降台请用简单刚体。网格表面没有实体内部，传感器只感应与表面相交的形状。两个凹网格之间不做刚体碰撞。参见 [ReactPhysics3D 静态网格说明](https://reactphysics3d.com/documentation/)。
 - 文件读取 glTF 默认场景的静态节点变换，包含嵌套节点与同一模型的多次实例化。未指定默认场景时选第一个。旋转和负缩放遵循 [glTF 节点实例规则](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation)。查询检测两面，导航按朝上的绕序和允许坡度判定可走面。检查 Blender 的面朝向可以快速定位烘焙缺口。

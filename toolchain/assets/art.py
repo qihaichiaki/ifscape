@@ -44,6 +44,8 @@ def register(command):
             p.add_argument("--out", required=True, type=Path, help="new .png file inside project assets/")
         else:
             p.add_argument("file", type=Path)
+        if name == "model":
+            p.add_argument("--nodes", action="store_true", help="List active glTF branches, mesh nodes and selectors")
         if name == "ibl":
             p.add_argument("--out", required=True, type=Path, help="new .ibl file under assets/")
             p.add_argument("--size", type=int, default=128, help="cube face size, a power of two in 16..512")
@@ -64,7 +66,7 @@ def check(file: Path):
         raise Problem("bad_model", f"{file.name} failed model validation", issues=issues)
 
 
-def describe(file: Path) -> dict:
+def describe(file: Path, *, nodes=False) -> dict:
     check(file)
     model, _ = _metadata(file)
     primitives = [part for mesh in model.get("meshes", []) for part in mesh["primitives"]]
@@ -80,13 +82,23 @@ def describe(file: Path) -> dict:
     animations = model.get("animations", [])
     if not isinstance(animations, list) or not all(isinstance(x, dict) for x in animations):
         raise Problem("bad_model", "Expected an animations array.")
-    return {
-        "file": str(file), "bytes": file.stat().st_size, "sha256": sha256(file),
-        "meshes": len(model.get("meshes", [])), "primitives": len(primitives), "triangles": triangles,
-        "materials": len(model.get("materials", [])), "images": len(model.get("images", [])),
+    result = {
+        "file": str(file),
+        "bytes": file.stat().st_size,
+        "sha256": sha256(file),
+        "meshes": len(model.get("meshes", [])),
+        "primitives": len(primitives),
+        "triangles": triangles,
+        "materials": len(model.get("materials", [])),
+        "images": len(model.get("images", [])),
         "joints": [len(s["joints"]) for s in model.get("skins", [])],
         "animations": [a.get("name", str(i)) for i, a in enumerate(animations)],
     }
+    if nodes:
+        from .model_nodes import Layout
+
+        result["nodes"] = Layout(model).describe()
+    return result
 
 
 def unpack(file: Path, folder: Path, embedded: bool) -> dict:
@@ -221,7 +233,7 @@ def dispatch(args):
             raise Problem("bad_probe", str(exc)) from exc
         return {"file": str(out), **inspect_probe(out), "sha256": sha256(out)}
     if args.action == "model":
-        return describe(args.file.resolve())
+        return describe(args.file.resolve(), nodes=args.nodes)
     if args.action == "unpack":
         return unpack(args.file.resolve(), args.out.absolute(), args.embedded)
     return atlas(args.frames, args.out.absolute(), args.columns, args.fps)
