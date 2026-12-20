@@ -5,7 +5,7 @@
 namespace ifscape::render::dx12 {
 Stage::Stage(Device& d, Assets& a, Images& images)
     : d_(d), indirect_(d), temporal_(d), coverage_(d), grid_(d), post_(d), ambient_(d), reflections_(d),
-      effects_(d, images), clouds_(d), scene(d, a, images) {
+      effects_(d, images), clouds_(d), field_(d), scene(d, a, images) {
 }
 void Stage::trim(const Assets::Names& keep) {
     const auto dropped = scene.trim(keep);
@@ -23,12 +23,13 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     scene.gather(c, viewport);
     effects_.gather(c);
     reflections_.plan(scene, w, h);
-    scene.state.reflected.w = c.world.ocean.has_value();
+    const bool live = field_.plan(c, scene.state, continuous);
+    scene.state.reflected.w = c.world.ocean.has_value() || live;
     const auto& env = c.world.environment;
     const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
                          std::any_of(scene.draws.begin(), scene.draws.begin() + scene.opaque,
                                      [](const DrawData& item) { return !(item.flags.y & Unlit); });
-    tracing_ = scene.opaque && (c.world.ocean || reflections_.active() || contact ||
+    tracing_ = scene.opaque && (live || c.world.ocean || reflections_.active() || contact ||
                                 (scene.state.sunLight.w > 0 && env.intensity > 0) ||
                                 std::any_of(scene.lights.begin(), scene.lights.end(),
                                             [](const SceneLight& light) { return light.volume.x > 0; }));
@@ -55,13 +56,16 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     indirect_.build(scene, frame, draws);
     d_.mark("visibility");
     grid_.build(scene.state, frame, lights);
+    GpuAddress tlas = 0;
     if (tracing_) {
-        const auto tlas = rays_->build(scene, frame, draws, bones, morphs);
+        tlas = rays_->build(scene, frame, draws, bones, morphs);
         cmd->SetGraphicsRootShaderResourceView(8, tlas);
         d_.mark("rayScene");
     }
     const auto hdr = b.rtv.cpu(0);
     const int weather = clouds_.render(frame, viewport);
+    if (live)
+        field_.render(scene.state, {draws, bones, morphs, lights, probes, tlas});
     const auto z = b.depthTarget();
     d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
     cmd->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
@@ -170,6 +174,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
 }
 Json Stage::stats() const {
     auto result = scene.stats();
+    field_.stats(result);
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
     result["samples"] = coverage_.samples();

@@ -38,6 +38,12 @@ python ifscape.py run $p --renderer d3d12
 
 [分区](partition.md)卸载模型时，只回收该模型的底层加速结构。相邻空闲区间合并后可供下一批几何复用，空页在 GPU 完成后释放。用 `totalBuilds`、`released` 对照累计创建与回收数，用 `staticBytes`、`staticCapacity` 对照使用量与占用页总容量。可运行 `python -B tests/regression/model_stream.py --work <临时工程目录> --reports <报告目录>` 观察穿越两个分区时常驻背景的复用与回程画面。
 
+## 动态漫反射
+
+[在房间里布置光场](lighting.md#让反弹光跟着灯和门移动)后，D3D12 从世界空间发射射线，读取真实材质和灯光，更新距离矩、九项球谐光照和前一轮的反弹贡献。单独烘焙时用更多方向和固定的归约次序。连续帧采用分层的八面体方向采样，按颜色通道估计变化速度。光照剧变时减弱时序平均，连续同向变化时加快响应。反馈采样采用更严格的遮挡判断，减少串色在相邻区域内逐轮扩散。
+
+取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。当前实现没有自动重定位或级联网格，布点仍需避开实体内部。
+
 ## 间接光遮蔽
 
 同时设置 `horizonOcclusion: true` 和正数 `ambientOcclusion` 可以增强墙角、手指和道具接触面的立体感。`occlusionRadius` 以米为单位，建议从角色鞋长到两倍鞋长起调。D3D12 使用 DXR 1.1 的短射线，屏幕外的投影物也能遮蔽间接光。直射光、发光分量、无光照材质、半透明接收面和 UI 保持原值。

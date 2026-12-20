@@ -1,3 +1,4 @@
+#define IFSCAPE_TRANSPORT
 #include "objects.hlsli"
 #include "vertex.hlsli"
 #include "lighting.hlsli"
@@ -28,11 +29,14 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint3 size = frame.fieldSize.xyz;
     uint3 cell = uint3(index%size.x,index/size.x%size.y,index/(size.x*size.y));
     float3 start = frame.fieldOrigin.xyz + cell*frame.fieldSpacing.xyz;
+    // Adjacent probes visit different strata on a live update. Offline
+    // baking integrates the full direction table at the frozen tick.
+    uint pattern = (phase + (index * 2654435761u >> 24)) & phases;
     float3 sh[9] = (float3[9])0;
     float2 moments = 0;
     [loop]
     for (uint tap=0; tap<uint(frame.fieldMix.z); ++tap) {
-        Tap term = taps[256*tap+lane];
+        Tap term = taps[256*(pattern+tap)+lane];
         float4 sample;
         [branch]
         if (frame.counts.w)
@@ -47,8 +51,18 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
         sh[8] += sample.rgb * term.third.x;
     }
+    uint address = base+MomentOffset+4*lane;
+    if (memory>0) {
+        ByteAddressBuffer history = ResourceDescriptorHeap[frame.fieldSize.w];
+        uint pair = history.Load(address);
+        float2 old = float2(pair&65535u,pair>>16)/65535.0;
+        // Trust a newly arrived blocker immediately. Reveal lighting
+        // more gradually when it moves away from the probe.
+        float nearer = smoothstep(.035,.15,old.x-moments.x);
+        moments = lerp(moments,old,min(memory,.74)*(1-nearer));
+    }
     uint2 packed = uint2(round(65535*saturate(moments)));
-    result.Store(base+MomentOffset+4*lane,packed.x|(packed.y<<16));
+    result.Store(address,packed.x|(packed.y<<16));
     [unroll]
     for (uint j=0;j<9;++j) partial[j][lane] = sh[j];
     // A fixed reduction tree keeps the encoded file independent of
@@ -62,5 +76,27 @@ void TransportCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 9) result.Store4(base+16*lane,asuint(float4(partial[lane][0],0)));
+    if (lane < 9) {
+        float3 value = partial[lane][0];
+        float3 rate = 0;
+        if (memory>0) {
+            ByteAddressBuffer history = ResourceDescriptorHeap[frame.fieldSize.w];
+            float3 average = asfloat(history.Load3(base));
+            float3 change = partial[0][0]-average;
+            // A dim blue bounce should react when the blue doorway
+            // closes, even if a stronger red emitter has not changed.
+            rate = change/(.001+max(partial[0][0],average));
+            float3 keep = memory*(1-.98*smoothstep(.14,.42,abs(rate)));
+            // The feedback solver carries a fraction of the old light
+            // even without temporal filtering. When two successive
+            // estimates agree on the direction of change, relax faster.
+            float3 prior = asfloat(uint3(history.Load(base+12),history.Load(base+28),history.Load(base+44)));
+            float3 trend = smoothstep(.002,.025,rate*prior);
+            keep *= 1-trend;
+            value = lerp(value,asfloat(history.Load3(base+16*lane)),keep);
+            value *= 1 + trend*clamp(change/(.001+partial[0][0])*.65,-.6,.28);
+        }
+        // Live probes keep their three normalized slopes in SH padding.
+        result.Store4(base+16*lane,asuint(float4(value,lane<3 ? rate[min(2,lane)] : 0)));
+    }
 }

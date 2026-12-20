@@ -23,7 +23,7 @@ class Transport {
     static std::vector<Tap> quadrature(uint count, uint phase = 0);
     static void configure(SceneData&, const FieldGrid&, float bias);
     void project(const SceneData&, const TransportBindings&, const FieldBuffer&, GpuAddress table,
-                 State from = D3D12_RESOURCE_STATE_COMMON);
+                 State from = D3D12_RESOURCE_STATE_COMMON, uint phase = 0, uint phases = 1, float memory = 0);
 
   private:
     Device& d_;

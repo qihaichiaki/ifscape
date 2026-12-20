@@ -191,7 +191,7 @@ def all_checks(work, reports, jobs, base):
         "irradiance",
         "tests/visual/irradiance.py",
         "windows+art",
-        ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
+        ("--work", work / "irradiance", "--reports", reports / "irradiance", "--renderer", "d3d12", *parallel),
     )
     yield Check(
         "clouds",
@@ -636,6 +636,11 @@ AREAS = {
     "engine/src/rendering/shadow_cache": "point_shadows shadow_refresh",
     "engine/shaders/project.glsl": "point_shadows spotlights",
     "engine/src/rendering/bake_field.cpp": "irradiance",
+    "tests/visual/live_field.py": "irradiance",
+    "engine/src/rendering/dx12/live_field": "irradiance",
+    "engine/src/rendering/dx12/transport": "irradiance",
+    "engine/src/rendering/dx12/shaders/transport": "irradiance",
+    "engine/src/rendering/dx12/shaders/field.hlsli": "irradiance",
     "engine/shaders/irradiance.glsl": "irradiance",
     "toolchain/assets/irradiance": "irradiance cli.irradiance studio_indirect",
     "toolchain/assets/capture.py": "irradiance cli.irradiance probes",

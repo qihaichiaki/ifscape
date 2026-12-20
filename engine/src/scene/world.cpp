@@ -79,6 +79,36 @@ void decode(const Json& value,std::optional<Vec3>& v) {
     else decode(value,v.emplace());
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+void decode(const Json& value, std::optional<DiffuseGI>& field) {
+    if (value.is_null() || value == false) {
+        field.reset();
+        return;
+    }
+    require(value.is_object(), "expected a diffuseGI grid or false");
+    DiffuseGI volume;
+    decode(value.at("at"), volume.first);
+    decode(value.at("spacing"), volume.spacing);
+    const auto& grid = value.at("grid");
+    require(grid.is_array() && grid.size() == 3, "expected three diffuseGI dimensions");
+    for (int i = 0; i < 3; ++i) {
+        int count{};
+        decode(grid.at(i), count);
+        require(count > 0 && count <= 128, "expected diffuseGI dimensions in 1..128");
+        volume.grid[i] = uint32_t(count);
+    }
+    if (value.contains("response"))
+        decode(value.at("response"), volume.response);
+    volume.samples();
+    field = volume;
+}
+Json encode(const std::optional<DiffuseGI>& field) {
+    if (!field)
+        return false;
+    return {{"at", encode(field->first)},
+            {"grid", field->grid},
+            {"spacing", encode(field->spacing)},
+            {"response", field->response}};
+}
 template<class T> void decode(const Json& value,std::vector<T>& layers)
     requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D> || std::is_same_v<T,MorphWeight3D>) {
     if constexpr (std::is_same_v<T,MorphWeight3D>) require(value.is_array(),"expected an array of morph overrides");
@@ -260,6 +290,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("irradianceIntensity", v.irradianceIntensity);
         a("irradianceBlend", v.irradianceBlend);
         a("irradianceBias", v.irradianceBias);
+        if (std::is_same_v<Archive, Reader> || v.diffuseGI)
+            a("diffuseGI", v.diffuseGI);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -375,6 +407,18 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+size_t DiffuseGI::samples() const {
+    size_t count = 1;
+    for (int i = 0; i < 3; ++i) {
+        require(grid[i] > 0 && grid[i] <= 128 && std::abs(first[i]) <= 1.e5f && spacing[i] >= .025f &&
+                    spacing[i] <= 100.f,
+                "invalid irradiance grid, origin or spacing");
+        count *= grid[i];
+    }
+    require(count <= limit, "irradiance volume exceeds 8192 samples");
+    require(response >= 0 && response <= 2, "expected diffuseGI response in 0..2 seconds");
+    return count;
 }
 Vec3 Body3D::displacement(Vec3 rotation) const {
     return localOffset==Vec3(0)?offset:offset+glm::quat(glm::radians(rotation))*localOffset;
@@ -644,6 +688,8 @@ void validateComponent(const Probe3D& p) {
             glm::all(glm::greaterThan(p.size,Vec3(0))),"invalid probe box, priority, fade or intensity");
 }
 void validateComponent(const Environment& environment) {
+    if (environment.diffuseGI)
+        environment.diffuseGI->samples();
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;

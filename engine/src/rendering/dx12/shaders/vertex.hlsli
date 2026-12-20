@@ -6,6 +6,11 @@ StructuredBuffer<MotionData> prior : register(t7);
 #endif
 cbuffer Args : register(b1) {
     uint drawId;
+#ifdef IFSCAPE_TRANSPORT
+    uint phase;
+    uint phases;
+    float memory;
+#endif
 };
 
 struct MeshVertex {

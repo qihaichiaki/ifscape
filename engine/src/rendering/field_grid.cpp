@@ -10,16 +10,7 @@ static_assert(sizeof(FieldGrid) == 48 && sizeof(FieldSample) == 1168 && std::end
 size_t FieldGrid::validate() const {
     if (magic != FieldGrid{}.magic || resolution != 16)
         throw std::invalid_argument("unsupported .irradiance format");
-    size_t probes = 1;
-    for (int i = 0; i < 3; ++i) {
-        if (!counts[i] || counts[i] > 128 || !(std::abs(origin[i]) <= 1.e5f) ||
-            !(spacing[i] >= .025f && spacing[i] <= 100.f))
-            throw std::invalid_argument("invalid irradiance grid, origin or spacing");
-        probes *= counts[i];
-    }
-    if (probes > limit)
-        throw std::invalid_argument("irradiance volume exceeds 8192 samples");
-    return probes;
+    return DiffuseGI{origin, counts, spacing}.samples();
 }
 Vec3 FieldGrid::point(size_t index) const {
     return origin + spacing * Vec3(float(index % counts[0]), float(index / counts[0] % counts[1]),

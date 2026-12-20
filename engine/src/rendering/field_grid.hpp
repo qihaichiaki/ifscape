@@ -10,7 +10,7 @@ struct FieldGrid {
     std::array<uint32_t, 3> counts{};
     Vec3 origin{}, spacing{};
     uint32_t resolution = 16;
-    static constexpr uint32_t limit = 8192;
+    static constexpr uint32_t limit = DiffuseGI::limit;
     size_t validate() const;
     // Returns the validated records, borrowed from Assets until upload.
     std::span<const uint8_t> read(Assets& assets, const std::string& file);
