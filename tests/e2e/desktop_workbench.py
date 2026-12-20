@@ -19,6 +19,13 @@ def verify(root, scratch):
     if authoring["version"] != receipt["version"] or files.keys() & authoring["files"].keys():
         raise ValueError("Overlapping or mismatched authoring inventory")
     files.update(authoring["files"])
+    required = {
+        "Runtime/Lib/__pycache__/argparse.cpython-314.pyc",
+        "Engine/apps/cli/__pycache__/app.cpython-314.pyc",
+        "Engine/toolchain/build/__pycache__/build.cpython-314.pyc",
+    }
+    if missing := required - files.keys():
+        raise ValueError(f"Missing startup modules: {sorted(missing)}")
     for name, expected in files.items():
         if (
             not (name in {"README.md", "Ifscape.exe", "Ifscape.Cli.exe"} or name.startswith(("Engine/", "Runtime/")))
@@ -35,8 +42,17 @@ def verify(root, scratch):
     with tempfile.TemporaryDirectory(prefix="workbench-", dir=scratch) as tmp:
         # A conflicting shell environment must not change the installed engine.
         shadow = str(Path(tmp) / "missing")
-        env = dict(os.environ, IFSCAPE_HOME=shadow, PYTHONHOME=shadow, PYTHONPATH=shadow,
-                   IFSCAPE_EMSDK=shadow, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+        env = dict(
+            os.environ,
+            IFSCAPE_HOME=shadow,
+            PYTHONHOME=shadow,
+            PYTHONPATH=shadow,
+            PYTHONPYCACHEPREFIX=shadow,
+            IFSCAPE_EMSDK=shadow,
+            TMPDIR=tmp,
+            TEMP=tmp,
+            TMP=tmp,
+        )
         env.pop("IFSCAPE_HUB_CONFIG", None)
 
         def cli(*args):
@@ -100,6 +116,7 @@ def verify(root, scratch):
         print(f"Ifscape {receipt['version']}: {status['checked']} files and all {len(templates)} templates verified")
         return {
             "version": receipt["version"],
+            "bytecode": sum(name.endswith(".pyc") for name in files),
             "revision": receipt["revision"],
             "templates": list(templates),
             "checked": status["checked"],

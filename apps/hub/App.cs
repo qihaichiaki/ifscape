@@ -28,7 +28,7 @@ internal static class App {
         var psi = new ProcessStartInfo(Path.Combine(runtime, "python.exe")) {
             UseShellExecute = false, CreateNoWindow = graphical,
             WorkingDirectory = graphical ? Home : Environment.CurrentDirectory,
-            Arguments = "-B -s -X utf8 " + Quote(Path.Combine(Engine, "ifscape.py")) + " " +
+            Arguments = "-I -B -X utf8 " + Quote(Path.Combine(Engine, "ifscape.py")) + " " +
                         string.Join(" ", args.Select(Quote)),
             RedirectStandardOutput = graphical, RedirectStandardError = graphical
         };
@@ -38,6 +38,7 @@ internal static class App {
         }
         var env = psi.EnvironmentVariables;
         foreach (string k in new [] { "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE",
+                    "PYTHONPYCACHEPREFIX", "PYTHONINSPECT",
                     "EM_CONFIG", "EM_CACHE", "EMSDK", "IFSCAPE_EMSDK", "EMSDK_PYTHON", "EM_FROZEN_CACHE",
                     "IFSCAPE_BUILD_PYTHON", "TCL_LIBRARY", "TK_LIBRARY" })
             env.Remove(k);

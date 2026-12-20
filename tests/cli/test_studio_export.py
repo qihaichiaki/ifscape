@@ -1,5 +1,9 @@
 """Exercise the Studio component with real optional sources and tiny delivery fixtures."""
+import importlib.util
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -89,6 +93,40 @@ class StudioComponentTests(unittest.TestCase):
                     "Ninja",
                 ):
                     self.assertIn(term, guide)
+        guide = startup_guide(self.commit, standalone=False, lua_only=True, platforms=["web"])
+        self.assertIn("Web 工作台", guide)
+        self.assertIn("--target web", guide)
+
+    @unittest.skipUnless(sys.implementation.cache_tag == "cpython-314", "For the Windows workbench runtime")
+    def test_launch_bytecode_is_relocatable_and_checks_the_source_even_with_original_timestamp(self):
+        from apps.hub.bytecode import compile_sources
+        from toolchain.workspace.installation import authoring_files, VERSION
+
+        name = "Engine/toolchain/probe.py"
+        saved = []
+        for index, folder in enumerate(("新 工作包", "second")):
+            root = self.root / folder
+            source = root / name
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"value = 123")
+            stamp = 1600000000 + 100 * index
+            os.utime(source, (stamp, stamp))
+            (cache,) = compile_sources(root, [name, "Engine/templates/example/art.py"])
+            self.assertEqual(cache, "Engine/toolchain/__pycache__/probe.cpython-314.pyc")
+            checks = {path: sha256(root / path) for path in (cache, name)}
+            self.assertEqual(authoring_files({"version": VERSION, "files": checks}), checks)
+            content = (root / cache).read_bytes()
+            self.assertEqual(content[4:8], (3).to_bytes(4, "little"))
+            self.assertEqual(content[8:16], importlib.util.source_hash(source.read_bytes()))
+            self.assertNotIn(str(root).encode("utf-8"), content)
+            saved.append(content)
+            source.write_bytes(b"value = 456")
+            os.utime(source, (stamp, stamp))
+            check = "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.value)"
+            value = subprocess.check_output([sys.executable, "-I", "-B", "-c", check, source.parent])
+            self.assertEqual(value.strip(), b"456")
+            self.assertEqual((root / cache).read_bytes(), content)
+        self.assertEqual(saved[0], saved[1])
 
     def test_portable_zip_is_scoped_read_back_and_never_overwritten(self):
         from apps.hub.package import portable_zip

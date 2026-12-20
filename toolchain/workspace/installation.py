@@ -89,14 +89,27 @@ def core_files():
     )
 
 
+BYTECODE = re.compile(
+    r"((?:Runtime/Lib|Engine/(?:toolchain|apps/cli))(?:/[A-Za-z_]\w*)*)/"
+    r"__pycache__/([A-Za-z_]\w*)\.cpython-314\.pyc",
+    re.ASCII,
+)
+
+
 def authoring_files(doc):
     """Validate the whole inventory before any path from it can be opened."""
     items = doc.get("files")
     if doc.get("version") != VERSION or not isinstance(items, dict) or not items:
         raise Problem("invalid_installation", "创作工具清单不完整。请在新目录解压完整工作包。")
-    seen = {name.casefold() for name in core_files()}
+    core = set(core_files())
+    seen = {name.casefold() for name in core}
     for name in items:
         parts = name.split("/")
+        if any(p.casefold() == "__pycache__" for p in parts) or name.casefold().endswith((".pyc", ".pyo")):
+            match = BYTECODE.fullmatch(name)
+            source = f"{match[1]}/{match[2]}.py" if match else None
+            if source not in items and source not in core:
+                raise Problem("invalid_installation", "启动缓存缺少对应的源码或路径无效。请核对原包。", entry=name)
         runtime = name.startswith(("Runtime/Lib/", "Runtime/tcl/", "Runtime/DLLs/", "Engine/.local/tools/python/"))
         if (
             not (runtime or (name.startswith("Engine/") and engine_input(name[7:])))
@@ -106,7 +119,7 @@ def authoring_files(doc):
                 not part
                 or part.endswith(".")
                 or RESERVED.fullmatch(part.split(".")[0])
-                or part.casefold() in {".git", "userdata", "feedback", "__pycache__"}
+                or part.casefold() in {".git", "userdata", "feedback"}
                 for part in parts
             )
         ):

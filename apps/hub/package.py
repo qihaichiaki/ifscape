@@ -134,6 +134,10 @@ def startup_guide(revision: str, *, standalone: bool, lua_only=False, platforms=
         note = f"随包提供 {names} 的 Lua 播放器。纯 Lua 工程在这些平台上可直接试玩、测试和导出，无需安装编译器。"
         if lua_only and "web" not in platforms:
             note += " 本机精简包不含 Web 播放器和浏览器自动化工具。Studio 的界面在系统浏览器中打开，游戏使用原生窗口。"
+        if "windows" not in platforms:
+            note += (
+                " 只有 Web 播放器。请使用「Web 工作台」，命令行用 studio open 工程路径 --target web，构建和导出选 Web。"
+            )
     else:
         note = "请先准备以下系统编译工具。"
     if not standalone and not lua_only:
@@ -154,6 +158,26 @@ def install_players(source, dest):
     lua_players.verify(index, dest / "Engine", digest=digest)
     prefix = index.parent.relative_to(dest).as_posix()
     return {lua_players.INDEX: digest, **{f"{prefix}/{name}": checksum for name, checksum in files.items()}}
+
+
+def compile_launch_modules(dest, inputs):
+    """Cache only freshly staged sources. Never copy a packager's local bytecode."""
+    sources = [path.relative_to(dest).as_posix() for path in inputs if path.suffix == ".py"]
+    result = subprocess.run(
+        [dest / "Runtime/python.exe", "-I", "-S", "-B", "-X", "utf8", HERE / "bytecode.py"],
+        cwd=dest,
+        input=json.dumps(sources),
+        stdout=subprocess.PIPE,
+        check=True,
+        encoding="utf-8",
+    )
+    generated = set(json.loads(result.stdout))
+    require(
+        {"Engine/apps/cli/__pycache__/app.cpython-314.pyc", "Runtime/Lib/__pycache__/argparse.cpython-314.pyc"}
+        <= generated,
+        "The staged Python runtime did not compile the CLI.",
+    )
+    return generated
 
 
 def portable_zip(root, archive, expected):
@@ -254,6 +278,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
         "build.ps1",
         "WORKSHOP.md",
         "package.py",
+        "bytecode.py",
         "players.py",
         "App.cs",
         "Launcher.cs",
@@ -303,6 +328,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name, {"direct_url.json", "RECORD"}, copied=inputs)
     names = {file.relative_to(dest).as_posix() for file in inputs} - set(core_files())
+    names.update(compile_launch_modules(dest, inputs))
     receipt = {"version": VERSION, "files": {name: sha256(dest / name) for name in sorted(names)}}
     authoring_files(receipt)
     write_json(dest / AUTHORING, receipt)
