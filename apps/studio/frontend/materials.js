@@ -8,7 +8,7 @@ import {glassLooks,glassColor,glassLinear,glassHint} from './material-glass.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
-export const showMaterials=(app,tab)=>showTrial(app,Materials,tab);
+export const showMaterials=(app,tab,pin)=>showTrial(app,Materials,{tab,pin});
 const looks=[
   ['青瓷',{color:'#88ddd3',roughness:.22,metallic:0,transmission:0}],
   ['暖铜',{color:'#ef995d',roughness:.3,metallic:.9,transmission:0}],
@@ -56,14 +56,20 @@ class Materials extends Trial{
   canFrame=true;
   tabs=[['surface','表面'],['library','共享'],['layers','涂层'],['glass','折射'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
-  static prepare=prepareLibrary;
-  constructor(app,{tab,library}){
+  static async prepare(app,{tab,pin}){return {...await prepareLibrary(app,tab),pin};}
+  constructor(app,{tab,library,pin}){
     super(app);
+    if(pin){
+      this.pin=pin.samples[0];
+      this.initialSource=pin.view==='game'?'game':'editor';
+      this.camera=this.initialCamera=pin.camera3d;
+      this.hidden=pin.hidden;
+    }
     this.model=new MaterialEdits(this.s,this.live,this.player.observer.hit,library);
     const {primary}=this.model;
     this.textures=new TextureDesk(this);
     this.library=new MaterialLibrary(this);
-    if(tab==='maps'||tab==='library')this.tab=tab;
+    if(tab==='maps'||tab==='library'||tab==='glass')this.tab=tab;
     this.header=`<div class="material-header">
       <div class="material-title">${icon('cube',15)}<strong class="clip" title="${esc(this.id)}">${esc(this.id)}</strong>
         <span id="matFile" class="clip"></span></div>

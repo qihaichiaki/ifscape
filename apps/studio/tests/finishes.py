@@ -196,6 +196,10 @@ def exercise(page, run, game, reports, build):
     command(page, run, "undo")
     require(not inspect(run)["dirty"], "coating undo failed")
     compare(page, run, game, reports, build)
+    if stage.get("shadowMethod") == "dxr":
+        import pixel_probe
+
+        pixel_probe.parity(run, game, reports, build, SCENE)
     shared(page, run, game, reports)
     import glass
 

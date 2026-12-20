@@ -1,5 +1,6 @@
 #include "runtime/runtime.hpp"
 #include "playtest/motion.hpp"
+#include "playtest/pixels.hpp"
 #include "playtest/sequence.hpp"
 #include "scene/components.hpp"
 #include <ifscape/input_track.hpp>
@@ -180,7 +181,7 @@ void addVisuals(World& world, const Json& rows, const World::DocumentLoader& rea
 
 // A transient render-only world. Never call game hooks, physics, input, save
 // or recording here. Even an invalid camera cannot change the playing session.
-Json Runtime::observe(const Json& request) {
+Json Runtime::observe(const Json& request, const Json* pixels) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     auto& c = context();
     const World::DocumentLoader read = [&](const std::string& name) { return c.readJson(name); };
@@ -394,7 +395,11 @@ Json Runtime::observe(const Json& request) {
         if (!hit.region.is_null()) result["pick"]["region"]=hit.region;
         if (!hit.regionCandidates.empty()) result["pick"]["regions"]=hit.regionCandidates;
     } else {
-        live_->graphics->draw(view,width_,height_,false);
+        if (pixels) {
+            result["surfaces"] = playtest::samplePixels(*live_->graphics, view, width_, height_, *pixels,
+                                                        [&] { live_->graphics->draw(view, width_, height_, true); });
+        } else
+            live_->graphics->draw(view, width_, height_, false);
         if (request.value("lightingStats", false)) {
             const auto stats = live_->graphics->stats();
             if (stats.contains("stage")) {
