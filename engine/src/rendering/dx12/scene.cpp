@@ -84,6 +84,24 @@ Box Scene::shape(DrawData& out, const MorphGeometry& data, const Pose& pose) {
     }
     return result;
 }
+#ifdef IFSCAPE_DEV
+Json SurfaceInfo::maps(const Mesh* mesh) const {
+    Json result = Json::object();
+    const auto& slot = mesh ? overrideFor(part->material, *mesh) : part->material.surface;
+    const auto use = [&](size_t index, const char* key, const std::string& alternate) {
+        const auto& source = alternate.empty() ? part->sources[index] : alternate;
+        if (!source.empty())
+            result[key] = source;
+    };
+    use(0, "albedo", slot.albedo.empty() && mesh ? mesh->texture : slot.albedo);
+    use(1, "metalRough", slot.orm);
+    use(2, "normal", slot.normal);
+    const bool ground = part->material.groundScale.x > 0;
+    use(3, ground ? "layerWeights" : "occlusion", ground ? std::string{} : slot.orm);
+    use(4, "emission", slot.emissionMap);
+    return result;
+}
+#endif
 void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight, float terrainWeight) {
     const auto& file = distant ? mesh.lodModel : mesh.model;
     const auto& src = model(file);
@@ -139,7 +157,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         }
         triangles_ += uint64_t(section.count / 3) * item.range.x;
 #ifdef IFSCAPE_DEV
-        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node)};
+        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node), &section};
 #endif
         if (alpha) {
             const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));

@@ -177,6 +177,7 @@
         <span id="time"></span>
         <span id="metric" class="gold"></span>
         <a id="original" target="_blank" rel="noopener">查看原图 ↗</a>
+        <a id="surfaces" target="_blank" rel="noopener" hidden>表面与布光 ↗</a>
       </div>
       <div id="film" class="film" role="group" aria-label="选择时刻"></div>
       <div class="muted">← → 切换时刻　·　C 切换对照　·　拖动画面调整分界线　·　标点仅保留在本页</div>
@@ -528,6 +529,8 @@
       $("note").title = m.note;
       label("time", (m.tick/60).toFixed(3) + " s　 /　会话 " + m.generation + "　 /　场景帧 " + m.frame);
       $("frame").src = $("original").href = m.image;
+      $("surfaces").hidden = !m.surfaces?.page;
+      if (m.surfaces?.page) $("surfaces").href = m.surfaces.page;
       $("frame").alt = stamp(m.tick) + "  " + m.note;
       const ratio = data.size[0]/data.size[1];
       $("stage").style.maxWidth = "min(100%, " + 66*ratio + "vh, max(280px, calc((100vh - 315px)*" + ratio + ")))";
@@ -571,6 +574,19 @@
           const definitions = [obj.source || "场景中无对应声明",obj.instance,obj.prefab,...(obj.origins || []),obj.model,obj.instances,obj.texture];
           [...new Set(definitions.filter(Boolean))].forEach(v => panel.append(elem("p",v,"mono muted")));
         }
+        $("objects").append(panel);
+      }
+      for (const p of m.surfaces?.samples || []) {
+        const name = p.hit ? p.surface.entity || p.surface.model : "未命中网格";
+        const panel = elem("div","","entity");
+        panel.style.borderColor = "#95deca";
+        panel.append(elem("b", "像素 " + p.pixel.join(", ") + "　" + name));
+        if (p.hit) {
+          panel.append(elem("p",p.surface.model + " · " + p.surface.material,"mono muted"));
+          panel.append(elem("p","世界　" + xyz(p.position),"mono"));
+          panel.append(elem("p","雾效前　" + xyz(p.beforeFog),"mono"));
+        }
+        panel.append(elem("p","成片 RGB　" + p.finalRGB.join(" "),"mono muted"));
         $("objects").append(panel);
       }
       if (m.mode === "3d") {
@@ -704,6 +720,7 @@
         project:data.project, copy:data.copy, build:data.build, platform:data.platform, tick:m.tick, frame:m.frame,
         scene:m.scene, generation:m.generation, note, screen:points.get(index), size:data.size, image:m.image,
         selected:m.selected, entities:m.entities, camera:m.camera, audio:m.audio, held:m.held, replay:"replay.json", input:data.route.input,
+        samples:m.surfaces?.samples, layers:m.surfaces?.page,
         mix:listening ? {file:"mix.wav", sampleRate:48000, frame:audioFrame(m.tick)} : undefined,
         reference:baseline ? {tick:baseline.tick ?? m.tick, image:baseline.image, selected:baseline.selected,
           event:baseline === m.reference ? target : undefined} : undefined

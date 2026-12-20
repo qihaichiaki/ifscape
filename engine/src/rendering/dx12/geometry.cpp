@@ -64,6 +64,10 @@ Model::Model(Assets& assets, Images& images, const std::string& path) {
                     dst.normal = images.map(material.normal);
                     dst.occlusion = images.map(material.occlusion);
                     dst.glow = images.map(material.glow);
+#ifdef IFSCAPE_DEV
+                    part.sources = {material.base.key, material.metalRough.key, material.normal.key,
+                                    material.occlusion.key, material.glow.key};
+#endif
                 });
     payload.seal();
     page = images.upload(payload);

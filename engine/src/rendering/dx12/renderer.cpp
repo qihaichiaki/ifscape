@@ -126,6 +126,10 @@ class Renderer final : public FrameRenderer {
         d_.latest = target_.get();
     }
 #ifdef IFSCAPE_DEV
+    void surfaceCapture(const Context& c, SurfacePoints pixels, const std::function<void()>& submit,
+                        const SurfaceSink& sink) override {
+        stage().analyze(c, pixels, submit, sink);
+    }
     Pick pick(const Context& c, Vec2 point, int w, int h, std::optional<Rect> area) override {
         return resolvePick(c, point, w, h, area, [&](Viewport viewport) {
             CommandBatch batch(d_);

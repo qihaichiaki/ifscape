@@ -230,6 +230,10 @@ std::shared_ptr<Model> Images::claimModel(const std::string& file) {
         dst.normal = map(src.normal);
         dst.occlusion = map(src.occlusion);
         dst.glow = map(src.glow);
+#ifdef IFSCAPE_DEV
+        model.sections[i].sources = {std::move(src.base), std::move(src.metalRough), std::move(src.normal),
+                                     std::move(src.occlusion), std::move(src.glow)};
+#endif
     }
     return std::move(item.model);
 }

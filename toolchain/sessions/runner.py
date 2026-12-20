@@ -150,10 +150,29 @@ def _renderer_report(project, platform, script, render, data):
         )
 
 
-def execute(project: Project, platform: str, binary: Path, script: dict, out: Path, *,
-            timeout: int, render: bool, screenshot: Path | None = None, wav: Path | None = None) -> dict:
+def execute(
+    project: Project,
+    platform: str,
+    binary: Path,
+    script: dict,
+    out: Path,
+    *,
+    timeout: int,
+    render: bool,
+    screenshot: Path | None = None,
+    wav: Path | None = None,
+    surface_sink=None,
+    surface_pixels=(),
+) -> dict:
     render = render or needs_render(script)
     targets = capture_paths(script, out, screenshot)
+    if surface_sink is not None:
+        if platform != "windows" or script.get("windowsRenderer") != "d3d12":
+            raise Problem("bad_surfaces", "Surface inspection requires the Windows Direct3D 12 dev player.")
+        script = dict(
+            script,
+            steps=[dict(s, _surfaces=list(surface_pixels)) if s["op"] == "capture" else s for s in script["steps"]],
+        )
     if wav is not None:
         if platform != "windows" or not script.get("mixAudio"):
             raise Problem("bad_wave", "WAV capture requires the Windows offline mixer.")
@@ -183,6 +202,8 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
             raise Problem("missing_capture", "Rendered capture list differs from requested captures.", requested=requested)
         for item in captures:
             _store_capture(item, temp, targets[item["name"]], platform)
+            if surface_sink is not None:
+                item["surfaces"] = surface_sink(item, temp)
         if wav is not None and (data["ok"] or data.get("waveComplete") is True):
             _store_wave(temp / "ifscape-mix.wav", wav, data.get("audioMix", {}))
         return data

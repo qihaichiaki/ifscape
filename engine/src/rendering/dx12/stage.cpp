@@ -125,6 +125,14 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         ++passes_;
     }
     d_.mark("opaque");
+#ifdef IFSCAPE_DEV
+    if (analysis_ && scene.opaque) {
+        // Reuse this exact frame's lights, poses, visibility, ray scene and
+        // temporal jitter. The diagnostic targets have independent depth.
+        recordSurfaces(w, h);
+        cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
+    }
+#endif
     const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, surface, velocity, depth, raster.samples);
     if (temporal)
         cmd->OMSetRenderTargets(1, &surface, false, &depth);
