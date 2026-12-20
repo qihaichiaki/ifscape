@@ -335,6 +335,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         buildQueue(vp, pass);
     const std::vector<Mat4>* previous=nullptr;
     std::optional<Probes::Pair> bound;
+    bool groundActive = false;
     for (size_t i=0;i<queue_.size();) {
         const auto& item=*queue_[i++];
         const auto& p=*item.geometry;
@@ -406,7 +407,10 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
         if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));
-        program.set("mapping",Vec4(s.uvScale,uv));
+        const bool groundTile = mat.groundScale.x > 0;
+        // A terrain mask is indexed by heightfield coordinates. Texture
+        // tiling is applied to the atlas lookups, never to its control map.
+        program.set("mapping", groundTile ? Vec4(1, 1, 0, 0) : Vec4(s.uvScale, uv));
         program.set("sway",s.pin?-s.sway:s.sway);
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
@@ -425,7 +429,18 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
                 (path.empty()?(fallback?*fallback:textures_.white()):textures_.get(path,true)).bind(unit);
             };
             map(s.orm,mat.metalRough,1); map(s.emissionMap,mat.glow,2);
-            map(s.normal,mat.normal,4); map(s.orm,mat.occlusion,5);
+            map(s.normal, mat.normal, 4);
+            if (groundTile) {
+                mat.occlusion->bind(5);
+                program.set("groundScale", mat.groundScale);
+                program.set("groundExtent", mat.groundExtent);
+                program.set("groundHeightBlend", mat.groundHeightBlend);
+            } else {
+                map(s.orm, mat.occlusion, 5);
+                if (groundActive)
+                    program.set("groundScale", Vec4(0));
+            }
+            groundActive = groundTile;
             const float metallic=s.metallic<0?m.metallic:s.metallic, roughness=s.roughness<0?m.roughness:s.roughness;
             program.set("material",Vec2(metallic<0?mat.metallic:metallic,roughness<0?mat.roughness:roughness));
             const float normal=s.normalScale<0?(s.normal.empty()?mat.normalScale:1):s.normalScale;
@@ -480,6 +495,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         ++calls_;
         triangles_ += triangles;
     }
+    if (groundActive)
+        program.set("groundScale", Vec4(0));
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
 }
 #ifdef IFSCAPE_DEV

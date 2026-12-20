@@ -184,7 +184,10 @@ class Landscape:
             fail(where, "image exceeds 128 MiB")
         try:
             raw = path.read_bytes()
-            self.inputs[path.relative_to(self.root).as_posix()] = (len(raw), hashlib.sha256(raw).hexdigest())
+            name = path.relative_to(self.root).as_posix()
+            stamp = len(raw), hashlib.sha256(raw).hexdigest()
+            if self.inputs.setdefault(name, stamp) != stamp:
+                raise Problem("source_conflict", "Terrain source changed during planning.", file=name)
             with Image.open(BytesIO(raw)) as image:
                 if image.format not in ("PNG", "JPEG") or max(image.size) > (4097 if gray else 8192):
                     fail(where, "expected a PNG or JPEG within the supported dimensions")

@@ -42,12 +42,35 @@ const Texture* loadImage(Textures& bank,const cgltf_data& data,const cgltf_textu
     const auto folder=path.substr(0,path.find_last_of('/')+1);
     return &bank.get(normalized(folder+uri),true);
 }
+void readGround(Material& mat, const Json& spec) {
+    const auto number = [](const Json& value, double low, double high) {
+        expect(value.is_number(), "ground parameter must be numeric");
+        const double x = value.get<double>();
+        expect(x >= low && x <= high, "ground parameter outside supported range");
+        return float(x);
+    };
+    const auto& tiles = spec.at("tiles");
+    const auto& corner = spec.at("corner");
+    const auto& span = spec.at("span");
+    expect(tiles.is_array() && !tiles.empty() && tiles.size() <= 4 && corner.is_array() && corner.size() == 2 &&
+               span.is_array() && span.size() == 2,
+           "invalid ground layer count or bounds");
+    for (int i = 0; i < int(tiles.size()); ++i)
+        mat.groundScale[i] = 1.f / number(tiles[i], .025, 10000);
+    for (int i = 0; i < 2; ++i) {
+        mat.groundExtent[i] = number(corner[i], -100000, 100000);
+        mat.groundExtent[i + 2] = number(span[i], .001, 100000);
+    }
+    mat.groundHeightBlend = number(spec.at("heightBlend"), 0, 1);
+}
 Material material(Textures& bank,const cgltf_data& data,const cgltf_material* src,const std::string& file) {
     Material out;
     if (!src) return out;
     if (src->name) out.name=src->name;
     if (src->extras.data) {
         const auto extras=Json::parse(src->extras.data);
+        if (extras.contains("ifscapeGround"))
+            readGround(out, extras.at("ifscapeGround"));
         if (extras.contains("ifscape")) {
             auto& s=out.surface;
             scene::patch(s,extras.at("ifscape"));
@@ -61,6 +84,8 @@ Material material(Textures& bank,const cgltf_data& data,const cgltf_material* sr
     out.glow=loadImage(bank,data,src->emissive_texture,file);
     out.normal=loadImage(bank,data,src->normal_texture,file);
     out.occlusion=loadImage(bank,data,src->occlusion_texture,file);
+    if (out.groundScale.x > 0)
+        expect(out.base && out.metalRough && out.normal && out.occlusion, "ground material requires all four maps");
     out.normalScale=src->normal_texture.scale;
     out.occlusionStrength=src->occlusion_texture.scale;
     out.factor=glm::make_vec4(p.base_color_factor);
