@@ -58,6 +58,8 @@ D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlus
 
 实例植被按 64 个位置划分空间块。镜像、节点变换、颜色与镂空沿用原始位置。每个动态块在一个底层加速结构内保留多份几何，利用 [DXR 的几何索引和非活动三角形](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)选中正确实例及远近级。当前每帧风动更新上限为 524,288 个顶点、393,216 个三角形和 8,192 个材质实例。放不下整块时选取块内更靠近相机的连续区间。预算以外的投影仍用静态轮廓，远处大幅摆动、切换边界及过于密集的模型可能出现影子偏移。多级或多材质分别计数，含块内被距离剔除的实例。可在 `stage.dxr` 中对照动态 `deformedWindInstances` 与静态 `rigidWindInstances`。
 
+骨骼动画每帧求出精确顶点。姿势相同的角色可共用局部几何。各自运动时，按角色与网格索引保留底层加速结构，依照 [DXR 更新规则](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)原地更新。参考 [NVIDIA 的角色动画建议](https://developer.nvidia.com/blog/best-practices-for-using-nvidia-rtx-ray-tracing-updated/)，每 16 次绘制轮流重建一批，避免大幅形变长期降低查询效率。模型切级或离开场景时只释放对应的区间。`stage.dxr.refits` 是本帧原地更新次数，`skinBytes` 和 `skinCapacity` 分别是角色实际使用量和占用页总容量，单位为字节。
+
 `stage.dxr` 中的 `instances` 为光追实例数，`staticBuilds` 是本帧新建静态网格数，`deformedVertices` 是本帧重新构建的变形顶点数，`tlasReused` 代表整棵实例层次结构复用，`bytes` 含构建时工作区。用 `python -m tests d3d12` 在符合要求的 Windows 设备上核对相机背后的投影。
 
 [分区](partition.md)卸载模型时，只回收该模型的底层加速结构。相邻空闲区间合并后可供下一批几何复用，空页在 GPU 完成后释放。用 `totalBuilds`、`released` 对照累计创建与回收数，用 `staticBytes`、`staticCapacity` 对照使用量与占用页总容量。可运行 `python -B tests/regression/model_stream.py --work <临时工程目录> --reports <报告目录>` 观察穿越两个分区时常驻背景的复用与回程画面。

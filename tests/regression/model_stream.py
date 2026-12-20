@@ -149,6 +149,8 @@ def run(args):
         for f in range(13):
             if f:
                 steps.append(dict(op="advance", frames=1))
+            if f == 1:
+                steps.extend([dict(op="capture", name="refit", gameOnly=True), dict(op="snapshot", name="refit")])
             if f % 3 == 0:
                 steps.extend([dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))])
         plan = dict(scene=f"scenes/{mode}.json", windowsRenderer="d3d12", steps=steps)
@@ -156,6 +158,7 @@ def run(args):
         write_json(folder / "result.json", result)
         require(result["ok"] and not any(result["released"].values()), result.get("errors"))
         images = [item["sha256"] for item in result["captures"]]
+        require(images.pop(1) == images[0], "updating the same pose changed its silhouette or shadow")
         require(images[0] == images[3] and images[1] == images[4] and len(set(images)) == 3, images)
         hand = result["snapshots"][0]["state"]["state"]["hand"]
         require(len(hand) == 3 and 23 < hand[0] < 25, hand)
@@ -164,6 +167,10 @@ def run(args):
         reference = (images, hand)
         samples = [s["state"]["resources"] for s in result["snapshots"]]
         stages = [r["gpu"]["stage"] for r in samples]
+        update = stages.pop(1)["dxr"]
+        samples.pop(1)
+        require(update["refits"] > 0 and update["skinBytes"] > 0, update)
+        require(not stages[1]["dxr"]["skinCapacity"] and not stages[-1]["dxr"]["skinCapacity"], stages[-1]["dxr"])
         rows = result["frameProfile"]["rows"]
         print(
             mode,

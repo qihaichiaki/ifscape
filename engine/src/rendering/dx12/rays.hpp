@@ -3,7 +3,8 @@
 
 namespace ifscape::render::dx12 {
 // Bottom-level storage is shared by instances of immutable geometry.
-// Deformed meshes use the exact current pose and a separate transient arena.
+// Stable skin sections retain updateable BLASes. Other deformations
+// use the same exact vertex stream and a transient arena.
 class RayScene {
     Device& d_;
     Pipeline deform_, descriptors_;
@@ -21,9 +22,13 @@ class RayScene {
     };
     // Occupied slices are keyed by the source index address. Free
     // slices are ordered by destination address to join adjacent holes.
-    std::map<GpuAddress, Slice> cached_, free_;
+    struct Pool {
+        std::map<GpuAddress, Slice> free;
+        size_t reserved{}, occupied{};
+    };
+    Pool rigidPool_, skinPool_;
+    std::map<GpuAddress, Slice> cached_;
     std::map<GpuAddress, std::weak_ptr<RawBuffer>> speculative_;
-    size_t reserved_{}, occupied_{};
     uint64_t built_{}, freed_{};
     uint64_t prefetched_{}, hits_{}, discarded_{};
     struct Task {
@@ -34,7 +39,20 @@ class RayScene {
         uint job{NoOffset};
         uint vertex{};
         uint copies{1};
+        GpuAddress persistent{};
+        bool refit{};
     };
+    struct SkinSlot {
+        Slice blas;
+        uint64_t seen{};
+        uint phase{};
+    };
+    // Immutable index section (GPU address and topology) and entity
+    // incarnation survive culling, LOD changes and unrelated draw reorders.
+    using SkinKey = std::tuple<GpuAddress, uint64_t, uint, uint>;
+    std::map<SkinKey, SkinSlot> skins_;
+    uint64_t serial_{};
+    uint phase_{}, refits_{};
     struct BuildJob {
         uint draw, first, base, lo, hi, window;
     };
@@ -58,12 +76,14 @@ class RayScene {
     struct Size {
         size_t output, scratch;
     };
-    std::map<std::tuple<uint, uint, bool, uint>, Size> sizes_;
+    std::map<std::tuple<uint, uint, bool, uint, bool>, Size> sizes_;
     uint count_{}, skinned_{}, rigid_{}, reused_{}, vertexCount_{}, windProxies_{}, windCopies_{};
     bool unchanged_{};
     Store storage(size_t, bool as);
     void ensure(Store&, size_t, bool as = false);
-    Slice allocateStatic(size_t);
+    Slice allocate(Pool&, size_t);
+    void free(Pool&, Slice);
+    void planSkin(const Scene&, Task&, size_t);
     void selectWind(const Scene&);
     Size bottomSize(const DrawData&, bool dynamic, uint copies = 1);
     void bottom(const DrawData&, const Task&);
