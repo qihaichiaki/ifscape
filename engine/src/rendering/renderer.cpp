@@ -130,6 +130,7 @@ public:
                        {"textureBytesSaved", textures_.sharedBytes()},
                        {"objects", liveObjects},
                        {"glyphs", canvas_.glyphCount()}};
+        textures_.describeCooked(result);
 #ifdef __EMSCRIPTEN__
         result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
 #else

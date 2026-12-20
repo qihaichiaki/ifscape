@@ -87,6 +87,7 @@ include(src/navigation/Navigation.cmake)
 add_library(ifscape_render STATIC
   src/rendering/canvas.cpp
   src/rendering/clouds.cpp
+  src/rendering/cooked.cpp
   src/rendering/effects.cpp
   src/rendering/gl.cpp
   src/rendering/gltf.cpp

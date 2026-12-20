@@ -1,6 +1,7 @@
 """Static asset evidence is useful even when an input is missing or dynamic."""
 
 import json
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -113,6 +114,21 @@ class AuditTest(unittest.TestCase):
         self.assertNotIn(str(outside), json.dumps(result))
         with self.assertRaises(Problem):
             self.audit("--why", "../secret")
+
+    def test_cooked_sampling_counts_the_original_without_trusting_report_paths(self):
+        report = self.root / "cooked.json"
+        sources = {
+            self.texture: hashlib.sha256((self.project / self.texture).read_bytes()).hexdigest(),
+            self.model + "#4": "1" * 64,
+            "assets/../secret": "0" * 64,
+        }
+        cache = {"files": {}, "gpu": {"cookedTextures": {"sources": sources}}}
+        write_json(report, {"ok": True, "project": "bay", "final": {"scene": self.scene, "resources": cache}})
+        result = self.audit("--observed", report)["runtime"]
+        self.assertEqual(result["observed"]["bytes"], 5)
+        self.assertEqual(result["mismatches"], ["assets/../secret"])
+        (self.project / self.texture).write_bytes(b"river")
+        self.assertIn(self.texture, self.audit("--observed", report)["runtime"]["mismatches"])
 
     def test_real_cache_evidence_protects_dynamic_names(self):
         report = self.root / "player.json"

@@ -47,6 +47,9 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
         return it->second;
     if (auto it = aliases_.find(key); it != aliases_.end())
         return *it->second;
+    if (repeat)
+        if (auto* texture = cooked(name))
+            return *texture;
     // Always resolve each path through Assets so live reload and feedback
     // still observe edits to just one of two initially identical files.
     const auto source = assets_.source(name);
@@ -56,12 +59,20 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
         sharedBytes_ += it->second->bytes;
         return *it->second;
     }
-    const auto& texture = embedded(name, source.data, repeat);
+    const auto& texture = decode(name, source.data, repeat);
     uploaded_.emplace(sampler, &texture);
     return texture;
 }
 const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat) {
     if (auto it=cache_.find({key,repeat});it!=cache_.end()) return it->second;
+    if (auto it = aliases_.find({key, repeat}); it != aliases_.end())
+        return *it->second;
+    if (repeat)
+        if (auto* texture = cooked(key))
+            return *texture;
+    return decode(key, bytes, repeat);
+}
+const Texture& Textures::decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat) {
     int w{},h{},n{};
     std::unique_ptr<uint8_t,void(*)(void*)> image(
         stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&n,4),stbi_image_free);

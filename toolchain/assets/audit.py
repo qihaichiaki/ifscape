@@ -29,6 +29,7 @@ def observations(graph, reports):
     """Report only observed cache entries, without interpreting arbitrary game state."""
     observed = defaultdict(set)
     changed = set()
+    checksums = {}
     for report in reports:
         doc = read_object(guard(report.absolute()))
         if doc.get("project") != graph.project.id or doc.get("ok") is not True:
@@ -50,6 +51,26 @@ def observations(graph, reports):
                 if type(size) is not int or size < 0:
                     raise Problem("bad_observation", "Invalid cached asset size.", file=str(report))
                 if size != graph.sizes.get(name):
+                    changed.add(name)
+                else:
+                    known.add(name)
+            # Cooked 3D textures can bypass the original byte cache entirely.
+            # Only open files already enumerated by the project, never a path
+            # supplied by a report. The glTF file records its embedded images.
+            gpu = resources.get("gpu")
+            cooked = gpu.get("cookedTextures") if isinstance(gpu, dict) else None
+            sources = cooked.get("sources", {}) if isinstance(cooked, dict) else {}
+            if not isinstance(sources, dict):
+                raise Problem("bad_observation", "Invalid cooked texture list.", file=str(report))
+            for name, digest in sources.items():
+                if not name.startswith("assets/") or not isinstance(digest, str):
+                    raise Problem("bad_observation", "Invalid texture origin.", file=str(report))
+                container, sep, index = name.rpartition("#")
+                if sep and index.isdecimal() and container.lower().endswith((".glb", ".gltf")):
+                    continue
+                if name in graph.assets and name not in checksums:
+                    checksums[name] = sha256(graph.files[name])
+                if checksums.get(name) != digest:
                     changed.add(name)
                 else:
                     known.add(name)

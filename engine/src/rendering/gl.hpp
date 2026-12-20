@@ -101,6 +101,7 @@ public:
     size_t bytes() const;
     size_t aliases() const { return aliases_.size(); }
     size_t sharedBytes() const { return sharedBytes_; }
+    void describeCooked(Json& result) const;
 
   private:
     Assets& assets_;
@@ -109,6 +110,18 @@ public:
     std::map<std::tuple<uint64_t, bool, bool>, const Texture*> uploaded_;
     std::map<std::pair<std::string, bool>, const Texture*> aliases_;
     size_t sharedBytes_{};
+    const Texture* cooked(const std::string& key);
+    const Texture& decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat);
+#if !defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+    struct Cooked {
+        std::map<std::string, std::string> index, used;
+        std::map<std::string, const Texture*> uploads;
+        std::set<std::string> fallback, failed;
+        std::string error;
+        size_t bytes{}, levels{};
+    };
+    std::optional<Cooked> cooked_;
+#endif
 };
 std::function<Bytes()> readFrame(int width,int height);
 std::unique_ptr<Graphics> createRenderer(Assets&);
