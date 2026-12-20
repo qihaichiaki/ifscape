@@ -2,6 +2,9 @@
 #include <ifscape/ifscape.hpp>
 
 namespace ifscape {
+namespace animation {
+struct RootCurve;
+}
 
 // Keep one phase per actor. The immutable player can be shared by a crowd.
 // A zero-length tick seeks without emitting events. rate may be negative.
@@ -17,6 +20,10 @@ struct AnimationFrame3D {
     int cycles = 0;
     bool finished = false;
     std::vector<AnimationEvent3D> events;
+    // Local to the pre-step actor. Apply through gameplay or a controller.
+    bool hasRootMotion = false;
+    Vec3 rootDelta{0};
+    double yawDelta = 0;
 };
 
 // Samples one clip or the two adjacent speeds in a synchronized 1D blend.
@@ -32,6 +39,7 @@ class AnimationPlayer3D {
         std::string name;
         double speed, duration;
         std::vector<double> sync;
+        std::shared_ptr<const animation::RootCurve> root;
     };
     struct Marker {
         std::string name, tag;

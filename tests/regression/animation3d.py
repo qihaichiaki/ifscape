@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import struct
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
@@ -37,11 +38,20 @@ SCRIPT = """return {
         s.worst=0
         s.unsynced=0
         c.layer3D("actor",1,{animation="Sword_Attack", root="spine_01", weight=0.25})
+        s.driver={feet={-3,0,0},velocity={0,0,0}}
+        s.walk=0
+        s.travel=0
+        s.blocked=false
+        local turn=c.animation3D("driver","assets/turn.motion.json",{seconds=2})
+        assert(turn.hasRootMotion and math.abs(turn.yawDelta-90)<0.001)
+        local back=c.animation3D("driver","assets/turn.motion.json",{seconds=2,rate=-1})
+        assert(math.abs(back.yawDelta+turn.yawDelta)<0.001)
     end,
     update=function(c)
         local s=c.state
         local speed=0.975+(8.25-0.975)*math.min(c.frame/180,1)
         local motion=c.animation3D("actor","assets/gait.motion.json",{phase=s.phase,speed=speed})
+        assert(not motion.hasRootMotion)
         local plain=c.animation3D("plain","assets/plain.motion.json",{phase=s.phase,speed=speed})
         assert(motion.phase==plain.phase and #motion.events==#plain.events)
         s.phase=motion.phase
@@ -57,6 +67,19 @@ SCRIPT = """return {
             s.worst=math.max(s.worst,math.abs(foot[2]))
             s.unsynced=math.max(s.unsynced,math.abs(c.socket("plain",event.tag).position[2]))
         end
+    end,
+    afterPhysics=function(c,dt)
+        local s=c.state
+        local f=c.animation3D("driver","assets/walk.motion.json",{phase=s.walk})
+        assert(f.hasRootMotion and f.rootDelta[3]>0)
+        s.walk=f.phase
+        s.travel=s.travel+f.rootDelta[3]
+        s.driver.velocity[3]=f.rootDelta[3]/dt
+        s.driver=c.character3D(s.driver,{},{brake=0,airBrake=0,ignore="driver"})
+        if s.driver.wallId=="limit" then s.blocked=true end
+        c.set("driver",{position=s.driver.feet})
+        local bone=c.socket("driver","root").position
+        assert(math.abs(bone[3]-s.driver.feet[3])<0.00001)
     end
 }
 """
@@ -115,6 +138,12 @@ def fixture(project):
     write_json(assets / "plain.motion.json", {"clips": plain, "events": GAIT["events"]})
     shutil.copyfile(MODEL, assets / "raw.glb")
     (assets / "wide.glb").write_bytes(expanded(MODEL.read_bytes()))
+    with tempfile.TemporaryDirectory(dir=project.parent) as tmp:
+        cooked = Path(tmp) / "in-place.glb"
+        cli("asset", "root-motion", MODEL, "--root", "root", "--yaw", "--out", cooked)
+        shutil.copyfile(cooked, assets / cooked.name)
+    write_json(assets / "walk.motion.json", {"clips": [{"clip": "Walk_Loop"}]})
+    write_json(assets / "turn.motion.json", {"clips": [{"clip": "Turn90_L"}]})
     for name in ("raw", "wide"):
         write_json(
             project / f"scenes/{name}.json",
@@ -135,10 +164,13 @@ def fixture(project):
                 "entities": [
                     {"id": "actor", "mesh": {"model": f"assets/{name}.glb"}},
                     {"id": "plain", "visible": False, "mesh": {"model": f"assets/{name}.glb"}},
+                    {"id": "driver", "visible": False, "mesh": {"model": "assets/in-place.glb"}},
+                    {"id": "limit", "position": [-3, 1.5, 2.6], "body3d": {"size": [2, 3, 0.3]}},
                     {
                         "id": "floor",
                         "scale": [60, 0.1, 60],
                         "position": [0, -0.05, 0],
+                        "body3d": {"size": [60, 0.1, 60]},
                         "mesh": {"model": "@cube", "color": "#355469"},
                     },
                 ],
@@ -176,6 +208,9 @@ def run(work, reports, jobs):
             assert not data["errors"] and data["released"]["gpuObjects"] == 0
             assert state["steps"] == 8 and 0 < state["worst"] < 0.055, state
             assert state["worst"] < state["unsynced"] * 0.5, state
+            driver = state.pop("driver")
+            assert state["blocked"] and abs(state["travel"] - 3.46125) < 0.001, state
+            assert driver["grounded"] and 2.08 < driver["feet"][2] < 2.11, driver
             with Image.open(target) as frame:
                 image = np.asarray(frame.convert("RGB"), dtype=float)
             assert (image[:, :, 0] > image[:, :, 2] + 40).sum() > 3500, "missing orange mannequin"

@@ -1,5 +1,75 @@
 #pragma once
 
+void rootMotionTests(Context& c, const fs::path& root) {
+    auto doc = Json::parse(R"({
+        "asset":{"version":"2.0"},"nodes":[{"name":"root"}],
+        "buffers":[{"uri":"motion.bin","byteLength":32}],
+        "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+                     {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}],
+        "animations":[{"name":"turn","samplers":[{"input":0,"output":1}],
+            "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}],
+            "extras":{"note":"curve","ifscapeRootMotion":{"version":1,"node":"root",
+                       "keys":[[0,0,0,0],[0.5,1,0,45],[1,1,1,90]]}}}]
+    })");
+    auto& clips = doc["animations"];
+    auto straight = clips[0];
+    straight["name"] = "straight";
+    straight["extras"]["ifscapeRootMotion"]["keys"] = {{0, 0, 0, 0}, {1, 0, 2, 0}};
+    clips.push_back(straight);
+    const float sample[] = {0, 1, 0, 1, 0, 0, 2, 0};
+    writeBytes(root / "assets/motion.bin", {reinterpret_cast<const uint8_t*>(sample), sizeof sample});
+    writeJsonFile(root / "assets/motion.gltf", doc);
+    auto& mesh = c.world.create("driver").mesh.emplace();
+    mesh.model = "assets/motion.gltf";
+    const auto profile = Json::parse(R"({"clips":[{"clip":"turn"},{"clip":"straight","speed":2}]})");
+    const AnimationPlayer3D player(c, mesh.model, profile);
+    const auto two = player.step(mesh, {.seconds = 2});
+    check(two.hasRootMotion && glm::length(two.rootDelta - Vec3(2, 0, 0)) < 1.e-5f && two.yawDelta == 180,
+          "turn the second cycle into the new local frame");
+    const auto rewind = player.step(mesh, {.rate = -1, .seconds = 1});
+    check(glm::length(rewind.rootDelta - Vec3(1, 0, -1)) < 1.e-5f && rewind.yawDelta == -90,
+          "reverse a cycle with the inverse rigid transform");
+    const auto still = player.step(mesh, {.phase = .5, .speed = 1, .seconds = 0});
+    check(still.rootDelta == Vec3(0) && still.yawDelta == 0 && c.socket("driver", "root")[3] == Vec4(0, 1.5, 0, 1),
+          "changing speed during a seek retains vertical motion and causes no horizontal drift");
+    auto shifted = profile;
+    shifted["clips"][0]["sync"] = Json::array({.75});
+    const AnimationPlayer3D mix(c, mesh.model, shifted);
+    const auto matrix = [](const AnimationFrame3D& frame) {
+        return Transform{frame.rootDelta, {0, float(frame.yawDelta), 0}}.matrix();
+    };
+    const auto close = [](Mat4 a, Mat4 b) {
+        for (int i = 0; i < 4; ++i)
+            if (glm::length(a[i] - b[i]) > 2.e-5f)
+                return false;
+        return true;
+    };
+    const auto longStep = mix.step(mesh, {.phase = .18, .speed = .7, .seconds = 2.5});
+    Mat4 together{1};
+    double phase = .18;
+    for (int i = 0; i < 150; ++i) {
+        const auto small = mix.step(mesh, {.phase = phase, .speed = .7});
+        together *= matrix(small);
+        phase = small.phase;
+    }
+    check(close(together, matrix(longStep)), "mixed turning and offset cycles are independent of tick subdivision");
+    const auto back = mix.step(mesh, {.phase = phase, .speed = .7, .rate = -1, .seconds = 2.5});
+    check(close(together * matrix(back), Mat4(1)) && std::abs(back.phase - .18) < 1.e-9,
+          "negative playback undoes the complete curved path");
+    auto once = profile;
+    once["loop"] = false;
+    const AnimationPlayer3D single(c, mesh.model, once);
+    const auto finish = single.step(mesh, {.speed = 2, .seconds = 3});
+    check(finish.finished && finish.rootDelta == Vec3(0, 0, 2) &&
+              single.step(mesh, {.phase = finish.phase, .speed = 2}).rootDelta == Vec3(0),
+          "one-shot travel stops at the endpoint");
+    clips[0]["extras"]["ifscapeRootMotion"]["keys"][1][0] = 1;
+    writeJsonFile(root / "assets/invalid-motion.gltf", doc);
+    rejects([&] { AnimationPlayer3D invalid(c, "assets/invalid-motion.gltf", profile); },
+            "malformed root metadata rejected at runtime");
+}
+
 void animation3DTests() {
     const auto root = pathFromUtf8(TEST_OUTPUT) / "animation";
     writeJsonFile(root / "game.json",
@@ -17,6 +87,7 @@ void animation3DTests() {
     Runtime app({root}, {}, true);
     app.start();
     auto& c = app.context();
+    rootMotionTests(c, root);
     auto& a = *c.world.get("a").mesh;
     auto& b = *c.world.get("b").mesh;
     const AnimationPlayer3D player(c, a.model, profile);

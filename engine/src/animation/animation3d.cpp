@@ -1,5 +1,6 @@
 #include <ifscape/animation3d.hpp>
 #include "runtime/runtime.hpp"
+#include "root_motion.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -70,7 +71,7 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
         const double duration = found->second.duration;
         if (!(duration > 0 && std::isfinite(duration)))
             throw std::invalid_argument(model + ": invalid duration for " + name);
-        Clip clip{name, speed, duration, {}};
+        Clip clip{name, speed, duration, {}, found->second.root};
         if (!data.contains("sync"))
             clip.sync = sync_;
         else {
@@ -172,6 +173,27 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
         if (frame.events.size() > 1)
             std::stable_sort(frame.events.begin(), frame.events.end(),
                              [](const auto& x, const auto& y) { return x.fraction < y.fraction; });
+    }
+    frame.hasRootMotion = a.root || (weight > 0 && b.root);
+    if (frame.hasRootMotion && start != end) {
+        // Evaluate both ends at the *current* weight. Reweighting the previous
+        // tick's absolute position would teleport the actor during acceleration.
+        const auto relative = [&](const Clip& clip, double phase) {
+            if (!clip.root || phase == 0)
+                return animation::Planar{};
+            const auto at = clip.root->sample(mapped(clip, phase));
+            return clip.sync.front() == 0 ? at : clip.root->sample(clip.sync.front()).inverse() * at;
+        };
+        const auto pose = [&](double phase) {
+            const auto base = relative(a, phase);
+            return weight > 0 ? base.mix(relative(b, phase), weight) : base;
+        };
+        auto target = pose(frame.phase);
+        if (frame.cycles)
+            target = pose(1).repeat(frame.cycles) * target;
+        const auto local = pose(start).inverse() * target;
+        frame.rootDelta = Vec3(float(local.x), 0, float(local.z));
+        frame.yawDelta = local.yaw;
     }
     const auto time = [&](const Clip& clip) {
         double p = mapped(clip, frame.phase);

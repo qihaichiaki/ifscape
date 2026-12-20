@@ -367,8 +367,23 @@ class Audit:
         if "duration" in rule and abs(rule["duration"] - duration) > .001:
             self.issue(path, "Unexpected clip duration in seconds", animation=name,
                        expected=rule["duration"], actual=duration)
-        return {"name": name, "duration": round(duration, 6), "channels": len(targets),
-                "seam": {k: round(v, 6) for k, v in worst.items()}}
+        result = {
+            "name": name,
+            "duration": round(duration, 6),
+            "channels": len(targets),
+            "seam": {k: round(v, 6) for k, v in worst.items()},
+        }
+        extras = clip.get("extras")
+        if isinstance(extras, dict) and "ifscapeRootMotion" in extras:
+            root = extras["ifscapeRootMotion"]
+            _, x, z, yaw = root["keys"][-1]
+            result["rootMotion"] = {
+                "node": root["node"],
+                "keys": len(root["keys"]),
+                "translation": [x, 0, z],
+                "yaw": yaw,
+            }
+        return result
 
     def clips(self):
         names, clips = set(), []
