@@ -36,7 +36,7 @@
 
 ### 从源码启动
 
-在 Windows x64 上准备 Python 3.14（含 pip）、Visual Studio 的「使用 C++ 的桌面开发」工作负载、Windows SDK、CMake 3.22+ 和 Ninja。Studio 的界面使用本机浏览器。游戏窗口默认使用原生 OpenGL，Web 目标另需 WebGL 2 和 Web SDK。
+在 Windows x64 上准备 Python 3.14（含 pip）、Visual Studio 的「使用 C++ 的桌面开发」工作负载、含 x64 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。Studio 的界面使用本机浏览器。Windows 游戏默认使用原生 OpenGL，也可[试用 Direct3D 12](docs/native-gpu.md)。Web 目标另需 WebGL 2 和 Web SDK。
 
 在仓库根目录打开 PowerShell。首次安装依赖后，从[模板](templates/)新建一个独立工程。
 
@@ -55,8 +55,9 @@ python ifscape.py studio open ../MyGame --target web
 
 | 想做的事 | 开发入口 |
 | --- | --- |
+| 离线查接口和真实用法 | [按意图检索](docs/guide.md) · [Lua 接口](docs/lua.md) |
 | 组织场景、替换资源、检查项目体积 | [地形](docs/terrain.md) · [分区加载](docs/partition.md) · [静态实例](docs/instances.md) · [预制件](docs/prefabs.md) · [跨场景](docs/scenes.md) · [资源审计](docs/asset-audit.md) |
-| 导入角色、配置动作和碰撞 | [动作](docs/animation3d.md) · [重定向](docs/retarget.md) · [落脚](docs/footing3d.md) · [刚体与接触](docs/dynamics3d.md) · [静态网格](docs/mesh3d.md) · [导航](docs/navigation3d.md) |
+| 导入角色、配置动作和碰撞 | [动作](docs/animation3d.md) · [重定向](docs/retarget.md) · [落脚](docs/footing3d.md) · [受击](docs/reaction3d.md) · [刚体与接触](docs/dynamics3d.md) · [静态网格](docs/mesh3d.md) · [导航](docs/navigation3d.md) |
 | 制作画面与空间声音 | [光照](docs/lighting.md) · [材质](docs/materials.md) · [声音事件](docs/soundbank.md) · [声学场景](docs/acoustic-scenes.md) |
 | 与 AI 一起修改、检查和交付 | [Studio](docs/studio-3d.md) · [画面研读](docs/study.md) · [帧分析](docs/frame-profile.md) · [构建与交付](docs/build.md) |
 
