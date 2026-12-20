@@ -806,7 +806,7 @@ class Check:
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale clusterPixels contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
             "reflections reflectionDistance reflectionThickness reflectionRoughness",
-            flags="shadows fxaa shadowCache temporalAA occlusionCulling horizonOcclusion filmic",
+            flags="shadows fxaa shadowCache temporalAA occlusionCulling horizonOcclusion adaptiveRays filmic",
         )
         self.ranges(
             "/environment",

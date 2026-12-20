@@ -54,6 +54,11 @@ return {
             c.material3D("skin", "*", {shadeRamp="assets/two.png"})
         elseif f == 11 then
             c.environment({rampPhase=1})
+        elseif f == 12 then
+            c.environment({temporalAA=true, shadows=true, shadowSoftness=.32, shafts=.5,
+                           horizonOcclusion=true, ambientOcclusion=.8, adaptiveRays=true})
+        elseif f == 14 then
+            c.environment({adaptiveRays=false})
         end
     end
 }
@@ -90,11 +95,11 @@ def run(work, reports, jobs):
     project = fixture(work / "game")
     exe = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs, dev=True)
     steps = []
-    for f in range(12):
+    for f in range(15):
         if f:
             steps.append(dict(op="advance", frames=1))
         steps.extend((dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))))
-    report = execute(project, "windows", exe, dict(steps=steps, windowsRenderer="d3d12"),
+    report = execute(project, "windows", exe, dict(steps=steps, windowsRenderer="d3d12", renderHistory=2),
                      reports, render=True, timeout=120)
     write_json(reports / "run.json", report)
     require(report["ok"] and not any(report["released"].values()), report.get("errors"))
@@ -103,6 +108,11 @@ def run(work, reports, jobs):
     require(stages[1]["illustratedDraws"] == 6 and not stages[1]["ink"], "six painted modes")
     require(stages[2]["ink"] and stages[5]["ink"], "single and multi-sampled outlines")
     require(stages[7]["effects"]["fieldCandidates"] > 0, "missing sorted particles")
+    require(stages[12]["adaptiveShadowTaps"] == 0, "new temporal history must start with full sampling")
+    require(stages[13]["adaptiveShadowTaps"] == 6, "missing adaptive shadow refinement")
+    require(stages[13]["horizonOcclusion"]["raysPerPixel"] == 2, "unexpected AO budget")
+    require(stages[13]["post"]["scatteringWidth"] == 360, "small grids must retain half-width sampling")
+    require(stages[14]["adaptiveShadowTaps"] == 0, "switching back to fixed sampling must take effect")
     frames = []
     for f in range(12):
         with Image.open(reports / f"f{f}.png") as image:

@@ -38,7 +38,7 @@ void Ambient::plan(SceneData& frame, bool enabled, int w, int h, uint depth) {
     }
     const auto& b = *buffers_;
     frame.contact = {depth, b.normals.view.id(), b.mask.view.id(), b.scratch.view.id()};
-    samples_ = frame.previousWind.w > 1 ? 2 : 10;
+    samples_ = frame.rayBudget.y;
 }
 void Ambient::bind(CpuView depth, bool temporal) {
     auto* cmd = d_.cmd.Get();

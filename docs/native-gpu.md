@@ -52,6 +52,24 @@ D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlus
 
 ## 光追阴影
 
+### 自适应光线采样
+
+在大分辨率连续绘制时，可在 Studio「原生连续试玩」勾选「自适应光线采样」，或在场景中设置以下字段。也能用 `c.environment({adaptiveRays=true})` 运行时切换。默认关闭，仅 D3D12 使用。
+
+```json
+{
+  "environment": { "temporalAA": true, "adaptiveRays": true }
+}
+```
+
+有可用的时序历史时，先在整个灯面上取一次样本。同一组像素的第一批结果全亮或全暗时停止。遇到不同的遮挡结果或彩色透射，就继续按半径分层取样。渲染区域不超过 2560 × 1440 的像素量时最多 6 次，更高时最多 4 次。这个判断对极细的遮挡物可能有误，运动的细叶仍可能产生颗粒。单帧或历史失效时，柔和阴影沿用完整的 16 次取样。
+
+超过上述像素量且有时序历史时，间接光遮蔽每像素使用 1 条射线。开启自适应后，体积光网格保持宽高比，最多约 52 万个采样点（16∶9 下为 960 × 540）。几何覆盖、材质和画布的分辨率不受影响。若关心细窄光束的轮廓，请核对不同分辨率的结果。
+
+实绘报告中 `resources.gpu.stage.adaptiveShadowTaps` 是自适应模式下的上限，0 表示当前未使用这项阴影策略。另见 `horizonOcclusion.raysPerPixel` 与 `post.scatteringWidth / scatteringHeight`。用相同输入序列比较 `benchmark --profile` 的帧时间，花丛、逆光和水面都值得检查。
+
+### 灯面与遮挡
+
 `environment.shadowSoftness` 缩放日面投影半径和未指定半径的局部灯。局部灯可单独设 [`sourceRadius`](lighting.md)，只改变投影。两者均为 0 时使用单条阴影射线。柔和模式在灯面上取样，连续画面通过时序累积减小噪声，孤立截图使用更多采样。大半径、动态遮挡和极亮灯光会放大颗粒感与耗时。
 
 开启有投射物的太阳阴影或局部灯光阴影，需 `device.rayQuery` 为真，即 [DXR 1.1 内联光线查询](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)。平行光按相机远平面距离追踪。点光和聚光灯按实际距离追踪，所有设了 `shadows` 的灯均可投影，无需划分阴影贴图。单灯成本随照亮的像素增加。

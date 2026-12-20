@@ -44,6 +44,7 @@ TOPICS = {
     "材质 贴图 纹理 material texture": ("scene:mesh.materials", "lua:material3D", "cli:asset swatch", "doc:materials"),
     "分色 描边 描线 卡通 二次元 风格化 面部 matcap cel shademap shading": ("doc:illustration", "scene:mesh.materials", "lua:material3D"),
     "云层分色 波峰分色 光束 cloudbands wavebands shafts": ("doc:illustration", "lua:environment", "lua:ocean"),
+    "光线采样 自适应光线 软影 adaptiveRays": ("doc:native-gpu", "lua:environment"),
     "景深 对焦 光圈 入瞳 清晰半径 aperture focusradius": ("doc:native-gpu", "scene:camera3d", "lua:camera3D"),
     "样球 样片 材质库 试色 swatches": ("cli:asset swatch", "doc:materials"),
     "绒面 织物 丝绒 sheen sheenColor": ("doc:materials", "cli:asset swatch", "lua:material3D", "doc:cloth3d"),

@@ -135,7 +135,8 @@ float3 diskVisibility(float3 origin, float3 direction, float reach, float spread
     float3 axis = abs(direction.y) < .95 ? float3(0,1,0) : float3(0,0,1);
     float3 u = normalize(cross(direction, axis)), v = cross(direction, u);
     bool temporal = frame.previousWind.w > 1;
-    uint count = temporal ? 4 : 16;
+    bool adaptive = frame.rayBudget.x != 0;
+    uint count = adaptive ? frame.rayBudget.x : temporal ? 4 : 16;
     float noise = frac(52.982 * frac(dot(pixel, float2(.06711056,.00583715))));
     float phase = frac(noise + light * .72361 + (temporal ? frame.lens.w * .618034 : 0));
     float offset = frac(noise * 7.15 + (temporal ? frame.lens.w * .381966 : 0));
@@ -143,10 +144,16 @@ float3 diskVisibility(float3 origin, float3 direction, float reach, float spread
     [loop]
     for (uint i=0; i<count; ++i) {
         float angle = phase * 6.2831853 + i * 2.399963;
-        float r = min(.45, spread) * sqrt((i + offset) / count);
+        // The first point must represent the entire disk, not its centre.
+        // Rotating all radial strata together preserves coverage on refinement.
+        float radius = adaptive ? frac(offset + float(i)/count) : (i + offset) / count;
+        float r = min(.45, spread) * sqrt(radius);
         float3 ray = direction + r * (u * cos(angle) + v * sin(angle));
         // The unnormalized direction puts the light disk exactly at reach.
         total += visibility(origin, ray, reach, redirect);
+        // In a penumbra, or under coloured transmission, retain every tap.
+        if (adaptive && i == 0 && (WaveActiveAllTrue(all(total == 1)) || WaveActiveAllTrue(all(total == 0))))
+            return total;
     }
     return total / count;
 }

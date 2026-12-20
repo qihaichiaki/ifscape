@@ -43,7 +43,7 @@ float AmbientPS(ScreenVertex i) : SV_Target {
     bool moving = frame.previousWind.w > 1;
     float2 phase = frac(pixel.x*float2(.7548777,.437119) + pixel.y*float2(.5698403,.186691) +
                        (moving ? frame.lens.w*float2(.381966,.692021) : 0));
-    uint samples = moving ? 2 : 10;
+    uint samples = frame.rayBudget.y;
     float obscured = 0;
     [loop]
     for (uint k = 0; k < samples; ++k) {

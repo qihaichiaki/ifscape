@@ -29,6 +29,7 @@ struct SceneData {
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved
     float4 traceSettings; // shadow softness, scene distance, ambient radius, scattering lights
+    uint4 rayBudget;     // adaptive shadow taps (zero = fixed), AO taps, volume width and height
     float4x4 previousVP;
     float4 previousWind;  // wind xy, time, history age
     float4 raster;        // viewport origin, jitter in pixels

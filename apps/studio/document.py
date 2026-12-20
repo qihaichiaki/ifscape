@@ -70,6 +70,7 @@ ENVIRONMENT = {
     "saturation": 1,
     "ambientOcclusion": 0.55,
     "horizonOcclusion": False,
+    "adaptiveRays": False,
     "occlusionRadius": 0.65,
     "samples": 1,
     "fxaa": True,

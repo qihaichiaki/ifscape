@@ -85,7 +85,7 @@ int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint 
         if (!ps)
             ps = Pass{shader(dxil_ScreenVS), traced ? shader(dxil_RayScatterPS) : shader(dxil_ScatterPS), hdrFormat}
                      .build(d_);
-        auto& image = resize(medium_, (v.width + 1) / 2, (v.height + 1) / 2, hdrFormat);
+        auto& image = resize(medium_, frame.rayBudget.z, frame.rayBudget.w, hdrFormat);
         const auto rtv = image.write(d_);
         d_.viewport({0, 0, image.width, image.height});
         cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
@@ -137,6 +137,8 @@ size_t Post::bytes() const {
 Json Post::stats() const {
     return {{"bloomLevels", bloom_[0] ? levels : 0},
             {"scattering", bool(medium_)},
+            {"scatteringWidth", medium_ ? medium_->width : 0},
+            {"scatteringHeight", medium_ ? medium_->height : 0},
             {"lens", lens.stats()},
             {"meter", meter_.stats()},
             {"displayFilter", bool(display_)},

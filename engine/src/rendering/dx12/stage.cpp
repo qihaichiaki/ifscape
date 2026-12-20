@@ -59,6 +59,18 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         tracing_ = rays_->plan(scene);
     }
     const bool temporal = temporal_.begin(c, scene, viewport, display, w, h, continuous);
+    // Keep silhouette, shading, depth and canvas resolution independent of
+    // the number of secondary samples. Evaluate the medium on a stable grid
+    // even when a cut resets temporal history for a single frame.
+    const bool accumulated = scene.state.previousWind.w > 1;
+    const bool adaptive = env.adaptiveRays && accumulated;
+    const float pixels = float(viewport.width) * viewport.height;
+    const bool dense = pixels > 2560.f * 1440.f;
+    const float scale = env.adaptiveRays ? std::min(.5f, std::sqrt((960.f * 540.f) / pixels)) : .5f;
+    scene.state.rayBudget = {adaptive ? (dense ? 4u : 6u) : 0u,
+                             !accumulated ? 10u : adaptive && dense ? 1u : 2u,
+                             std::max(1u, uint(std::lround(viewport.width * scale))),
+                             std::max(1u, uint(std::lround(viewport.height * scale)))};
     auto& raster = coverage_.plan(b, env.samples, temporal);
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     if (scene.linework)
@@ -230,6 +242,7 @@ Json Stage::stats() const {
     result["occlusion"] = occlusion_.stats();
     result["indirectPasses"] = passes_;
     result["samples"] = coverage_.samples();
+    result["adaptiveShadowTaps"] = scene.state.rayBudget.x;
     result["materialPipelines"] = coverage_.materials();
     result["sampleBytes"] = coverage_.bytes();
     result["temporal"] = temporal_.stats();
