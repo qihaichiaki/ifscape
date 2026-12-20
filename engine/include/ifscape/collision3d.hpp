@@ -3,6 +3,21 @@
 
 namespace ifscape {
 
+// Local-space, static, indexed surface. Counter-clockwise triangles face out.
+// Queries are two-sided. The winding determines which faces are walkable.
+struct CollisionMesh3D {
+    struct Face {
+        uint32_t a, b, c, material = 0;
+    };
+    std::vector<Vec3> vertices;
+    std::vector<Face> faces;
+    std::vector<std::string> materials;
+    size_t discarded = 0;
+    std::string_view material(size_t triangle) const {
+        return materials.empty() ? std::string_view{} : materials.at(faces.at(triangle).material);
+    }
+};
+
 // A positive radius and two world-space endpoints of the inner line segment.
 // Equal endpoints give a sphere. The standing helper takes the total height.
 struct Capsule3D {
@@ -33,6 +48,8 @@ struct ShapeHit3D {
     float distance{}, depth{}; // distance travelled, or penetration at the starting pose
     bool sensor{};
     float fraction{}; // first time of impact over this motion
+    int triangle = -1; // index in the collision mesh, -1 for primitives
+    std::string material;
 };
 
 class Physics;

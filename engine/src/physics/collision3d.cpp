@@ -111,6 +111,68 @@ Gap boxGap(D a,D b,D half) {
     return {boxPair(a+outward*(best+tolerance),dir,half).box,outward,-best};
 }
 
+struct Triangle {
+    D p[3], normal;
+    Triangle(D a, D b, D c) : p{a, b, c}, normal(glm::normalize(glm::cross(b - a, c - a))) {}
+    double height(D v) const { return glm::dot(v - p[0], normal); }
+    bool inside(D point) const {
+        for (int i = 0; i < 3; ++i) {
+            const auto edge = p[(i + 1) % 3] - p[i];
+            if (glm::dot(glm::cross(edge, point - p[i]), normal) < -1.e-12)
+                return false;
+        }
+        return true;
+    }
+};
+// Test the closest projection onto the face, then the three finite edges.
+// If the axis pierces the face, the extrusion of the triangle along the
+// segment has two triangular caps and three sides. The nearest of these
+// planes gives the shortest separation even near the lip of a ledge.
+Gap triangleGap(D a, D b, const Triangle& f) {
+    const double h = f.height(a), k = f.height(b);
+    if ((h < 0 && k > 0) || (h > 0 && k < 0)) {
+        const auto p = a + (b - a) * (h / (h - k));
+        if (f.inside(p)) {
+            const auto n = h + k >= 0 ? f.normal : -f.normal;
+            const auto low = glm::dot(a - b, n) < 0 ? a : b;
+            double depth = std::min(std::abs(h), std::abs(k));
+            Gap best{low + depth * n, n, -depth};
+            for (int i = 0; i < 3; ++i) {
+                const D x = f.p[i], y = f.p[(i + 1) % 3], z = f.p[(i + 2) % 3];
+                D axis = glm::cross(y - x, b - a);
+                const double magnitude = glm::length(axis);
+                if (magnitude < 1.e-15)
+                    continue;
+                axis /= magnitude;
+                if (glm::dot(z - x, axis) > 0)
+                    axis = -axis;
+                const double d = std::max(0., glm::dot(x - a, axis));
+                if (d >= depth)
+                    continue;
+                depth = d;
+                best = {roundGap(a + d * axis, b + d * axis, x, y, 0).point, axis, -d};
+            }
+            return best;
+        }
+    } else {
+        const bool first = std::abs(h) <= std::abs(k);
+        const auto v = first ? a : b;
+        const double d = first ? h : k;
+        const auto p = v - d * f.normal;
+        if (f.inside(p))
+            return {p, h + k >= 0 ? f.normal : -f.normal, std::abs(d)};
+    }
+    auto gap = roundGap(a, b, f.p[0], f.p[1], 0);
+    for (int i = 1; i < 3; ++i) {
+        auto next = roundGap(a, b, f.p[i], f.p[(i + 1) % 3], 0);
+        if (next.separation < gap.separation)
+            gap = next;
+    }
+    if (gap.separation < 1.e-12)
+        gap.normal = h + k >= 0 ? f.normal : -f.normal;
+    return gap;
+}
+
 struct Motion {
     D a,b,va,vb;
     double r,dr;
@@ -130,7 +192,8 @@ void valid(const Capsule3D& shape) {
 // On the remaining interval, solve for contact with endpoints, edge
 // interiors, and (for boxes) flat faces. Reject roots outside the finite
 // features by measuring the true separation at each candidate time.
-std::optional<Impact3D> featureContact(const Motion& m,const Motion& n,const D* half,double start) {
+std::optional<Impact3D> featureContact(const Motion& m, const Motion& n, const D* half, const Triangle* face,
+                                       double start) {
     using namespace contact_roots;
     const double span=1-start;
     const auto a=line(m.a+start*m.va,span*m.va),b=line(m.b+start*m.vb,span*m.vb);
@@ -145,14 +208,24 @@ std::optional<Impact3D> featureContact(const Motion& m,const Motion& n,const D* 
         for (int i=1;i<roots.size && roots.value[i]<best;++i) {
             const double t=start+roots.value[i]*span;
             const auto x=m.a+m.va*t,y=m.b+m.vb*t;
-            const auto gap=half?boxGap(x,y,*half):roundGap(x,y,n.a+n.va*t,n.b+n.vb*t,n.r+n.dr*t);
+            const auto gap = face   ? triangleGap(x, y, *face)
+                             : half ? boxGap(x, y, *half)
+                                    : roundGap(x, y, n.a + n.va * t, n.b + n.vb * t, n.r + n.dr * t);
             if (gap.separation-(m.r+m.dr*t)>tolerance) continue;
             hit=Impact3D{Vec3(gap.point),Vec3(gap.normal),float(t),0};
             best=roots.value[i];
             break;
         }
     };
-    if (half) {
+    if (face) {
+        for (const auto* endpoint : {&a, &b}) {
+            const auto height = dot(*endpoint - line(face->p[0]), line(face->normal));
+            test(height - r);
+            test(height + r);
+        }
+        for (int i = 0; i < 3; ++i)
+            pair(a, b, line(face->p[i]), line(face->p[(i + 1) % 3]), rr, test);
+    } else if (half) {
         for (int i=0;i<3;++i) {
             const auto width=Polynomial{{(*half)[i]}}+r;
             for (const auto* endpoint:{&a,&b}) {
@@ -175,13 +248,14 @@ std::optional<Impact3D> featureContact(const Motion& m,const Motion& n,const D* 
 // Each supporting point moves linearly on the current separating axis.
 // A contact needs at least one endpoint pair to close its projected gap.
 // Jump directly to the earliest possible time, then find the new axis.
-std::optional<Impact3D> advanceMotion(const Motion& moving,const Motion& other,const D* half=nullptr) {
+std::optional<Impact3D> advanceMotion(const Motion& moving, const Motion& other, const D* half = nullptr,
+                                      const Triangle* face = nullptr) {
     double time=0;
     for (int k=0;k<24;++k) {
         const D a=moving.a+time*moving.va,b=moving.b+time*moving.vb;
         const D c=other.a+time*other.va,d=other.b+time*other.vb;
         const double radius=moving.r+time*moving.dr,second=other.r+time*other.dr;
-        const auto gap=half?boxGap(a,b,*half):roundGap(a,b,c,d,second);
+        const auto gap = face ? triangleGap(a, b, *face) : half ? boxGap(a, b, *half) : roundGap(a, b, c, d, second);
         const double remaining=gap.separation-radius;
         if (remaining<=tolerance)
             return Impact3D{Vec3(gap.point),Vec3(gap.normal),float(time),float(!k?std::max(0.,-remaining):0.)};
@@ -193,7 +267,7 @@ std::optional<Impact3D> advanceMotion(const Motion& moving,const Motion& other,c
             const double space=glm::dot(delta,gap.normal)-radius-second;
             next=std::min(next,time+std::max(remaining,space)/closing);
         };
-        if (half) {
+        if (half || face) {
             check(a-gap.point,moving.va); check(b-gap.point,moving.vb);
         } else {
             check(a-c,moving.va-other.va); check(a-d,moving.va-other.vb);
@@ -202,7 +276,7 @@ std::optional<Impact3D> advanceMotion(const Motion& moving,const Motion& other,c
         if (next>1.+1.e-12 || next<=time) return {};
         time=std::min(next,1.);
     }
-    return featureContact(moving,other,half,time);
+    return featureContact(moving, other, half, face, time);
 }
 std::optional<ShapeHit3D> traceBody(Motion motion,const Body3D& target,const rp::Transform& pose,
                                     const std::string& name) {
@@ -247,6 +321,73 @@ std::optional<ShapeHit3D> cast(const Capsule3D& shape,D direction,double length,
     }
     return {};
 }
+std::optional<ShapeHit3D> castSurface(const Capsule3D& shape, Vec3 delta, const Capsule3D* end,
+                                      const rp::Transform& pose, const std::string& name, bool sensor,
+                                      const rp::ConcaveMeshShape& surface, const CollisionMesh3D& mesh,
+                                      rp::MemoryAllocator& allocator) {
+    const auto basis = rotation(pose);
+    const auto origin = center(pose);
+    Motion motion(shape, end ? *end : shape);
+    if (!end)
+        motion.va = motion.vb = D(delta);
+    motion.local(glm::transpose(basis), origin);
+    const auto a = motion.a, b = motion.b, c = a + motion.va, d = b + motion.vb;
+    const auto lo = glm::min(glm::min(a, b), glm::min(c, d)), hi = glm::max(glm::max(a, b), glm::max(c, d));
+    const D pad = motion.r + std::max(motion.dr, 0.) + 1.e-5 +
+                  glm::max(glm::abs(lo), glm::abs(hi)) * double(3 * std::numeric_limits<float>::epsilon());
+    rp::Array<rp::Vector3> points(allocator), normals(allocator);
+    rp::Array<uint32_t> ids(allocator);
+    const rp::ConcaveShape& index = surface;
+    index.computeOverlappingTriangles({rpPoint(Vec3(lo - pad)), rpPoint(Vec3(hi + pad))}, points, normals, ids,
+                                      allocator);
+    const auto point = [&](size_t i) {
+        const auto& v = points[i];
+        return D(v.x, v.y, v.z);
+    };
+    const auto length = glm::length((motion.va + motion.vb) * .5);
+    const bool sliding = !end && !sensor && length > 0;
+    const Motion fixed(D(0), D(0), 0);
+    std::optional<Impact3D> best;
+    int triangle = -1;
+    double approach = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const Triangle f(point(3 * i), point(3 * i + 1), point(3 * i + 2));
+        if (sliding) {
+            // A parallel move on a flat tiled floor can graze a different
+            // triangle's edge. The plane already bounds every such edge.
+            const double h = f.height(a), k = f.height(b), v = glm::dot(f.normal, motion.va);
+            if ((std::min(h, k) >= motion.r - tolerance && v >= -1.e-9 * length) ||
+                (std::max(h, k) <= tolerance - motion.r && v <= 1.e-9 * length))
+                continue;
+        }
+        const auto hit = advanceMotion(motion, fixed, nullptr, &f);
+        if (!hit)
+            continue;
+        const double speed = -glm::dot(motion.va, D(hit->normal));
+        if (sliding && !hit->fraction && hit->depth <= tolerance && speed <= 1.e-9 * length)
+            continue;
+        // RP3D 0.10.2 ConcaveMeshShape::computeTriangleShapeId offsets the
+        // dense triangle index by the face count. RaycastInfo has no offset.
+        const int face = int(ids[i] - surface.getNbTriangles());
+        if (best && std::tuple{best->fraction, -best->depth, -approach, triangle} <=
+                        std::tuple{hit->fraction, -hit->depth, -speed, face})
+            continue;
+        approach = speed;
+        triangle = face;
+        best = hit;
+    }
+    if (!best)
+        return {};
+    return ShapeHit3D{name,
+                      Vec3(origin + basis * D(best->point)),
+                      Vec3(basis * D(best->normal)),
+                      float(length * best->fraction),
+                      best->depth,
+                      sensor,
+                      best->fraction,
+                      triangle,
+                      std::string(mesh.material(triangle))};
+}
 bool earlier(const ShapeHit3D& a,const ShapeHit3D& b) {
     return std::tie(a.fraction,a.distance,a.id)<std::tie(b.fraction,b.distance,b.id);
 }
@@ -288,8 +429,11 @@ std::optional<ShapeHit3D> Collision3D::collect(const Capsule3D& shape,Vec3 delta
             (!body.sensor && filter.mode==QueryMode::sensors)) continue;
         const auto& id=*static_cast<const std::string*>(item.handle->getUserData());
         if (id==filter.ignore || id==skip) continue;
-        auto hit=end?traceBody(Motion(shape,*end),body,item.handle->getTransform(),id):
-                     cast(shape,direction,length,body,item.handle->getTransform(),id);
+        const auto& pose = item.handle->getTransform();
+        auto hit = item.surface ? castSurface(shape, delta, end, pose, id, body.sensor, *item.surface->shape,
+                                              *item.surface->geometry->source, probes.allocator)
+                   : end        ? traceBody(Motion(shape, *end), body, pose, id)
+                                : cast(shape, direction, length, body, pose, id);
         if (!hit) continue;
         if (hits) hits->push_back(std::move(*hit));
         else if (!first || earlier(*hit,*first)) first=std::move(hit);

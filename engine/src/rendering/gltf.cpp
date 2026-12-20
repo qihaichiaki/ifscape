@@ -143,14 +143,6 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
     dst.upload(vertices,indices);
 }
 
-bool selected(const cgltf_data& data,const cgltf_node& node) {
-    if (!data.scenes_count) return true;
-    const auto* scene=data.scene?data.scene:&data.scenes[0];
-    const auto* top=&node;
-    while (top->parent) top=top->parent;
-    for (size_t i=0;i<scene->nodes_count;++i) if (scene->nodes[i]==top) return true;
-    return false;
-}
 } // namespace
 
 Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
@@ -162,7 +154,8 @@ Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
         model.bindPose=model.evaluate({});
         for (size_t i=0;i<data->nodes_count;++i) {
             const auto& node=data->nodes[i];
-            if (!node.mesh || !selected(*data,node)) continue;
+            if (!node.mesh || !animation::selected(*data, node))
+                continue;
             for (size_t j=0;j<node.mesh->primitives_count;++j) {
                 const auto& p=node.mesh->primitives[j];
                 auto& dst=model.geometry.emplace_back();

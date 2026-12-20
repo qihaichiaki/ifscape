@@ -182,6 +182,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     try {
         const auto description = s.data->json(s.scene);
         c.world=World::fromJson(description);
+        c.world.media_ = s.assets;
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
     } catch (const std::exception& e) { throw std::runtime_error(s.scene+": "+e.what()); }
@@ -601,6 +602,7 @@ Json Runtime::inspect() const {
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
+    live_->physics.describeMeshes(c.world, j["resources"]);
     if (live_->acoustics.used()) j["audio"]["acoustics"]=c.acousticInfo();
     auto& perf=j["performance"];
     perf = {{"fps", fps_},

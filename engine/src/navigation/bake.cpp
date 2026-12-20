@@ -28,10 +28,18 @@ struct Surfaces {
         lo = glm::min(lo, glm::min(a, glm::min(b, c)));
         hi = glm::max(hi, glm::max(a, glm::max(b, c)));
     }
-    void solid(const Entity& e) {
+    void solid(const World& world, const Entity& e) {
         const auto& shape = *e.body3d;
         const Vec3 center = e.position + shape.displacement(e.rotation);
         const glm::mat3 basis = glm::mat3_cast(glm::quat(glm::radians(e.rotation)));
+        if (shape.shape == "mesh") {
+            const auto& mesh = *world.collisionMesh(e);
+            const bool mirror = (e.scale.x < 0) ^ (e.scale.y < 0) ^ (e.scale.z < 0);
+            const auto vertex = [&](uint32_t index) { return center + basis * (e.scale * mesh.vertices[index]); };
+            for (const auto& f : mesh.faces)
+                append(vertex(f.a), vertex(mirror ? f.c : f.b), vertex(mirror ? f.b : f.c));
+            return;
+        }
         const Vec3 half = shape.size * .5f;
         require(half.x > 0 && half.y > 0 && half.z > 0, "invalid body dimensions");
         if (shape.shape == "box") {
@@ -176,7 +184,7 @@ Data bake(const World& world, const NavSettings3D& s, std::span<const NavLink3D>
     Surfaces model(s.slope);
     for (const auto& [id, e] : world.entities()) {
         if (e.body3d && !e.body3d->sensor && e.body3d->type == "static" && (e.body3d->category & s.mask))
-            model.solid(e);
+            model.solid(world, e);
     }
     for (size_t i = 0; i < extra.indices.size(); i += 3) {
         const auto a = extra.indices[i], b = extra.indices[i + 1], c = extra.indices[i + 2];

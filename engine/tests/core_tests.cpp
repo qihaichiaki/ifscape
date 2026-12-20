@@ -723,6 +723,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "soundbank.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
+#include "mesh3d.hpp"
 #include "character3d.hpp"
 #include "footing3d.hpp"
 #include "navigation3d.hpp"
@@ -1801,7 +1802,13 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        collision3DTests(); motionContactTests(); character3DTests(); footing3DTests(); navigation3DTests(); clusterTests();
+        collision3DTests();
+        mesh3DTests();
+        motionContactTests();
+        character3DTests();
+        footing3DTests();
+        navigation3DTests();
+        clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); arrivalTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';

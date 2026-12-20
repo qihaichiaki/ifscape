@@ -190,6 +190,9 @@ struct Body3D {
     bool sensor = false, lockRotation = true, gravity = true;
     uint16_t category = 1, mask = 0xffff; // Both bodies must accept the other's category.
     Vec3 localOffset{0}; // metres in body axes, independent of mesh scale
+    // Static "mesh" uses the entity's scale and the model's own dimensions.
+    // Leave this empty to use mesh.model, or specify a simplified proxy.
+    std::string model;
     Vec3 displacement(Vec3 rotation) const;
 };
 struct Entity : Transform {
@@ -258,6 +261,7 @@ struct Ocean {
     WaterSample sample(Vec2 xz, double worldTime, float radius=0) const;
 };
 
+struct CollisionMesh3D;
 class World {
 public:
     std::string name;
@@ -281,6 +285,9 @@ public:
     const auto& acousticZones() const { return zones_; }
     void setEmitter3D(const std::string& id,std::optional<Emitter3D> value);
     void setAcousticZone(const std::string& id,std::optional<AcousticZone> value);
+    // Procedural colliders use a scene-local @name, file-backed ones load on demand.
+    void defineCollisionMesh(std::string name, CollisionMesh3D geometry);
+    const std::shared_ptr<const CollisionMesh3D>& collisionMesh(const Entity& entity) const;
     Mat4 matrix(const std::string& id) const;
     Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
     Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
@@ -289,7 +296,10 @@ public:
     Json toJson() const;
 private:
     friend class Physics;
-    void validatePhysics() const;
+    friend class Runtime;
+    std::weak_ptr<class Assets> media_;
+    mutable std::map<std::string, std::shared_ptr<const CollisionMesh3D>> collisionMeshes_;
+    std::pair<bool, bool> validatePhysics(bool mount = false) const;
     uint64_t nextInstance_ = 1;
     std::map<std::string,Entity> objects_;
     std::map<std::string,Emitter3D> emitters_;
@@ -436,7 +446,13 @@ struct TrailSample {
     Color baseColor{1};
 };
 struct Contact { std::string a, b; bool sensor = false; };
-struct Hit { std::string id; Vec3 point{0}, normal{0}; float distance = 0; };
+struct Hit {
+    std::string id;
+    Vec3 point{0}, normal{0};
+    float distance = 0;
+    int triangle = -1;
+    std::string material;
+};
 struct Event { std::string type; Json data; };
 struct ScreenRegion {
     Rect bounds;

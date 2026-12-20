@@ -1,5 +1,6 @@
 #pragma once
 #include "physics.hpp"
+#include <ifscape/collision3d.hpp>
 #include <reactphysics3d/reactphysics3d.h>
 #include <reactphysics3d/collision/broadphase/DynamicAABBTree.h>
 #include <reactphysics3d/memory/DefaultAllocator.h>
@@ -7,10 +8,28 @@
 namespace ifscape {
 namespace rp = reactphysics3d;
 struct Physics::Space : rp::EventListener {
+    // A single tree for all instances of one source and reflection. Scaling
+    // changes the shape's normal table, not the triangle acceleration tree.
+    struct Geometry {
+        std::shared_ptr<const CollisionMesh3D> source;
+        rp::TriangleMesh* triangles{};
+        size_t shapes{};
+    };
+    struct Surface {
+        Geometry* geometry{};
+        Vec3 scale{1};
+        rp::ConcaveMeshShape* shape{};
+        size_t uses{};
+    };
+    std::map<std::pair<const CollisionMesh3D*, int>, Geometry> geometry;
+    std::map<std::tuple<const CollisionMesh3D*, float, float, float>, Surface> surfaces;
+    Surface* acquire(const std::shared_ptr<const CollisionMesh3D>& mesh, Vec3 scale);
+    void release(Surface& surface);
     struct Item {
         rp::RigidBody* handle{};
         uint64_t instance{};
         rp::CollisionShape* shape{};
+        Surface* surface{};
         Body3D definition;
         Vec3 lastPosition{0}, lastRotation{0};
         int probeNode=-1;

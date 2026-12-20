@@ -64,6 +64,18 @@ Document openDocument(Assets& assets,const std::string& name) {
     expect(result==cgltf_result_success,"validation failed (cgltf "+std::to_string(result)+")");
     return data;
 }
+bool selected(const cgltf_data& data, const cgltf_node& node) {
+    if (!data.scenes_count)
+        return true;
+    const auto* scene = data.scene ? data.scene : &data.scenes[0];
+    const auto* top = &node;
+    while (top->parent)
+        top = top->parent;
+    for (size_t i = 0; i < scene->nodes_count; ++i)
+        if (scene->nodes[i] == top)
+            return true;
+    return false;
+}
 void loadRig(Rig& model,const cgltf_data& data) {
     for (size_t i=0;i<data.nodes_count;++i) {
         const auto& node=data.nodes[i];

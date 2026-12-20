@@ -318,6 +318,40 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(paths, {"/buffers/0/uri", "/buffers/1/uri", "/bufferViews/0", "/images/0/uri",
                                  "/meshes/0/primitives/0/mode", "/skins/0/joints"})
 
+    def test_mesh_collider_uses_selected_scene_and_static_proxy(self):
+        file = self.source / "assets" / "walk.gltf"
+        model = {
+            "asset": {"version": "2.0"},
+            "scene": 1,
+            "scenes": [{"nodes": [0]}, {"nodes": [1]}],
+            "nodes": [{"mesh": 0, "skin": 0}, {"children": [2]}, {"mesh": 0}],
+            "accessors": [{"componentType": 5126, "count": 3, "type": "VEC3"}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        }
+        write_json(file, model)
+        row = {"id": "walk", "body3d": {"shape": "mesh"}, "mesh": {"model": "assets/walk.gltf"}, "scale": [-1, 1, 0.5]}
+        scene = {"name": "walk", "entities": [row]}
+        write_json(self.scene, scene)
+        self.assertTrue(validate(self.game)["ok"])
+        row["body3d"]["model"] = "assets/walk.gltf"
+        row["mesh"]["model"] = "@cube"
+        write_json(self.scene, scene)
+        self.assertTrue(validate(self.game)["ok"])
+        model["scene"] = 0
+        model["meshes"][0]["primitives"][0]["targets"] = [{}]
+        write_json(file, model)
+        issues = {i["path"] for i in validate(self.game)["issues"]}
+        self.assertTrue({"/nodes/0", "/meshes/0/primitives/0/targets"} <= issues)
+        row["scale"][0] = 0
+        row["body3d"].update(type="kinematic", model="")
+        write_json(self.scene, scene)
+        issues = {i["path"] for i in validate(self.game)["issues"]}
+        self.assertTrue({"/entities/0/scale", "/entities/0/body3d/type", "/entities/0/body3d/model"} <= issues)
+        self.assertNotIn("/nodes/0", issues)
+        row.update(scale=[1, 1, 1], body3d={"shape": "mesh", "model": "@island"})
+        write_json(self.scene, scene)
+        self.assertTrue(validate(self.game)["ok"])
+
     def test_glb_chunks_and_declared_lengths(self):
         file = self.source / "assets" / "model.glb"
         meta = b'{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}'

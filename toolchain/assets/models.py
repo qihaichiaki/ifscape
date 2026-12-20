@@ -72,7 +72,7 @@ def _resource_length(file: Path, assets: Path, uri: str) -> int:
     return target.stat().st_size
 
 
-def check_model(file: Path, assets: Path, issue):
+def check_model(file: Path, assets: Path, issue, *, collision=False):
     data, binary = _metadata(file)
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
         issue("/asset/version", "expected glTF 2.0")
@@ -160,3 +160,77 @@ def check_model(file: Path, assets: Path, issue):
                     issue(where + "/indices", "invalid index accessor")
             if isinstance(primitive.get("extensions"), dict) and "KHR_draco_mesh_compression" in primitive["extensions"]:
                 issue(where + "/extensions", "export an uncompressed triangle mesh")
+    if collision:
+        _collision(data, issue)
+
+
+def _collision(data, issue):
+    """Check the same active scene and triangle budget as the CPU collision loader."""
+
+    def item(array, index):
+        if (
+            isinstance(array, list)
+            and type(index) is int
+            and 0 <= index < len(array)
+            and isinstance(array[index], dict)
+        ):
+            return array[index]
+        return {}
+
+    nodes, meshes = data.get("nodes", []), data.get("meshes", [])
+    if not isinstance(nodes, list):
+        return
+    scenes = data.get("scenes", [])
+    if scenes:
+        roots = item(scenes, data.get("scene", 0)).get("nodes")
+        if not isinstance(roots, list):
+            issue("/scenes", "invalid default scene for mesh collider")
+            return
+        queue, selected = list(roots), set()
+        while queue:
+            index = queue.pop()
+            if type(index) is not int or not 0 <= index < len(nodes) or index in selected:
+                issue("/nodes", "expected a tree of nodes in the collision scene")
+                return
+            selected.add(index)
+            children = item(nodes, index).get("children")
+            if isinstance(children, list):
+                queue.extend(children)
+    else:
+        selected = range(len(nodes))
+    vertices = triangles = 0
+    accessors = data.get("accessors")
+    for i in sorted(selected):
+        node = item(nodes, i)
+        if "mesh" not in node:
+            continue
+        extensions = node.get("extensions")
+        if "skin" in node or isinstance(extensions, dict) and "EXT_mesh_gpu_instancing" in extensions:
+            issue(f"/nodes/{i}", "use a static collider proxy without skin or GPU instancing")
+        index = node["mesh"]
+        primitives = item(meshes, index).get("primitives")
+        if not isinstance(primitives, list):
+            issue(f"/nodes/{i}/mesh", "missing collision mesh")
+            continue
+        for j, part in enumerate(primitives):
+            if not isinstance(part, dict) or not isinstance(part.get("attributes"), dict):
+                continue
+            path = f"/meshes/{index}/primitives/{j}"
+            if part.get("targets"):
+                issue(path + "/targets", "use a static collider proxy without morph targets")
+            positions = item(accessors, part["attributes"].get("POSITION"))
+            indices = item(accessors, part["indices"]) if "indices" in part else positions
+            if positions.get("type") != "VEC3":
+                issue(path + "/attributes/POSITION", "expected VEC3 for mesh collider")
+            if type(positions.get("count")) is int:
+                vertices += positions["count"]
+            count = indices.get("count")
+            if type(count) is not int or count < 3 or count % 3 or ("indices" in part and "sparse" in indices):
+                issue(path, "expected complete triangles and non-sparse indices")
+                continue
+            triangles += count // 3
+            if triangles > 262144 or vertices > 786432:
+                issue(path, "mesh collider exceeds 262144 triangles or 786432 vertices, use a simpler proxy")
+                return
+    if not triangles:
+        issue("/nodes", "default scene has no collision triangles")

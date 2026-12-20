@@ -1,6 +1,7 @@
 #include "space.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
+#include <stdexcept>
 
 namespace ifscape {
 namespace {
@@ -23,8 +24,14 @@ struct Nearest : rp::RaycastCallback {
     rp::decimal notifyRaycastHit(const rp::RaycastInfo& hit) override {
         if (hit.collider->getIsTrigger() || id(hit.body)==ignore) return -1;
         const float distance = hit.hitFraction*length;
-        if (!result || distance<result->distance || (distance==result->distance && id(hit.body)<result->id))
+        if (!result || distance < result->distance || (distance == result->distance && id(hit.body) < result->id)) {
             result = Hit{id(hit.body),gv(hit.worldPoint),gv(hit.worldNormal),distance};
+            if (hit.triangleIndex >= 0 && hit.collider->getUserData()) {
+                result->triangle = hit.triangleIndex;
+                result->material =
+                    static_cast<const CollisionMesh3D*>(hit.collider->getUserData())->material(hit.triangleIndex);
+            }
+        }
         return result->distance/length;
     }
 };
@@ -45,7 +52,10 @@ void Physics::Space::remove(Item& item) {
     if (item.definition.sensor) --sensorCount;
     if (item.probeNode>=0) probes->tree.removeObject(item.probeNode);
     backend->destroyRigidBody(item.handle);
-    if (item.definition.shape=="sphere") common.destroySphereShape(static_cast<rp::SphereShape*>(item.shape));
+    if (item.surface)
+        release(*item.surface);
+    else if (item.definition.shape == "sphere")
+        common.destroySphereShape(static_cast<rp::SphereShape*>(item.shape));
     else if (item.definition.shape=="capsule") common.destroyCapsuleShape(static_cast<rp::CapsuleShape*>(item.shape));
     else common.destroyBoxShape(static_cast<rp::BoxShape*>(item.shape));
 }
@@ -80,10 +90,13 @@ void Physics::Space::sync(World& world) {
     backend->setGravity(rv(world.gravity3d));
     for (auto it=items.begin(); it!=items.end();) {
         auto* e = world.find(it->first);
-        if (!e || e->instance!=it->second.instance || !e->body3d || changed(it->second.definition,*e->body3d)) {
+        const auto* surface = it->second.surface;
+        if (!e || e->instance != it->second.instance || !e->body3d || changed(it->second.definition, *e->body3d) ||
+            (surface && (surface->scale != e->scale || surface->geometry->source != world.collisionMesh(*e)))) {
             remove(it->second);
             it = items.erase(it);
-        } else ++it;
+        } else
+            ++it;
     }
     for (const auto& [name,e] : world.entities()) {
         if (!e.body3d) continue;
@@ -92,6 +105,14 @@ void Physics::Space::sync(World& world) {
         auto& item = it->second;
         const Vec3 center = e.position+b.displacement(e.rotation);
         if (created) {
+            if (b.shape == "mesh") {
+                try {
+                    item.surface = acquire(world.collisionMesh(e), e.scale);
+                } catch (...) {
+                    items.erase(it);
+                    throw;
+                }
+            }
             item.instance=e.instance;
             item.definition = b;
             if (b.sensor) ++sensorCount;
@@ -99,10 +120,15 @@ void Physics::Space::sync(World& world) {
             body->setUserData(const_cast<std::string*>(&it->first));
             body->setType(b.type=="dynamic" ? rp::BodyType::DYNAMIC :
                           b.type=="kinematic" ? rp::BodyType::KINEMATIC : rp::BodyType::STATIC);
-            if (b.shape=="sphere") item.shape = common.createSphereShape(b.size.x*.5f);
+            if (item.surface)
+                item.shape = item.surface->shape;
+            else if (b.shape == "sphere")
+                item.shape = common.createSphereShape(b.size.x * .5f);
             else if (b.shape=="capsule") item.shape = common.createCapsuleShape(b.size.x*.5f,b.size.y-b.size.x);
             else item.shape = common.createBoxShape(rv(b.size*.5f));
             auto* collider = body->addCollider(item.shape,rp::Transform::identity());
+            if (item.surface)
+                collider->setUserData(const_cast<CollisionMesh3D*>(item.surface->geometry->source.get()));
             collider->setIsTrigger(b.sensor);
             collider->setCollisionCategoryBits(b.category);
             collider->setCollideWithMaskBits(b.mask);
@@ -110,7 +136,8 @@ void Physics::Space::sync(World& world) {
             material.setMassDensity(b.density);
             material.setBounciness(b.restitution);
             material.setFrictionCoefficient(b.friction);
-            body->updateMassPropertiesFromColliders();
+            if (!item.surface)
+                body->updateMassPropertiesFromColliders();
             if (b.lockRotation) body->setAngularLockAxisFactor({0,0,0});
             updateProbe(item);
         } else if (center!=item.lastPosition || e.rotation!=item.lastRotation) {

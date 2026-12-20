@@ -13,7 +13,9 @@ public:
     std::optional<Hit> raycast(Vec3 start, Vec3 direction, float length, const std::string& ignore = {},
                                uint16_t mask = 0xffff) const;
     size_t count() const;
-private:
+    void describeMeshes(const World& world, Json& resources) const;
+
+  private:
     friend class Collision3D;
     struct Plane;
     struct Space;

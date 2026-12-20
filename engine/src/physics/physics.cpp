@@ -6,13 +6,12 @@ namespace ifscape {
 Physics::Physics() = default;
 Physics::~Physics() = default;
 void Physics::sync(World& world) {
-    world.validatePhysics();
-    if (!plane_ || !space_) {
-        for (const auto& [id,e] : world.entities()) {
-            if (e.body2d && !plane_) plane_ = std::make_unique<Plane>();
-            if (e.body3d && !space_) space_ = std::make_unique<Space>();
-        }
-    }
+    // Resolve all file references before removing bodies from a live world.
+    const auto [flat, spatial] = world.validatePhysics(true);
+    if (flat && !plane_)
+        plane_ = std::make_unique<Plane>();
+    if (spatial && !space_)
+        space_ = std::make_unique<Space>();
     if (plane_) plane_->sync(world);
     if (space_) space_->sync(world);
 }
@@ -31,5 +30,36 @@ std::optional<Hit> Physics::raycast(Vec3 origin,Vec3 direction,float distance,co
 }
 size_t Physics::count() const {
     return (space_ ? space_->items.size() : 0) + (plane_ ? plane_->items.size() : 0);
+}
+void Physics::describeMeshes(const World& world, Json& resources) const {
+    if (world.collisionMeshes_.empty())
+        return;
+    auto& info = resources["collision"];
+    std::map<const CollisionMesh3D*, size_t> uses;
+    size_t instances = 0;
+    if (space_)
+        for (const auto& [key, surface] : space_->surfaces) {
+            instances += surface.uses;
+            uses[surface.geometry->source.get()] += surface.uses;
+        }
+    info = {{"instances", instances},
+            {"shapes", space_ ? space_->surfaces.size() : 0},
+            {"trees", space_ ? space_->geometry.size() : 0}};
+    for (const auto& [file, mesh] : world.collisionMeshes_) {
+        auto& item = info["models"][file];
+        item = {{"vertices", mesh->vertices.size()},
+                {"triangles", mesh->faces.size()},
+                {"discarded", mesh->discarded},
+                {"instances", uses[mesh.get()]}};
+        auto& materials = item["materials"] = Json::array();
+        for (const auto& material : mesh->materials) {
+            if (materials.size() == 64) {
+                item["truncated"] = true;
+                break;
+            }
+            if (!material.empty())
+                materials.push_back(material);
+        }
+    }
 }
 } // namespace ifscape

@@ -43,10 +43,12 @@ add_library(ifscape_core STATIC
   src/core/hash.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
+  src/physics/mesh3d.cpp
   src/physics/physics.cpp
   src/physics/plane.cpp
   src/physics/platform2d.cpp
   src/physics/space.cpp
+  src/physics/surface3d.cpp
   src/runtime/gamepads.cpp
   src/runtime/input_track.cpp
   src/runtime/interaction.cpp

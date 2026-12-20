@@ -184,7 +184,9 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if constexpr (std::is_same_v<Type,Body2D>) a("gravityScale",v.gravityScale);
         else {
             a("gravity",v.gravity); a("localOffset",v.localOffset);
-            a("category",v.category); a("mask",v.mask);
+            a("category", v.category);
+            a("mask", v.mask);
+            a("model", v.model);
         }
     } else if constexpr (std::is_same_v<Type,Camera2D>) {
         a("center",v.center); a("zoom",v.zoom);
@@ -262,6 +264,7 @@ template<int N> bool finiteVector(const glm::vec<N,float>& v) {
     for (int i=0;i<N;++i) if (!std::isfinite(v[i])) return false;
     return true;
 }
+bool assetPath(std::string_view path);
 template<class Body> void validateBody(const Entity& e, const Body& b) {
     // Called before mutating either physics world, including for runtime edits.
     auto check=[&](bool ok,const char* why) {
@@ -280,8 +283,20 @@ template<class Body> void validateBody(const Entity& e, const Body& b) {
     } else {
         check(finiteVector(b.localOffset) && finiteVector(e.position+b.displacement(e.rotation)),
               "invalid local physics offset");
-        check(b.shape=="box" || b.shape=="sphere" || b.shape=="capsule","expected box, sphere or capsule");
+        check(b.shape == "box" || b.shape == "sphere" || b.shape == "capsule" || b.shape == "mesh",
+              "expected box, sphere, capsule or mesh");
         if (b.shape=="capsule") check(b.size.y>b.size.x,"capsule height must exceed diameter");
+        if (b.shape == "mesh") {
+            check(b.type == "static", "mesh colliders must be static");
+            check(finiteVector(e.scale) && glm::all(glm::greaterThanEqual(glm::abs(e.scale), Vec3(1.e-6f))) &&
+                      glm::all(glm::lessThanEqual(glm::abs(e.scale), Vec3(1.e5f))),
+                  "mesh collider needs absolute scale between 0.000001 and 100000");
+            const auto& model = b.model.empty() && e.mesh ? e.mesh->model : b.model;
+            const bool generated = !b.model.empty() && model.starts_with("@") && model.size() > 1;
+            check(generated || (assetPath(model) && (model.ends_with(".gltf") || model.ends_with(".glb"))),
+                  "mesh collider requires a glTF model or a generated @name");
+        } else
+            check(b.model.empty(), "body3d.model requires shape mesh");
     }
 }
 } // namespace
@@ -459,13 +474,23 @@ Vec3 World::worldPoint(const std::string& id,Vec3 point) const {
     require(finiteVector(result),id+": invalid point or transform");
     return result;
 }
-void World::validatePhysics() const {
+std::pair<bool, bool> World::validatePhysics(bool mount) const {
     if (!finiteVector(gravity2d) || !finiteVector(gravity3d)) throw std::invalid_argument("invalid world gravity");
+    bool plane = false, space = false;
     for (const auto& [id,e] : objects_) {
         if (e.body2d && e.body3d) throw std::invalid_argument(id+": conflicting physics dimensions");
-        if (e.body2d) validateBody(e,*e.body2d);
-        if (e.body3d) validateBody(e,*e.body3d);
+        if (e.body2d) {
+            plane = true;
+            validateBody(e, *e.body2d);
+        }
+        if (e.body3d) {
+            space = true;
+            validateBody(e, *e.body3d);
+            if (mount && e.body3d->shape == "mesh")
+                collisionMesh(e);
+        }
     }
+    return {plane, space};
 }
 namespace {
 void validateComponent(const Camera3D& c) {

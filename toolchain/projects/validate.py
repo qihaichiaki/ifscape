@@ -48,6 +48,7 @@ class Check:
         self.issues = []
         self.sound_banks = []
         self.acoustic_scenes = []
+        self.collision_models = set()
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -228,7 +229,10 @@ class Check:
         self.obj(path, obj, "properties")
         if "body2d" in obj and "body3d" in obj:
             self.issue(path, "an entity can only have one physics body")
-        for key, size, shapes in (("body2d", 2, ("box", "circle")), ("body3d", 3, ("box", "sphere", "capsule"))):
+        for key, size, shapes in (
+            ("body2d", 2, ("box", "circle")),
+            ("body3d", 3, ("box", "sphere", "capsule", "mesh")),
+        ):
             if key not in obj:
                 continue
             if obj.get("parent"):
@@ -253,6 +257,10 @@ class Check:
                 self.issue(where + "/size", "capsule height must exceed its diameter")
             if size == 3:
                 self.fields(where, body, vectors={"localOffset": 3})
+                if body.get("shape") == "mesh":
+                    self.mesh_collider(path, obj, body)
+                elif body.get("model", "") != "":
+                    self.issue(where + "/model", "body3d.model requires shape mesh")
                 for field in ("category", "mask"):
                     if field in body and (type(body[field]) is not int or not 0 <= body[field] <= 65535):
                         self.issue(where + "/" + field, "expected an unsigned 16-bit integer")
@@ -484,6 +492,29 @@ class Check:
                 name = parents[name]
             checked.update(chain)
 
+    def mesh_collider(self, path, obj, body):
+        where = path + "/body3d"
+        if body.get("type", "static") != "static":
+            self.issue(where + "/type", "mesh colliders must be static")
+        scale = obj.get("scale")
+        if vector(scale, 3) and any(not 1.0e-6 <= abs(x) <= 1.0e5 for x in scale):
+            self.issue(path + "/scale", "expected absolute mesh scale in 0.000001..100000")
+        name = body.get("model", "")
+        if isinstance(name, str) and name.startswith("@") and len(name) > 1:
+            return  # a game-created mesh, checked at runtime
+        if name == "" and isinstance(obj.get("mesh"), dict):
+            name = obj["mesh"].get("model")
+        if (
+            not isinstance(name, str)
+            or not name.endswith((".gltf", ".glb"))
+            or len(name.encode("utf-8", "replace")) > 240
+        ):
+            self.issue(where + "/model", "expected a static glTF model in body3d.model or mesh.model")
+            return
+        if body.get("model"):
+            self.reference(where + "/model", name)
+        self.collision_models.add(name)
+
     def probe_file(self, path, name):
         if not isinstance(name, str) or not name.endswith(".ibl") or len(name.encode("utf-8", "replace")) > 240:
             self.issue(path, "expected a baked assets/*.ibl probe")
@@ -506,7 +537,7 @@ class Check:
                 self.issue("", str(exc))
             return
         if ext in (".gltf", ".glb"):
-            check_model(file, self.project.path / "assets", self.issue)
+            check_model(file, self.project.path / "assets", self.issue, collision=self.file in self.collision_models)
             return
         if ext not in (".png", ".wav", ".ogg"):
             return

@@ -37,7 +37,13 @@ Json ray(const Context& c,Vec2 pixel) {
 Json raycast(const Context& c,Vec3 origin,Vec3 direction,float range,const std::string& ignore,uint16_t mask) {
     const auto hit=c.raycast(origin,direction,range,ignore,mask);
     if (!hit) return nullptr;
-    return {{"id",hit->id},{"point",vec(hit->point)},{"normal",vec(hit->normal)},{"distance",hit->distance}};
+    Json result = {
+        {"id", hit->id}, {"point", vec(hit->point)}, {"normal", vec(hit->normal)}, {"distance", hit->distance}};
+    if (hit->triangle >= 0) {
+        result["triangle"] = hit->triangle;
+        result["material"] = hit->material;
+    }
+    return result;
 }
 namespace {
 void fields(const Json& value,std::initializer_list<std::string_view> names) {
@@ -80,8 +86,14 @@ Capsule3D capsule(const Json& shape) {
     return {point(shape.at("a")),point(shape.at("b")),r};
 }
 Json surface(const ShapeHit3D& hit) {
-    return {{"id",hit.id},{"point",vec(hit.point)},{"normal",vec(hit.normal)},{"distance",hit.distance},
-            {"depth",hit.depth},{"sensor",hit.sensor},{"fraction",hit.fraction}};
+    Json result = {
+        {"id", hit.id},       {"point", vec(hit.point)}, {"normal", vec(hit.normal)}, {"distance", hit.distance},
+        {"depth", hit.depth}, {"sensor", hit.sensor},    {"fraction", hit.fraction}};
+    if (hit.triangle >= 0) {
+        result["triangle"] = hit.triangle;
+        result["material"] = hit.material;
+    }
+    return result;
 }
 } // namespace
 
