@@ -154,6 +154,8 @@ python ifscape.py inspect vale --script journey.json --track-audio --mix-audio -
 
 Windows 离线混音每步推进 800 个立体声采样帧。`audioMix` 中的 `channelPeaks` 保留截幅前的峰值，`clippedSamples` 统计超限的声道采样数，`overloads` 给出最早 16 个超限步骤。`audioEvents` 记录游戏发出的控制指令，`final.audio.loops` 列出仍在运行的槽位和目标值。重复的相同循环参数会合并。回放最多记录 65,536 条声音指令，长时间采样可降低连续参数的更新频率并采用适度渐变。
 
+Windows 上可用 `inspect --pace 1:180 --report run.json` 让设备按实际节奏静音回放，脚本须覆盖该区间。若 `pace.audio.activated` 为真，检查 `pace.audio.callback`。每次回调的预算为请求的采样帧数除以 48,000 秒。耗时含等待混音锁的时间。整个设备会话的 `overBudget` 为超时次数，`worst.fraction` 为最高预算占比，超过 1 表示混音花的时间多于该块音频时长。它提示有断音风险，无法直接推断设备缓冲是否耗尽。`p95Ms` 使用最近至多 256 次回调。发给玩家的发行包省去该计时。
+
 Windows 和 Web 的定时回放及 Studio 的跳转都会累积变速段中的进度。Windows 使用分数采样滤波，Web 播放交给 Web Audio。检查事件与起始位置可以跨端对照，设备时钟、采样率和滤波差异仍会影响最终波形。浏览器的定时监测读到的是间歇采样的峰值。
 
 `prepare` 事件也会在无设备回放中记录。它没有声音，Studio 回看不会把预热当作播放。`final.audio` 中 `pagedClips`、`decodedBytes` 和 `decoderBytes` 可以帮助估算常驻内存。`pageFaults` 记录解码失败后输出静音的页数，正常应为 0。Web 还可检查 `bufferBytes`、`idleBufferBytes`、`pendingBufferBytes` 和 `preparedClips`。这些统计反映真实播放环境，自动化跨端比对请使用 `audioEvents` 和 `pace.audioStart` 的 48 kHz 逻辑游标。

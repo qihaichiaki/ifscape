@@ -104,5 +104,25 @@ void headphoneTests(Assets& assets, const fs::path& folder) {
     const auto phase = seek->replayVoices()[0].at("sourceFrame");
     seek->headphones(false);
     check(seek->replayVoices()[0].at("sourceFrame") == phase, "switching output mode preserves loop phase");
+    const auto change = [&](bool from, bool toggle) {
+        auto session = std::make_unique<Sound>(assets);
+        if (from)
+            session->headphones(true);
+        session->loopFromCamera(3, "ear-pair.ogg", {1, 0, 0}, camera, .5f, 10, 1, 0);
+        session->mix(out.data(), 643);
+        if (toggle)
+            session->headphones(!from);
+        std::vector<float> pcm(2 * 2048);
+        session->mix(pcm.data(), 2048);
+        session->collectHeadphones();
+        check(session->stats()["headphones"]["active"] == unsigned(from != toggle),
+              "output transition releases the old path on completion");
+        return pcm;
+    };
+    const auto stereo = change(false, false), headset = change(true, false);
+    const auto on = change(false, true), off = change(true, true);
+    check(on.front() == stereo.front() && off.front() == headset.front() &&
+              std::equal(stereo.begin() + 2400, stereo.end(), off.begin() + 2400),
+          "mode switch begins at the old sample and reaches the other path without a seek");
 }
 #endif

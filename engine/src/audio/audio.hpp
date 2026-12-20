@@ -194,6 +194,7 @@ private:
 #ifdef _WIN32
     std::atomic_bool finishedPoints_{};
     static void seekImpact(Voice&);
+    static void skipLoopMode(LoopVoice&, uint32_t);
     bool pointSource(Voice&, float*, float*, size_t);
     bool pointSource(LoopVoice&, float*, float*, size_t, bool);
     Json headphoneStats() const;

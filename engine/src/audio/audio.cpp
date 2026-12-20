@@ -1,6 +1,7 @@
 #include "audio.hpp"
 #include "miniaudio_config.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -565,12 +566,59 @@ struct Sound::Device {
     bool ready = false;
     Sound* target{};
     std::mutex binding;
+#ifndef IFSCAPE_RELEASE
+    // Time real requests, including any wait for a scene or mixer lock.
+    // Offline mixing stays deterministic. No sorting or allocation here.
+    struct Budget {
+        using Clock = std::chrono::steady_clock;
+        std::array<float, 256> recent{};
+        uint64_t calls{}, late{};
+        uint32_t minFrames{}, maxFrames{}, peakFrames{};
+        double peakMs{}, sumMs{}, peakRatio{};
+        void add(Clock::time_point start, uint32_t frames) {
+            if (!frames)
+                return;
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            const double ratio = ms * Sound::rate / (1000. * frames);
+            minFrames = calls ? std::min(frames, minFrames) : frames;
+            maxFrames = std::max(frames, maxFrames);
+            recent[calls++ % recent.size()] = float(ms);
+            sumMs += ms;
+            late += ratio > 1;
+            if (ratio > peakRatio) {
+                peakRatio = ratio;
+                peakMs = ms;
+                peakFrames = frames;
+            }
+        }
+        Json describe() {
+            const auto count = std::min(size_t(calls), recent.size());
+            std::sort(recent.begin(), recent.begin() + count);
+            return {{"calls", calls},
+                    {"overBudget", late},
+                    {"minFrames", minFrames},
+                    {"maxFrames", maxFrames},
+                    {"meanMs", calls ? sumMs / calls : 0},
+                    {"window", count},
+                    {"p95Ms", count ? recent[(count * 95 + 99) / 100 - 1] : 0},
+                    {"worst", {{"fraction", peakRatio}, {"ms", peakMs}, {"frames", peakFrames}}}};
+        }
+    } budget;
+#endif
     static void callback(ma_device* device,void* out,const void*,ma_uint32 frames) {
+#ifndef IFSCAPE_RELEASE
+        const auto started = Budget::Clock::now();
+#endif
         auto& self=*static_cast<Device*>(device->pUserData);
         const std::lock_guard guard(self.binding);
         auto* stereo=static_cast<float*>(out);
-        if (self.target) self.target->mix(stereo,frames);
-        else std::fill_n(stereo,size_t(frames)*2,0.f);
+        if (self.target) {
+            self.target->mix(stereo, frames);
+#ifndef IFSCAPE_RELEASE
+            self.budget.add(started, frames);
+#endif
+        } else
+            std::fill_n(stereo, size_t(frames) * 2, 0.f);
     }
     ~Device() { if (ready) ma_device_uninit(&device); }
 #endif
@@ -1077,7 +1125,7 @@ void Sound::setLoop(unsigned slot,const std::string& file,float gain,float pan,f
         voice.route.set(mix);
     } else voice.route.set(mix,frames);
 #ifdef _WIN32
-    if (!binaural || ears)
+    if (!mix.direction || ears)
         ears.swap(voice.ears);
 #endif
     voice.ramp(target,frames);
@@ -1198,6 +1246,12 @@ void Sound::skipReplayTick() {
     for (auto& tail:tails_) skip(tail);
     for (auto& v:loops_) v.mix(nullptr,frames,false);
     for (auto& v:loopTails_) v.mix(nullptr,frames,true);
+#ifdef _WIN32
+    for (auto& v : loops_)
+        skipLoopMode(v, frames);
+    for (auto& v : loopTails_)
+        skipLoopMode(v, frames);
+#endif
     for (size_t i=0;i<effects_.size();++i) {
         skip(effects_[i]);
 #ifdef _WIN32
@@ -1348,6 +1402,17 @@ void Sound::sampleMonitor() {
 }
 #endif
 Json Sound::stats() const {
+#if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
+    Json callback;
+    if (output_) {
+        Device::Budget copy;
+        {
+            const std::lock_guard guard(output_->binding);
+            copy = output_->budget;
+        }
+        callback = copy.describe();
+    }
+#endif
     const std::lock_guard guard(lock_);
     Json status={{"activated",bool(output_)},{"decodedBytes",decodedBytes_},{"clips",clips_.size()},
             {"requests",requests_},{"music",song_},{"volume",master_},{"loop",music_.loop}};
@@ -1408,6 +1473,8 @@ Json Sound::stats() const {
 #ifndef IFSCAPE_RELEASE
     status["channelPeaks"]=channelPeaks_;
     status["clippedSamples"]=clippedSamples_;
+    if (output_)
+        status["callback"] = std::move(callback);
 #endif
     status["monitorMuted"]=silentMonitor_;
 #elif !defined(IFSCAPE_RELEASE)

@@ -27,6 +27,9 @@ struct Sound::Binaural {
     // Store the exact phase of each queued loop sample. An update to the
     // pitch ramp must not seek across the already generated audio.
     double phase[count]{};
+    Vec2 stereo[count]{};
+    audio::Ramp blend{1};
+    bool stereoOnly() const { return blend.target == 0 && !blend.left(); }
     unsigned offset{count};
     unsigned lead{};
     bool fault{};
@@ -151,14 +154,21 @@ bool Sound::headphones(bool enabled, unsigned ready) {
     std::array<std::shared_ptr<Binaural>, allSlots> next;
     if (enabled) {
         for (size_t i = 0; i < loops_.size(); ++i)
-            if (loops_[i].clip && loops_[i].route.direction)
+            if (loops_[i].clip && loops_[i].route.direction && !loops_[i].ears)
                 next[i] = newPointSource();
     }
     {
         const std::lock_guard guard(lock_);
         headphoneMode_ = enabled;
-        for (size_t i = 0; i < loops_.size(); ++i)
-            loops_[i].ears.swap(next[i]);
+        for (size_t i = 0; i < loops_.size(); ++i) {
+            auto& ears = loops_[i].ears;
+            if (next[i]) {
+                ears.swap(next[i]);
+                ears->blend = audio::Ramp(0);
+            }
+            if (ears)
+                ears->blend.set(enabled ? 1.f : 0.f, rate / 40);
+        }
     }
 #ifndef IFSCAPE_RELEASE
     if (trace)
@@ -170,7 +180,7 @@ void Sound::collectHeadphones() {
     if (!finishedPoints_.load(std::memory_order_relaxed))
         return;
     // Never destroy a system DSP object from the audio callback.
-    std::array<std::shared_ptr<Binaural>, std::tuple_size_v<decltype(effects_)> + allSlots> retired;
+    std::array<std::shared_ptr<Binaural>, std::tuple_size_v<decltype(effects_)> + 2 * allSlots> retired;
     size_t n = 0;
     const std::lock_guard guard(lock_);
     finishedPoints_.store(false, std::memory_order_relaxed);
@@ -178,8 +188,18 @@ void Sound::collectHeadphones() {
         if (v.ears && !v.clip)
             retired[n++] = std::move(v.ears);
     for (auto& v : loopTails_)
-        if (v.ears && !v.clip)
+        if (v.ears && (!v.clip || v.ears->stereoOnly()))
             retired[n++] = std::move(v.ears);
+    for (auto& v : loops_)
+        if (v.ears && v.ears->stereoOnly())
+            retired[n++] = std::move(v.ears);
+}
+void Sound::skipLoopMode(LoopVoice& v, uint32_t frames) {
+    if (!v.ears)
+        return;
+    v.ears->blend.advance(frames);
+    if (!v.clip || v.ears->stereoOnly())
+        v.ears.reset();
 }
 bool Sound::pointSource(Voice& v, float* out, float* source, size_t frames) {
     auto& h = *v.ears;
@@ -225,6 +245,7 @@ bool Sound::pointSource(LoopVoice& v, float* out, float* source, size_t frames, 
                 if (step < v.duration)
                     speed = v.from.z + (double(v.target.z) - v.from.z) * step / v.duration;
                 const Vec2 s = reader.sample(position, speed, true);
+                h.stereo[j] = s;
                 h.mono[j] = (s.x + s.y) * .5f;
                 position += speed;
                 while (position >= length)
@@ -235,16 +256,32 @@ bool Sound::pointSource(LoopVoice& v, float* out, float* source, size_t frames, 
         }
         // Gain and bus ramps apply to delivered samples, not queued ones.
         const float gain = v.elapsed < v.duration ? first + (last - first) * (float(v.elapsed) / v.duration) : last;
+        float left = gain * h.samples[2 * h.offset], right = gain * h.samples[2 * h.offset + 1];
+        float send = gain * h.mono[h.offset];
+        // Changing output mode should not reset playback, even half way
+        // through a pitch ramp. Both paths read the very same queued phase.
+        if (h.blend.left() || h.stereoOnly()) {
+            const auto level = v.current();
+            const auto sample = h.stereo[h.offset];
+            const float dryL = level.x * sample.x, dryR = level.y * sample.y;
+            const float t = h.blend.value();
+            const float weight = t * t * (3 - 2 * t);
+            left = std::lerp(dryL, left, weight);
+            right = std::lerp(dryR, right, weight);
+            send = std::lerp((dryL + dryR) * .5f, send, weight);
+            h.blend.advance(1);
+        }
         if (source)
-            source[i] = gain * h.mono[h.offset];
-        out[2 * i] += gain * h.samples[2 * h.offset];
-        out[2 * i + 1] += gain * h.samples[2 * h.offset + 1];
+            source[i] = send;
+        out[2 * i] += left;
+        out[2 * i + 1] += right;
         v.position = h.phase[h.offset++];
         if (v.elapsed < v.duration)
             ++v.elapsed;
     }
-    if (tail && v.elapsed == v.duration) {
+    if (tail && v.elapsed == v.duration)
         v.clip = nullptr;
+    if (!v.clip || h.stereoOnly()) {
         finishedPoints_.store(true, std::memory_order_relaxed);
     }
     return !v.clip;
