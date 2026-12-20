@@ -218,7 +218,12 @@ def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target:
     command = [ninja, "-C", str(build), "-j", str(jobs)]
     if target:
         command.append(target)
-    subprocess.run(command, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+    if platform == "windows" and incremental and log is not None and sys.platform == "win32":
+        from toolchain.build.retry import run_ninja
+
+        run_ninja(command, env, log)
+    else:
+        subprocess.run(command, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
     return configured
 
 
