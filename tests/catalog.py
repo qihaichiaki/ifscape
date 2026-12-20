@@ -182,6 +182,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "landing3d", "--reports", reports / "landing3d", *parallel),
     )
     yield Check(
+        "ragdoll3d",
+        "tests/regression/ragdoll3d.py",
+        "windows",
+        ("--work", work / "ragdoll3d", "--reports", reports / "ragdoll3d", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -604,6 +610,10 @@ AREAS = {
     "engine/include/ifscape/reaction3d.hpp": "core",
     "engine/tests/reaction_tests.hpp": "core animation3d",
     "docs/reaction3d.md": "core",
+    "engine/src/animation/ragdoll": "core ragdoll3d",
+    "engine/include/ifscape/ragdoll3d.hpp": "core ragdoll3d",
+    "engine/tests/ragdoll_tests.hpp": "core ragdoll3d",
+    "docs/ragdoll3d.md": "core ragdoll3d",
     "engine/src/animation/contact_fit3d.cpp": "core animation3d",
     "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
     "engine/tests/contact_fit_tests.hpp": "core",
@@ -670,7 +680,9 @@ AREAS = {
     "tests/fixtures/motion/matching.lua": "motion_matching",
     "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
     "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
-    "templates/locomotion/assets/": "landing3d",
+    "templates/locomotion/assets/": "landing3d ragdoll3d",
+    "templates/locomotion/scenes/main.json": "ragdoll3d",
+    "templates/locomotion/game.json": "ragdoll3d",
     "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
