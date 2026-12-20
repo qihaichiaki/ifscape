@@ -428,6 +428,7 @@ def exercise(kit, work, desktop):
     require(direct["work"]["copyMs"] == 0 and direct["sha256"] == packages[0]["sha256"], "Different CLI delivery")
     packages.append(check_zip(Path(direct["archive"]), "windows", "release", folder, shaders))
     from tests.e2e.desktop_hub import launch_window
+    from tests.support.player_metadata import check_metadata
 
     release = work / "玩家 副本"
     release.mkdir()
@@ -438,6 +439,7 @@ def exercise(kit, work, desktop):
         archive.extractall(release)
     player = dict(bare)
     player.pop("IFSCAPE_HOME", None)
+    check_metadata(release / (game["id"] + ".exe"), folder, kit / "Engine")
     launch = launch_window(release / (game["id"] + ".exe"), game["title"], env=player, cwd=cwd)
     tests = {}
 

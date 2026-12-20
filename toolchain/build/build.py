@@ -103,6 +103,19 @@ def check_output(path: Path):
     return info
 
 
+def replace_output(path, *chunks):
+    """Publish a complete generated file, leaving the old bytes in place on failure."""
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    pending = Path(stream.name)
+    try:
+        with stream:
+            stream.writelines(chunks)
+        check_output(path)
+        locations.retry_sharing(lambda: pending.replace(path), recheck=lambda: check_output(path))
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def resources(root: Path, prefix: str, *, code=False):
     if not root.is_dir():
         return
@@ -535,6 +548,10 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
             remedy=f"运行 Ifscape.Cli.exe hub doctor --require {platform}-cpp 查看缺少的工具。",
         ) from exc
     work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
+    if platform == "windows":
+        from toolchain.build import windows_resources
+
+        work["playerResourceWritten"] = windows_resources.stage(project, build, receipt["versions"])
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
             locations.protect_generated(engine)
@@ -549,6 +566,8 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
             "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
             "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
         ]
+        if platform == "windows":
+            definitions.append("-DIFSCAPE_STAGED_RESOURCE=ON")
         work["targets"] = compile_targets(
             build,
             platform,

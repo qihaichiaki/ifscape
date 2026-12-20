@@ -42,6 +42,47 @@ class StagingTests(unittest.TestCase):
         cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=" + str(self.source), encoding="utf-8")
         self.assertTrue(needs_reconfigure(self.root))
 
+    def test_source_player_resources_follow_staged_bytes_and_reject_a_stale_title_or_icon(self):
+        from toolchain.build import windows_resources
+
+        folder = self.root / "windows"
+        folder.mkdir()
+        receipt = {}
+        stage(self.project, folder, "windows", receipt=receipt)
+
+        def metadata():
+            return windows_resources.stage(self.project, folder, receipt["versions"])
+
+        target = folder / "ifscape-player.res"
+        self.assertTrue(metadata())
+        first = target.read_bytes()
+        self.assertIn("Pilot".encode("utf-16le"), first)
+        self.assertFalse(metadata())
+        target.write_bytes(b"X" * len(first))
+        self.assertTrue(metadata())
+        self.assertEqual(target.read_bytes(), first)
+        self.project.game["title"] = "未落盘"
+        with self.assertRaisesRegex(Problem, "game.json"):
+            metadata()
+        self.project.game["title"] = "Pilot"
+        icon = self.assets / "icon.ico"
+        icon.write_bytes((ROOT / "examples/tidal/assets/icon.ico").read_bytes())
+        stage(self.project, folder, "windows", receipt=receipt)
+        staged = folder / "bin/data/assets/icon.ico"
+        staged.write_bytes(b"changed after staging")
+        with self.assertRaisesRegex(Problem, "icon.ico"):
+            metadata()
+        self.assertEqual(target.read_bytes(), first)
+        staged.write_bytes(icon.read_bytes())
+        retained = self.root / "retained.res"
+        os.link(target, retained)
+        with self.assertRaisesRegex(ValueError, "Hard-linked build output"):
+            metadata()
+        self.assertEqual(retained.read_bytes(), first)
+        retained.unlink()
+        self.assertTrue(metadata())
+        self.assertNotEqual(target.read_bytes(), first)
+
     def test_red_test_keeps_compilation_cache_but_blocks_launch(self):
         directory = self.root / "native"
         keys = []

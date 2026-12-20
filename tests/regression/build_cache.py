@@ -85,15 +85,40 @@ def run(args, scratch, engine, platform):
     cli("test", "--no-build", "--report", root / "other.json", game=sibling)
     summary = {"first": first, "secondGame": other, "changes": {}}
     if platform == "windows":
+        from tests.support.player_metadata import check_metadata
+
+        def verify_metadata(folder):
+            game = Project.load(str(folder))
+            executable = build.parent.parent / game.workspace / platform / "bin" / (game.id + ".exe")
+            check_metadata(executable, folder, engine)
+
         require(not any(s.endswith("windows.cpp.obj") for s in other["targets"]["objects"]), other)
         scripted = root / "独立脚本"
         shutil.copytree(host.ROOT / "templates/basic2d", scripted)
         shell = compile_game(game=scripted)
         require(not shell["engine"]["compiled"], shell)
-        require(shell["targets"]["compiled"] == 1 and shell["targets"]["objects"][0].endswith(".rc.res"), shell)
+        require(not shell["targets"]["compiled"] and shell["playerResourceWritten"], shell)
         require(shell["targets"]["links"] == ["basic2d.exe"], shell)
+        verify_metadata(scripted)
         cli("test", "--no-build", "--headless", "--report", root / "scripted.json", game=scripted)
         summary["scripted"] = shell
+        # Metadata must follow the actual bytes even if an editor restores old mtimes.
+        verify_metadata(sibling)
+        descriptor = sibling / "game.json"
+        previous = descriptor.stat()
+        write_json(descriptor, dict(desc, title='“潮汐” 🎨 "90%" @id@'))
+        os.utime(descriptor, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        for change in ("title", "icon"):
+            if change == "icon":
+                shutil.copyfile(host.ROOT / "examples/tidal/assets/icon.ico", sibling / "assets/icon.ico")
+            result = compile_game(game=sibling)
+            for part in ("engine", "targets"):
+                require(not result[part]["compiled"] and not result[part]["configured"], result)
+            require(result["playerResourceWritten"] and result["targets"]["links"] == ["sibling.exe"], result)
+            verify_metadata(sibling)
+            summary[change] = result
+        same = compile_game(game=sibling)
+        require(not same["playerResourceWritten"] and not same["targets"]["links"], same)
         # A precompiled API header must never get ahead of an earlier game
         # directive. Exercise both directions without deleting the build.
         source = sibling / "src/game.cpp"

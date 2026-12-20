@@ -65,6 +65,8 @@ if ($plan.token) {
 python ifscape.py hub player '..\MyGame' --icon '.\art\mark.png' --cover '.\art\key.jpg' --json
 ```
 
+通过若境中心或命令行构建 Windows 游戏时，资源管理器的「文件说明」「产品名称」和游戏窗口共用作品名。程序文件名、内部名称和存档目录仍取工程 ID，文件与产品版本取引擎版本。预编译 Lua 播放器和源码编译的 Lua、C++ 游戏使用同一套字段与图标。仅更改作品名或图标，源码增量构建只需重新链接。更改封面或分辨率不触发链接。手动调用 CMake 可独立编译通用宿主，保留引擎默认文件属性。
+
 `--fullscreen on` 允许 Windows 玩家按 F11 切换全屏，初始窗口仍会按桌面可用空间缩放。`--screenshots on` 允许按 F10 保存截图。`--pixel-art on` 为 2D 贴图使用像素画采样。`--renderer` 和 `--textures` 对应下文的 Windows 渲染与纹理选项。切换分辨率后请检查 HUD、镜头和回放坐标。已启动的工作台请重新打开，已导出的游戏需重新构建。
 
 每次保存前会在工作台历史目录留存原稿。可点「撤销上次保存」，或用 `hub player '..\MyGame' --undo 保存记录ID` 预览后再加 `--apply` 确认。保存记录 ID 取自 `receipt` 或重新读取时的 `lastReceipt`。撤销仅在三个文件仍匹配时可用。遇到 `rollback_conflict` 请保留现状，将报错 `path` 内的原稿与工程中对应文件核对后再恢复。
