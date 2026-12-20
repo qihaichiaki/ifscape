@@ -11,8 +11,9 @@ namespace ifscape::animation {
 namespace {
 void loadRig(Rig& model, const cgltf_data& data);
 Assets::Motion loadClips(Rig& model, const cgltf_data& data);
-void expect(bool ok,const std::string& error) {
-    if (!ok) throw std::runtime_error(error);
+void expect(bool ok, std::string_view error) {
+    if (!ok)
+        throw std::runtime_error(std::string(error));
 }
 void decodeName(char* text) {
     // cgltf owns a mutable copy of the JSON token, including escapes.
@@ -125,10 +126,10 @@ void loadRig(Rig& model,const cgltf_data& data) {
     }
 }
 Assets::Motion loadClips(Rig& model, const cgltf_data& data) {
-    auto library = std::make_shared<ClipLibrary>();
+    ClipLibrary::Entries entries;
     for (size_t i=0;i<data.animations_count;++i) {
         const auto& a=data.animations[i];
-        auto& clip = library->entries[a.name ? std::string(a.name) : std::to_string(i)];
+        auto& clip = entries[a.name ? std::string(a.name) : std::to_string(i)];
         clip.root = RootCurve::read(a.extras.data, a.name ? a.name : std::to_string(i));
         for (size_t j=0;j<a.channels_count;++j) {
             const auto& ch=a.channels[j];
@@ -154,9 +155,9 @@ Assets::Motion loadClips(Rig& model, const cgltf_data& data) {
             clip.duration=std::max(clip.duration,track.times.back());
         }
     }
-    for (auto& [name, clip] : library->entries)
+    for (auto& [name, clip] : entries)
         clip.pack();
-    return library;
+    return std::make_shared<const ClipLibrary>(std::move(entries));
 }
 } // namespace
 Rig Rig::load(Assets& assets,const std::string& file) {

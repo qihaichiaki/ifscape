@@ -86,7 +86,12 @@ struct Clip {
 // pose buffers, bind matrices and ownership lifetimes remain independent.
 struct ClipLibrary {
     using Entries = std::map<std::string, Clip>;
-    Entries entries;
+    // Logical models retain distinct weak lifetimes even if their fully
+    // decoded key tables (e.g. two geometry levels) are interchangeable.
+    explicit ClipLibrary(Entries clips);
+    bool identical(const ClipLibrary& other) const;
+    std::shared_ptr<const Entries> entries;
+    uint64_t keyBytes{};
 };
 struct Pose {
     std::vector<Mat4> matrices;
@@ -125,7 +130,7 @@ struct Rig : NodeLayout {
     std::shared_ptr<const ClipLibrary> library;
     const ClipLibrary::Entries& clips() const {
         static const ClipLibrary::Entries empty;
-        return library ? library->entries : empty;
+        return library ? *library->entries : empty;
     }
     std::vector<MorphSlot> morphSlots;
     std::vector<float> morphDefaults;

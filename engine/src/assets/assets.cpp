@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "animation/rig.hpp"
 #include "prefetch.hpp"
 #ifdef IFSCAPE_DEV
 #include "core/hash.hpp"
@@ -251,12 +252,24 @@ Json Assets::stats(const Assets* data) const {
 #endif
     if (!motions_.empty()) {
         size_t live = 0, owners = 0;
+        std::set<const animation::ClipLibrary::Entries*> tables;
+        uint64_t logical = 0, residentKeys = 0;
         for (const auto& [name, item] : motions_) {
             const auto count = item.library.use_count();
             live += count != 0;
             owners += size_t(count);
+            if (auto table = item.library.lock()) {
+                logical += table->keyBytes;
+                if (tables.insert(table->entries.get()).second)
+                    residentKeys += table->keyBytes;
+            }
         }
         result["animationLibraries"] = {{"indexed", motions_.size()}, {"live", live}, {"owners", owners}};
+        if (live)
+            result["animationTracks"] = {{"sets", tables.size()},
+                                         {"logicalBytes", logical},
+                                         {"keyBytes", residentKeys},
+                                         {"sharedBytes", logical - residentKeys}};
     }
     return result;
 }
@@ -319,6 +332,17 @@ Assets::Motion Assets::animations(const std::string& file, const Names& buffers,
         if (auto existing = found->second.library.lock())
             return existing;
     auto library = decode();
+    // Compare only after resolving this model's own buffers, node bindings,
+    // morph offsets and root curves. Different source paths retain separate
+    // lifetime keys. No second index can pin data after trim or rollback.
+    for (const auto& [name, entry] : motions_) {
+        if (name == file)
+            continue;
+        if (auto prior = entry.library.lock(); prior && library->identical(*prior)) {
+            library = std::make_shared<const animation::ClipLibrary>(*prior);
+            break;
+        }
+    }
     motions_.insert_or_assign(file, MotionEntry{std::move(sources), library});
     return library;
 }

@@ -16,6 +16,7 @@
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
 #include "animation/rig.hpp"
+#include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
 #include "rendering/pose_pool.hpp"
 #include "physics/physics.hpp"
