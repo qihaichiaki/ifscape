@@ -3,14 +3,16 @@
 from argparse import ArgumentParser
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests.cli.test_root_motion import MODEL
 from toolchain.assets import art
 from toolchain.assets.retarget_io import library
 from toolchain.build.package import sha256
-from toolchain.projects.project import Problem, scratch_dir
+from toolchain.projects.project import Problem, read_object, scratch_dir, write_json
 import numpy as np
 
 
@@ -196,3 +198,115 @@ class MotionIndex(unittest.TestCase):
         path, yaw = track.at(np.arange(5) * 0.4)
         np.testing.assert_allclose(path, [0, 1, 1 + 1j, 1j, 0], atol=1e-6)
         np.testing.assert_allclose(np.degrees(yaw), [0, 90, 180, 270, 360], atol=1e-6)
+
+
+class ActorIndex(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=scratch_dir())
+        self.addCleanup(temp.cleanup)
+        self.project = Path(temp.name) / "重装"
+        shutil.copytree(MODEL.parents[2], self.project)
+        self.actor = "assets/actor.prefab.json"
+        self.profile = self.project / "art/draft.json"
+        self.target = self.project / "assets/player.match.json"
+        self.parser = ArgumentParser()
+        art.register(lambda _, help_text: self.parser)
+
+    def run_asset(self, *args):
+        return art.dispatch(self.parser.parse_args(list(map(str, args))))
+
+    def bake(self, *options):
+        return self.run_asset("motion-index", self.project, "--actor", self.actor, *options)
+
+    def test_prefab_recipe_is_editable_and_matches_the_manual_database(self):
+        before = {p: sha256(p) for p in self.project.rglob("*") if p.is_file()}
+        preview = self.bake()
+        self.assertEqual(before, {p: sha256(p) for p in self.project.rglob("*") if p.is_file()})
+        manual = read_object(self.project / "art/motion-index.json")
+        manual["clips"] = [clip for clip in manual["clips"] if "next" not in clip]
+        self.assertEqual(preview["recipe"], manual)
+        self.assertEqual(preview["actor"]["hipsSource"], "prefab")
+        self.assertIsNone(preview["profile"])
+        saved = self.bake("--save-profile", self.profile)
+        self.assertEqual(read_object(self.profile), manual)
+        self.assertEqual(saved["sha256"], sha256(self.profile))
+        generated = self.bake("--out", self.target)
+        baked = self.run_asset(
+            "motion-index", preview["source"], "--profile", self.profile, "--out", self.project / "other.json"
+        )
+        self.assertEqual(generated["sha256"], baked["sha256"])
+        for flag, path in (("--out", self.target), ("--save-profile", self.profile)):
+            with self.assertRaises(Problem) as failure:
+                self.bake(flag, path)
+            self.assertEqual(failure.exception.code, "motion_output")
+        self.assertTrue(all(sha256(p) == digest for p, digest in before.items()))
+
+    def test_generated_actor_without_physics_and_additional_support_velocity(self):
+        target = "assets/actors/步行者"
+        created = self.run_asset(
+            "actor",
+            self.project,
+            "assets/models/actor.glb",
+            "--idle",
+            "Idle_Loop",
+            "--clip",
+            "Walk",
+            "--clip",
+            "Jog",
+            "--jump",
+            "Jump_Loop",
+            "--out",
+            target,
+        )
+        self.actor = created["entry"]
+        auto = self.bake("--loop", "Sprint")
+        self.assertEqual(auto["actor"]["hipsSource"], "commonAncestor")
+        self.assertEqual(auto["nodes"], ["ball_l", "ball_r", "pelvis"])
+        self.assertEqual(auto["actor"]["measured"][0]["clip"], "Sprint")
+        np.testing.assert_allclose(auto["recipe"]["clips"][-1]["velocity"], [0, 8.830779], atol=0.001)
+        self.assertNotIn("stance", auto["recipe"]["clips"][-1])
+        self.assertTrue(auto["feet"]["settle"])
+        # With no measured soles, prefer the gait event tags and keep the
+        # index usable without guessing a parent chain for foot correction.
+        path = self.project / self.actor
+        prefab = read_object(path)
+        del prefab["properties"]["locomotion"]["feet"]
+        write_json(path, prefab)
+        tags = self.bake()
+        self.assertEqual(tags["nodes"], auto["nodes"])
+        self.assertNotIn("feet", tags)
+        self.assertEqual(tags["actor"]["warnings"], ["noAnkleCorrection"])
+
+    def test_reject_bad_paths_ambiguous_feet_or_unfit_extra_motion(self):
+        path = self.project / self.actor
+        for extra in ("Walk", "Jump_Loop", "Turn90_L", "missing"):
+            with self.subTest(extra=extra), self.assertRaises(Problem):
+                self.bake("--loop", extra, "--out", self.target)
+        original = read_object(path)
+        for field, value in (
+            ("graph", "assets/../game.json"),
+            ("graph", "assets/missing.json"),
+            ("feet", [{}, None]),
+            ("pelvis", "thigh_l"),
+            ("schema", "other"),
+        ):
+            prefab = read_object(path)
+            prefab["properties"]["locomotion"][field] = value
+            write_json(path, prefab)
+            with self.subTest(field=field), self.assertRaises(Problem):
+                self.bake("--out", self.target)
+            write_json(path, original)
+        self.assertFalse(self.target.exists())
+
+    def test_changed_input_cannot_publish_a_stale_profile(self):
+        from toolchain.assets.motion_features import bake
+
+        def changed(rig, config):
+            graph = self.project / "assets/actor.graph.json"
+            graph.write_bytes(graph.read_bytes() + b" ")
+            return bake(rig, config)
+
+        with patch("toolchain.assets.motion_features.bake", side_effect=changed), self.assertRaises(Problem) as failure:
+            self.bake("--save-profile", self.profile)
+        self.assertEqual(failure.exception.code, "changed")
+        self.assertFalse(self.profile.exists())

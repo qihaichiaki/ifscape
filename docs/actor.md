@@ -20,6 +20,8 @@ ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Wa
 
 输出目录必须是工程 `assets/` 下的新目录。模型、贴图、FBX 配方、场景、控制器和已有角色记录保持原样。目录内有预制件 `actor.prefab.json`、模板动作图的副本 `actor.graph.json` 和 `gait.motion.json`。提供 `--rise` 才生成 `actor.ragdoll.json`。修改过渡时直接编辑副本。更新原模型后再用新目录生成、比较差异、切换引用。
 
+要用同一角色试验连续换向，可以在工程根目录运行 `ifscape asset motion-index . --actor assets/actors/runner/actor.prefab.json --json`。它直接复用步态速度和脚部绑定，另加 `--loop` 可测量其他方向。详见[动作匹配配方](motion_matching3d.md#从现有角色开始)。
+
 ## 自己的角色
 
 - 使用内嵌图像和动作的单个 GLB。骨盆、躯干、头、双臂和双腿需构成人形层级。长度单位为米，脚底接近 Y=0，面向 +Z。模型和动作分开时先[重定向](retarget.md)。原始文件和授权记录应保留在创作目录，工程内模型路径从 `assets/` 起写。

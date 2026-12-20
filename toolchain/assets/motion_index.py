@@ -11,16 +11,26 @@ import sys
 from toolchain.build.package import sha256
 from toolchain.paths import TOOLS
 from toolchain.projects.project import Problem, read_object
-from toolchain.workspace.workspace import guard
+from toolchain.workspace.workspace import guard, guard_project
 
 
 def register(actions):
     parser = actions.add_parser(
         "motion-index", allow_abbrev=False, help="Index FK poses and planar trajectories for motion matching"
     )
-    parser.add_argument("source", type=Path, help="Self-contained GLB with in-place animation clips")
-    parser.add_argument("--profile", type=Path, required=True, help="JSON with left, right, hips and clips")
+    parser.add_argument("source", type=Path, help="Self-contained GLB, or a project directory with --actor")
+    recipe = parser.add_mutually_exclusive_group(required=True)
+    recipe.add_argument("--profile", type=Path, help="JSON with left, right, hips and clips for a GLB")
+    recipe.add_argument("--actor", help="Project-relative locomotion prefab, e.g. assets/actor.prefab.json")
     parser.add_argument(
+        "--loop",
+        action="append",
+        default=[],
+        help="Measure another in-place stride with --actor. Repeat for additional directions",
+    )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--save-profile", type=Path, help="Save an editable --actor recipe as a new JSON file")
+    output.add_argument(
         "--out", type=Path, help="New JSON database under the project's assets/ directory. Omit to inspect"
     )
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
@@ -122,7 +132,14 @@ def profile(data):
                 f"/clips/{i}/next",
                 "Finish this one-shot with an indexed loop.",
             )
-    result = dict(nodes=names, sampleRate=fps, horizons=horizons, weights=weights, settings=settings, clips=clips)
+    result = dict(
+        nodes=names,
+        sampleRate=fps,
+        horizons=horizons,
+        weights=weights,
+        settings=settings,
+        clips=[dict(clip) for clip in clips],
+    )
     if "feet" in data:
         feet = data["feet"]
         fields(feet, "/feet", {"left", "right", "maxShift", "lead", "settle"})
@@ -142,27 +159,41 @@ def profile(data):
 
 
 def dispatch(args):
-    source, config = guard(args.source), guard(args.profile)
-    output = guard(args.out) if args.out else None
+    actor = None
+    if args.actor is not None:
+        from .motion_actor import Actor
+
+        actor = Actor(args.source, args.actor)
+        source, config = actor.source, None
+    else:
+        require(not args.loop and not args.save_profile, "--actor", "Use --loop and --save-profile with --actor.")
+        source, config = guard(args.source), guard(args.profile)
+    destination = args.out or args.save_profile
+    output = guard_project(destination) if destination else None
     if not source.is_file() or source.suffix.lower() != ".glb":
         raise Problem("bad_model", "Choose a self-contained GLB with in-place clips.", file=str(source))
     if output and (output.suffix.lower() != ".json" or output.exists() or output.is_symlink()):
-        raise Problem("motion_output", "Choose a new JSON file for the motion index.", file=str(output))
+        raise Problem("motion_output", "Choose a new JSON file for the index or recipe.", file=str(output))
     if str(TOOLS / "python") not in sys.path:
         sys.path.insert(0, str(TOOLS / "python"))
     try:
         from .motion_features import bake
+        from .retarget_io import library
     except ImportError as exc:
         raise Problem("missing_tools", "Motion indexing requires the NumPy art tools.") from exc
     digest = sha256(source)
-    document, detail = bake(source, profile(read_object(config)))
+    with library(source) as rig:
+        recipe = actor.recipe(rig, args.loop) if actor else read_object(config)
+        document, detail = bake(rig, profile(recipe))
+    if actor:
+        actor.check()
     if sha256(guard(source)) != digest:
         raise Problem("changed", "The model changed during indexing. Run the command again.")
     document.update(version=1, modelSha256=digest)
     result = dict(
         source=str(source),
         sourceSha256=digest,
-        profile=str(config),
+        profile=str(config) if config else None,
         nodes=document["nodes"],
         sampleRate=document["sampleRate"],
         horizons=document["horizons"],
@@ -171,11 +202,17 @@ def dispatch(args):
     )
     if "feet" in document:
         result["feet"] = document["feet"]
+    if actor:
+        result.update(actor=actor.report, recipe=recipe)
     if output:
-        encoded = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
-        guard(output).parent.mkdir(parents=True, exist_ok=True)
+        if args.save_profile:
+            encoded = json.dumps(recipe, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+            result["profile"] = str(output)
+        else:
+            encoded = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+        guard_project(output).parent.mkdir(parents=True, exist_ok=True)
         try:
-            with output.open("x", encoding="utf-8", newline="\n") as stream:
+            with guard_project(output).open("x", encoding="utf-8", newline="\n") as stream:
                 stream.write(encoded)
         except FileExistsError as exc:
             raise Problem("motion_output", "The motion index destination already exists.", file=str(output)) from exc

@@ -1,0 +1,157 @@
+"""Seed an editable matching recipe from the same joints and gaits as a playable actor."""
+
+from __future__ import annotations
+
+from toolchain.build.package import sha256
+from toolchain.projects.project import Problem, Project, read_object
+from toolchain.workspace.workspace import guard_project
+from .motion_index import number, require, valid_name
+from .relocate_paths import asset
+
+
+class Actor:
+    def __init__(self, root, name):
+        self.project = Project.load(str(guard_project(root)))
+        self.inputs = {}
+        prefab = self.read(name)
+        mesh, props = prefab.get("mesh"), prefab.get("properties")
+        require(isinstance(mesh, dict), "/mesh", "Choose a locomotion prefab with a skinned mesh.")
+        cfg = props.get("locomotion") if isinstance(props, dict) else None
+        path = "/properties/locomotion"
+        require(
+            isinstance(cfg, dict) and cfg.get("schema") == "ifscape.locomotion/1",
+            path,
+            "Choose the actor prefab created by asset actor.",
+        )
+        self.config = cfg
+        self.source = self.resolve(mesh.get("model"), ".glb")
+        graph = self.read(cfg.get("graph"))
+        states = graph.get("states")
+        move = states.get("move") if isinstance(states, dict) else None
+        require(isinstance(move, dict), "/states/move", "The actor graph needs a move state with a gait motion.")
+        self.gait = self.read(move.get("motion"))
+        self.report = dict(prefab=name, graph=cfg["graph"], motion=move["motion"], model=mesh["model"])
+
+    def resolve(self, name, extension):
+        path = guard_project(self.project.path / asset(name))
+        require(
+            name.endswith(extension)
+            and path.is_file()
+            and path.resolve().relative_to(self.project.path).as_posix() == name,
+            name,
+            f"Choose an existing project {extension} asset using its exact case.",
+        )
+        return path
+
+    def read(self, name):
+        path = self.resolve(name, ".json")
+        self.inputs[path] = sha256(path)
+        return read_object(path)
+
+    def check(self):
+        for path, digest in self.inputs.items():
+            if sha256(guard_project(path)) != digest:
+                raise Problem("changed", "The actor changed during indexing. Run the command again.", file=str(path))
+
+    def contacts(self):
+        feet = self.config.get("feet")
+        if feet is not None:
+            path = "/properties/locomotion/feet"
+            require(
+                isinstance(feet, list) and len(feet) == 2 and all(isinstance(f, dict) for f in feet),
+                path,
+                "Choose left and right foot bindings.",
+            )
+            ankles = [f.get("ankle") for f in feet]
+            toes = [f.get("toe", a) for f, a in zip(feet, ankles)]
+            require(all(map(valid_name, ankles + toes)), path, "Choose ankles and optional toe joints.")
+            return toes, ankles if all("toe" in f for f in feet) else None
+        # Characters without measured soles can still match poses using
+        # the contact markers produced by asset gait.
+        tags = []
+        events = self.gait.get("events")
+        for phase in (0, 0.5):
+            candidates = (
+                [
+                    event.get("tag")
+                    for event in events
+                    if isinstance(event, dict) and event.get("name") == "step" and event.get("phase") == phase
+                ]
+                if isinstance(events, list)
+                else []
+            )
+            require(
+                len(candidates) == 1 and valid_name(candidates[0]),
+                "/events",
+                "This actor has no foot bindings. Choose gait step tags at phase 0 and 0.5, or use --profile.",
+            )
+            tags.append(candidates[0])
+        return tags, None
+
+    def recipe(self, rig, extra):
+        feet, ankles = self.contacts()
+        nodes = [rig.node(foot, code="motion_index", path="/" + side) for foot, side in zip(feet, ("left", "right"))]
+        require(nodes[0] != nodes[1], "/right", "Choose distinct foot joints.")
+        # The physics setup is optional. A shared ancestor still identifies
+        # the pelvis for ordinary actor rigs with no ragdoll or recovery.
+        key = self.config.get("pelvis")
+        if key is not None:
+            require(valid_name(key), "/properties/locomotion/pelvis", "Choose a pelvis joint.")
+            hips = rig.node(key, code="motion_index", path="/hips")
+        else:
+            ancestors = set(rig.ancestors(nodes[1]))
+            hips = next((i for i in rig.ancestors(nodes[0]) if i in ancestors), None)
+        require(
+            hips is not None and all(hips in rig.ancestors(i) for i in nodes),
+            "/hips",
+            "Choose one pelvis above both legs or use --profile.",
+        )
+        self.report["hipsSource"] = "prefab" if key is not None else "commonAncestor"
+        source = self.gait.get("clips")
+        require(
+            isinstance(source, list) and len(source) >= 2 and len(source) + len(extra) <= 256,
+            "/clips",
+            "Choose a stationary pose and one or more increasing forward gaits (256 clips total).",
+        )
+        clips = []
+        for i, row in enumerate(source):
+            path = f"/clips/{i}"
+            require(isinstance(row, dict) and valid_name(row.get("clip")), path, "Expected a gait clip.")
+            speed = row.get("speed")
+            require(
+                number(speed, 0, 1000) and (speed == 0 if not i else speed > clips[-1]["velocity"][1]),
+                path + "/speed",
+                "Start at zero speed and order forward gaits from slow to fast.",
+            )
+            clips.append(dict(clip=row["clip"], velocity=[0, speed]))
+        clips[1].update(stance=clips[0]["clip"], bidirectional=True)
+        recipe = dict(left=feet[0], right=feet[1], hips=rig.label(hips), clips=clips)
+        if ankles:
+            recipe["feet"] = dict(left=ankles[0], right=ankles[1], settle=True)
+        else:
+            self.report["warnings"] = ["noAnkleCorrection"]
+        if extra:
+            self.report["measured"] = extend(rig, nodes, feet, clips, extra)
+        return recipe
+
+
+def extend(rig, nodes, feet, clips, names):
+    """Measure requested directions from alternating support, independent of naming conventions."""
+    from .gait_analysis import cycle
+    from .retarget_pose import Body
+
+    seen = {row["clip"] for row in clips}
+    body = Body(rig, nodes, None)
+    report = []
+    for name in names:
+        require(valid_name(name) and name not in seen, "--loop", f"Choose a unique additional gait. Got {name!r}.")
+        seen.add(name)
+        row = cycle(body, nodes, feet, name, 0.011, "support")
+        speed = row["speed"]
+        velocity = [round(speed * x, 6) for x in row["directionXZ"]]
+        record = dict(clip=name, velocity=velocity)
+        if speed <= clips[1]["velocity"][1] * 1.5:
+            record["stance"] = clips[0]["clip"]
+        clips.append(record)
+        report.append(row)
+    return report
