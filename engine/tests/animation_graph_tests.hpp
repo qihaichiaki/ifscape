@@ -39,6 +39,35 @@ void graphRootTests(Context& c, Mesh& mesh) {
     check(early.suppressedEvents == 1 && early.events.empty() && meet.state == "line" && meet.events.size() == 1 &&
               meet.events.front().name == "meet",
           "suppressed markers cannot trigger transitions and do not queue for a later step");
+
+    const AnimationGraph3D planted(c, mesh.model, Json::parse(R"({
+      "initial":"air","inputs":{"ground":false,"plant":0.125},
+      "states":{
+        "air":{"clip":"turn","rate":0,"phase":"plant"},
+        "run":{"clip":"straight","phase":"plant","events":[{"name":"foot","phase":0.5}]}
+      },
+      "transitions":[
+        {"name":"land","from":"air","to":"run","when":{"ground":true},"entry":"resume"},
+        {"name":"jump","from":"run","to":"air","when":{"ground":false},"entry":"sync"}
+      ]
+    })"));
+    check(planted.step(c, mesh, {{"plant", .25}}, 0).phase == .25, "initial phase accepts a numeric input");
+    try {
+        planted.step(c, mesh, {{"ground", true}, {"plant", -1}}, .125);
+        check(false, "an out-of-range phase was accepted at entry");
+    } catch (const std::invalid_argument& e) {
+        check(std::string_view(e.what()).find("states.run.phase") != std::string_view::npos,
+              "entry phase errors identify their state");
+    }
+    const auto land = planted.step(c, mesh, {{"ground", true}, {"plant", .375}}, .125);
+    check(land.lastTransition && land.lastTransition->startPhase == .375 && land.phase == .5 &&
+              land.events.size() == 1 && land.rootDelta == Vec3(0, 0, .25f),
+          "first resume starts at the supplied foot phase without emitting the skipped travel");
+    const auto run = planted.step(c, mesh, {{"ground", true}, {"plant", 0}}, .125);
+    const auto jump = planted.step(c, mesh, {{"plant", .125}}, .125);
+    const auto resume = planted.step(c, mesh, {{"ground", true}, {"plant", 1}}, .125);
+    check(run.phase == .625 && jump.phase == .625 && resume.phase == .75 && resume.events.empty(),
+          "changing the phase input does not seek ongoing, synced, or bookmarked states");
 }
 
 void graphMorphTests(Context& c, Mesh& mesh) {
@@ -90,6 +119,8 @@ void graphErrors(const Context& c, const Mesh& mesh, const Json& valid) {
     error("/initial", "gone", "initial", "gone");
     error("/states/air/clip", "not_a_clip", "states.air", "not_a_clip");
     error("/states/air/rate", "grounded", "states.air", "numeric");
+    error("/states/air/phase", "grounded", "states.air", "numeric");
+    error("/states/air/phase", 1.1, "states.air", "[0,1]");
     error("/states/gait/speed", "velocity", "states.gait", "velocity");
     error("/states/gait/motion", "assets/../other.json", "states.gait", "../other.json");
     error("/states/gait/motion", "assets/missing.json", "states.gait", "assets/missing.json");
