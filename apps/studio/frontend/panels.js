@@ -341,8 +341,8 @@ export class Panels{
     const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
     const items=choices.filter(f=>{
       if(type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
-      const text=[f.path,f.label,f.source,f.file,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.clips||[]),...(this.catalog.files.get(f.source)?.materials||[])
-        .map(m=>m.name)].join(' ').toLowerCase();
+      if(!terms.length)return true;
+      const text=this.catalog.terms.get(f.source||f.path)||'';
       return terms.every(word=>text.includes(word));
     });
     $('.assetnav',root).innerHTML=Object.entries(groups)
@@ -350,9 +350,8 @@ export class Panels{
       .map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,type===k?'selected':'')).join('');
     $('#paletteLink',root).classList.toggle('on',type==='catalog');
     $('#assetFolder',root).textContent=groups[type][0]+'  ('+items.length+')';
-    $('.assetgrid',root).innerHTML=items.map(f=>f.source?this.catalog.card(f):
-      `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path,f.mediaTag))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
-    this.catalog.mount();
+    this.catalog.show(items,f=>f.source?this.catalog.card(f):
+      `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path,f.mediaTag))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`);
   }
   async preview(path){
     const file=this.catalog.files.get(path),entry=this.catalog.cards.get(path);

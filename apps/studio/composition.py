@@ -266,19 +266,44 @@ def listing(session, args):
     require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 100, "请检查分页范围。")
     require(isinstance(query, str), "请提供筛选关键字。")
     terms = query.casefold().split()
-    items = []
+    files = {f["path"]: f for f in session.files}
+    items, total = [], 0
     for entry in session.catalog.values():
-        text = " ".join(entry.get(k, "") for k in ("source", "label", "kind", "file")).casefold()
-        if all(word in text for word in terms):
-            row = {k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry}
-            if entry["kind"] == "prefab":
-                row["registered"] = entry["label"] in session.doc.docs[session.doc.scene].get("prefabs", {})
-            items.append(row)
+        model = entry.get("visual", {}).get("mesh", {}).get("model", "")
+        file = files.get(model, {})
+        if terms:
+            names = [entry.get(k, "") for k in ("source", "label", "kind", "file")]
+            names.extend([model, *file.get("clips", ())])
+            names.extend(m.get("name", "") for m in file.get("materials", ()))
+            if file.get("clips"):
+                names.append("动画 动作 animated")
+            if file.get("geometry", {}).get("joints"):
+                names.append("角色 蒙皮 骨骼 skinned")
+            if file.get("ground"):
+                names.append("地形 terrain")
+            text = " ".join(str(word) for word in names).casefold()
+            if not all(word in text for word in terms):
+                continue
+        total += 1
+        if not offset < total <= offset + limit:
+            continue
+        row = {k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry}
+        if entry["kind"] == "prefab":
+            row["registered"] = entry["label"] in session.doc.docs[session.doc.scene].get("prefabs", {})
+        if file:
+            row.update(
+                model=model,
+                bytes=file["bytes"],
+                geometry=file.get("geometry", {}),
+                clips=file.get("clips", [])[:32],
+                materials=[m.get("name", "") for m in file.get("materials", [])[:32]],
+            )
+        items.append(row)
     return {
         "revision": session.revision,
         "scene": session.doc.scene,
-        "total": len(items),
-        "items": items[offset : offset + limit],
+        "total": total,
+        "items": items,
     }
 
 

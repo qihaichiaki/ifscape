@@ -44,7 +44,11 @@ class Staging(unittest.TestCase):
         data = {"asset": {"version": "2.0"}, "animations": [{"name": "idle"}], "meshes": []}
         for file in (model, other):
             write_json(file, data)
-        session = Session(self.project)
+        with mock.patch.object(resources, "model_info", wraps=resources.model_info) as header:
+            session = Session(self.project)
+            # Both files have the same contents and reference base directory.
+            copies = [call for call in header.call_args_list if call.args[0] in (model, other)]
+            self.assertEqual(len(copies), 1)
         script = self.root / self.project.game["script"]
         script.write_bytes(script.read_bytes() + b"\n-- edit\n")
         scan = resources.scan(session, {})
@@ -60,7 +64,7 @@ class Staging(unittest.TestCase):
         versions = identify(self.project)
         with mock.patch.object(resources, "model_info", wraps=resources.model_info) as header:
             rows = list(resources.files(self.project, versions, previous=session))
-            header.assert_called_once_with(model)
+            header.assert_called_once_with(model, root=self.project.path)
         self.assertEqual(next(row["clips"] for row in rows if row["path"] == "assets/plain.gltf"), ["walk"])
         self.assertEqual(next(row["clips"] for row in session.files if row["path"] == "assets/plain.gltf"), ["idle"])
         os.link(other, self.home / "outside.gltf")

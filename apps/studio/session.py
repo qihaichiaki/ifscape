@@ -15,7 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
-from . import asset_desk, asset_import, preview_entities
+from . import asset_desk, asset_import, preview_entities, thumbnails
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -46,6 +46,7 @@ READS = {
     "input.read",
     "catalog",
     "catalog.preview",
+    "catalog.thumbnails",
     "prefab.extract",
     "terrain.sources",
     "terrain.plan",
@@ -278,7 +279,7 @@ class Session:
         self.trace = {}
         self.requests = {}
         self.latest = 0
-        self.pending_resources = self.bundle = self.upload = None
+        self.pending_resources = self.bundle = self.upload = self.gallery = None
         self.resource_epoch = 0
         if self.preferences.exists():
             try:
@@ -459,7 +460,10 @@ class Session:
         if self.adapter is None:
             return None
         player = self.native.player if self.native else None
-        return self.adapter.describe(player.descriptor if player and player.running() else None)
+        info = self.adapter.describe(player.descriptor if player and player.running() else None)
+        if thumbnails.supported(self):
+            info["features"].append("catalog.thumbnails")
+        return info
 
     def state(self, full=False, *, native_view=False, fields=None):
         r = self.runtime
@@ -575,13 +579,14 @@ class Session:
                 return {
                     "v": PROTOCOL,
                     "host": self.host_info(),
-                    "reads": sorted(READS),
+                    "reads": sorted(READS if thumbnails.supported(self) else READS - {"catalog.thumbnails"}),
                     "hierarchy": hierarchy.describe(),
                     "resources": asset_desk.describe(),
                     "operations": list(OPERATIONS),
                     **(
                         {
                             "arrays": composition.describe(),
+                            "catalog": thumbnails.describe(self),
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
@@ -684,6 +689,8 @@ class Session:
                 return self.doc.packet(fields=fields)
             if op == "catalog":
                 return composition.listing(self, a)
+            if op == "catalog.thumbnails":
+                return thumbnails.Sheet(self, a)
             if op == "catalog.preview":
                 source = a.get("source")
                 if isinstance(source, str) and source.startswith("assets/") and source.endswith(".instances"):
@@ -1129,6 +1136,9 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        if self.gallery:
+            self.gallery.close()
+            self.gallery = None
         asset_import.release(self)
         self.terrain_plan = None
         self.native_sample = None
