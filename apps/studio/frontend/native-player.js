@@ -37,7 +37,23 @@ export class NativePlayer extends Player {
     const {session,copy,stamp,content}=this.app.state;
     const run=async()=>{
       if(this.app.closed||copy!==this.app.state.copy)throw Error('工作台已切换工程。');
-      const reply=await api('ui',{v:1,op:'player',session,copy,args:{kind,content,stamp,reference:true,...args}});
+      const previous=this.last?.entities,entityBase=this.runtimeRef;
+      const request={v:1,op:'player',session,copy};
+      const options={kind,content,stamp,reference:true,...args};
+      if(kind==='mount')options.entityBase=previous&&entityBase||'';
+      const reply=await api('ui',{...request,args:options});
+      if(reply.entityPatch){
+        const {base,count}=reply.entityPatch,delta=reply.final.entities;
+        if(previous&&base===entityBase&&Object.keys(previous).length===count&&
+           Object.keys(delta).every(key=>Object.hasOwn(previous,key))){
+          reply.final.entities={...previous,...delta};
+        }else{
+          // Reread the same inspected sample, never resubmit the mutation.
+          const snapshot={kind:'snapshot',content,stamp,id:reply.runtimeRef};
+          reply.final=(await api('ui',{...request,args:snapshot})).final;
+        }
+        delete reply.entityPatch;
+      }
       if(reply.host&&copy===this.app.state.copy&&stamp===this.app.state.stamp)this.app.state.host=reply.host;
       return reply;
     };

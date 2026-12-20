@@ -115,6 +115,29 @@ def remote_field(page, run, fields):
     original = item["editable"]["position"]
     moved = [original[0], 1.25, original[2]]
     changes = []
+    patches, reads = [], []
+
+    def stale_frame(route):
+        data = route.request.post_data_json
+        args = data.get("args", {})
+        if data.get("op") == "player" and args.get("kind") == "snapshot":
+            reads.append(args["id"])
+        if data.get("op") != "player" or args.get("kind") != "mount" or not args.get("entityBase"):
+            route.continue_()
+            return
+        response = route.fetch()
+        raw = response.body()
+        end = int(response.headers.get("ifscape-frame-offset", len(raw)))
+        reply = json.loads(raw[:end])
+        delta = reply.get("entityPatch")
+        if delta:
+            require(set(reply["final"]["entities"]) == {"beacon"}, "unexpected world patch")
+            patches.append(reply["runtimeRef"])
+            if len(patches) == 1:
+                old = delta["base"].encode()
+                # Keep the binary pixel offset intact, corrupt only the base token.
+                raw = raw[:end].replace(old, b"x" * len(old), 1) + raw[end:]
+        route.fulfill(response=response, body=raw)
 
     def collect(response):
         if response.url.endswith("/sync") and int(response.headers.get("content-length", 0)) > 200:
@@ -122,18 +145,29 @@ def remote_field(page, run, fields):
             if state and "editPatch" in state:
                 changes.append((state["revision"], list(state["editPatch"]["values"]["entities"])))
 
+    def sampled(response, revision):
+        if not response.url.endswith("/sync"):
+            return False
+        data = response.request.post_data_json
+        return data.get("revision") == revision and ("runtime" in data or "runtimeRef" in data)
+
     page.on("response", collect)
+    page.route("**/ui", stale_frame)
     try:
         args = {"scene": result["scene"], "path": item["path"] + "/position", "value": moved}
-        changed = command(page, run, "edit", args)
+        with page.expect_response(lambda reply: sampled(reply, result["revision"] + 1)):
+            changed = command(page, run, "edit", args)
         position = inspect(run)["runtime"]["entities"]["beacon"]["position"]
         require(dist(position, moved) < 1e-5, ("Lost the remote move", position, moved))
         require(fields.nth(1).input_value() == "1.25", "Remote change did not reach the inspector")
-        restored = command(page, run, "undo")
+        with page.expect_response(lambda reply: sampled(reply, changed["revision"] + 1)):
+            restored = command(page, run, "undo")
         require(inspect(run)["content"] == result["content"], "Undo did not restore the original scene")
         require(float(fields.nth(1).input_value()) == original[1], "Inspector kept the previous position")
         require(changes == [(changed["revision"], ["beacon"]), (restored["revision"], ["beacon"])], changes)
+        require(patches and reads == patches[:1], ("Expected one read-only frame recovery", patches, reads))
     finally:
+        page.unroute("**/ui", stale_frame)
         page.remove_listener("response", collect)
 
 

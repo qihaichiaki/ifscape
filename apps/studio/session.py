@@ -15,6 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export, terrain
 from .scenes import SceneLibrary
+from . import preview_entities
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -600,14 +601,16 @@ class Session:
                     "播放器对应的草稿已更新。",
                     "stale_revision",
                 )
-                result = self.native.command(a)
+                if a.get("kind") == "snapshot":
+                    return preview_entities.snapshot(self, a)
+                request = preview_entities.prepare(self, a)
+                result = self.native.command(request)
                 if a.get("kind") in ("mount", "play", "stop", "hold", "step", "drive", "seek"):
                     result["host"] = self.host_info()
                     if a.get("reference") is True and "final" in result:
                         # Keep only the last inspected world, not a history of
                         # frames. Publishing it still requires a fresh UI sync.
-                        key = result["runtimeRef"] = secrets.token_hex(12)
-                        self.native_sample = key, self.sample_scope(), result["session"]["ticks"], result["final"]
+                        preview_entities.remember(self, request, result)
                 return result
             if op == "sequence.read":
                 return sequences.read(self, a)
