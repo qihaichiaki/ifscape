@@ -12,7 +12,7 @@
 | 改起停、起跳和落地 | [actor.graph.json](assets/actor.graph.json) 选择起步、收步和空中片段。过渡 `fade` 用秒表示，落地的 `entry` 设为 `resume` 会接回原有步态相位。`minEventWeight` 防止刚落地又立刻发出脚步声。 |
 | 改姿势与脚步声 | [pose.lua](assets/scripts/pose.lua) 向动作图传入接地状态、速度和实际行程，在此之上处理出拳层、足部 IK 和脚步事件。`config.footLocks` 和 `config.footAlignment` 分别控制水平锁定和坡面倾斜，`config.footIK` 关闭全部落足修正，`config.volume` 控制接触声音量。 |
 | 改受击和起身 | [fall.lua](assets/scripts/fall.lua) 施加冲量、寻找可站位置、选择动作和交还控制。[actor.ragdoll.json](assets/actor.ragdoll.json) 设置碰撞体、质量、关节类型与限位。 |
-| 换成自己的场景 | 在 [main.json](scenes/main.json) 保留 `actor`，用 `body3d` 为地面和障碍设置碰撞。控制器已经使用胶囊，角色实体无需再挂刚体。修改出生点后也检查 [main.lua](assets/scripts/main.lua) 中的跌落重置高度。 |
+| 换成自己的场景 | 在 [main.json](scenes/main.json) 保留 `actor`，用 `body3d` 为地面和障碍设置碰撞。控制器已经使用胶囊，角色实体无需再挂刚体。可在 [game.json](game.json) 设置 `config.resetBelow`（跌落重置高度，默认 −4 米）与 `config.view.yaw`（相机初始水平角，默认 0°，跟在角色背后时填出生朝向减 180°）。 |
 | 去掉调试信息 | [overlay.lua](assets/scripts/overlay.lua) 只负责操作提示和数据面板。可从 [main.lua](assets/scripts/main.lua) 移除其导入、输入与绘制调用。 |
 
 控制器每步先处理实际位移。动画使用扣除移动平台传送量的水平行程，受阻时停止移动相位并过渡回待机。角色和足底锁点随平台转动，镜头仍由玩家控制。`config.motion.turnWithSupport` 默认开启，地面加减速会跟随转盘。设为 `false` 即可让角色朝向和地面速度保持世界方向。镜头跟随物理脚点，骨盆起伏和足部 IK 不会晃动镜头。上身出拳可以与跑跳同时播放，不含武器、伤害或命中逻辑。

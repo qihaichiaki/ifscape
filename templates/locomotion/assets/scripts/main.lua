@@ -35,7 +35,7 @@ local function afterPhysics(c, dt)
         return
     end
     local support = drive.step(c, s, dt)
-    if s.actor.feet[2] < -4 then c.reset(); return end
+    if s.actor.feet[2] < (c.config.resetBelow or -4) then c.reset(); return end
     pose.step(c, s, dt, support)
     camera.follow(c, s)
 end
