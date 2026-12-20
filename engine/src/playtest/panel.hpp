@@ -24,7 +24,7 @@ public:
     void draw();
     Json inspect() const;
 #ifndef __EMSCRIPTEN__
-    using FrameWriter = std::function<bool(int, int)>;
+    using FrameWriter = std::function<bool(const Graphics&, int, int)>;
     Json session(const Json& request, bool allowPreview, const FrameWriter& writer = {});
 #endif
   private:

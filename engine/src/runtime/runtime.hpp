@@ -76,6 +76,11 @@ public:
     void activateAudio(bool silentMonitor=false);
     void saveRecovery(std::function<fs::path()> retry) { saves_.rescue=std::move(retry); }
     void setViewport(int width,int height);
+    std::function<Bytes()> deferPng() const {
+        if (!live_ || !live_->graphics)
+            return {};
+        return live_->graphics->deferPng();
+    }
     void playerNotice(std::string text) { playerNotice_=std::move(text); }
     Vec2 pointer(Vec2 p) const;
     Context& context();

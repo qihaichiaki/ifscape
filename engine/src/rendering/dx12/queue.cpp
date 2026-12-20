@@ -213,14 +213,31 @@ void Device::uav(ID3D12Resource* resource) const {
     barrier.UAV.pResource = resource;
     cmd->ResourceBarrier(1, &barrier);
 }
-Bytes Device::pixels(const Display& target) {
+void Device::pixels(const Display& target, std::span<uint8_t> output) {
     if (!target.image)
         throw std::runtime_error("D3D12 capture before the first frame");
+    const size_t row = size_t(target.width) * 4;
+    if (output.size() != row * target.height)
+        throw std::runtime_error("D3D12 readback size mismatch");
     const auto desc = target.image->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
     UINT64 size{};
     gpu->GetCopyableFootprints(&desc, 0, 1, 0, &layout, nullptr, nullptr, &size);
-    auto staging = buffer(size, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_TYPE_READBACK);
+    const auto allocate = [&] {
+        return buffer(size, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_TYPE_READBACK);
+    };
+    Resource staging;
+#ifdef IFSCAPE_DEV
+    // A preview is synchronous. The previous transfer has finished and
+    // unmapped before the next camera gesture can reuse this allocation.
+    if (size <= 64u * 1024 * 1024) {
+        if (readbackBytes() < size)
+            readback_ = allocate();
+        staging = readback_;
+    }
+#endif
+    if (!staging)
+        staging = allocate();
     CommandBatch capture(*this);
     D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
     src.pResource = target.image.Get();
@@ -230,14 +247,11 @@ Bytes Device::pixels(const Display& target) {
     dst.PlacedFootprint = layout;
     cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     capture.finish(true);
-    const size_t row = size_t(target.width) * 4;
-    Bytes result(row * target.height);
     D3D12_RANGE read{0, size}, empty{};
     void* ptr{};
     check(staging->Map(0, &read, &ptr), "map screenshot");
     for (int y = 0; y < target.height; ++y)
-        std::memcpy(result.data() + y * row, static_cast<uint8_t*>(ptr) + size_t(y) * layout.Footprint.RowPitch, row);
+        std::memcpy(output.data() + y * row, static_cast<uint8_t*>(ptr) + size_t(y) * layout.Footprint.RowPitch, row);
     staging->Unmap(0, &empty);
-    return result;
 }
 } // namespace ifscape::render::dx12

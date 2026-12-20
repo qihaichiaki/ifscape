@@ -1,5 +1,4 @@
 #pragma once
-#include "rendering/gl.hpp"
 #include "runtime/runtime.hpp"
 #include <windows.h>
 #include <GLFW/glfw3.h>
@@ -108,7 +107,9 @@ public:
         glfwGetFramebufferSize(handle,&w,&h);
         try {
             if (w<=0 || h<=0 || uint64_t(w)*h>64u*1024*1024) throw std::runtime_error("bad capture size");
-            auto encode=render::readFrame(w,h);
+            auto encode = runtime.deferPng();
+            if (!encode)
+                throw std::runtime_error("no frame to save");
             saving_=std::async(std::launch::async,save,photos_,std::move(encode));
         } catch (const std::exception&) { notice(runtime,"截图保存失败"); }
     }
