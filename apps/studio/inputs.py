@@ -29,6 +29,11 @@ def checked(session, recording):
 
 
 def read(session, args):
+    require(
+        args.keys() <= ({"file"} if "file" in args else {"offset"}),
+        "列出轨道时只传 offset，读取一条轨道时只传 file。",
+        "invalid_input",
+    )
     meta, data = track_assets.read(session, args, "input")
     if "file" not in meta:
         return meta
@@ -41,8 +46,7 @@ def prepare(session, args, extract=False):
     if not extract:
         if "file" in data:
             require("recording" not in data, "请选择文件或直接传入轨道。", "invalid_input")
-            data["recording"] = read(session, data)["recording"]
-            data.pop("file")
+            data["recording"] = read(session, {"file": data.pop("file")})["recording"]
         else:
             checked(session, data.get("recording"))
     options = {k: v for k, v in data.items() if extract or k != "recording"}

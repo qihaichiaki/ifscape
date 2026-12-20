@@ -29,12 +29,38 @@ dialog:has(.controller-desk) .dialog-actions{padding:8px 14px;flex:none}
 #inputAt,#inputDuration,#inputOriginal,#inputCount,#inputName,.ctrl-trim input{font:11px var(--mono)}
 #inputDuration,#inputCount,#inputOriginal{white-space:nowrap;color:var(--muted)}
 #inputCount.error{color:var(--red,#ff878b)}
+#inputCapacity,#inputDestination{font-size:11px;line-height:1.5;margin:2px 0;overflow-wrap:anywhere}
+#inputDestination{display:block}
+#inputName[aria-invalid=true]{border-color:#dc7777}
 #inputRate{width:60px}
 #inputPlay{color:var(--mint)}
 .ctrl-section{border-bottom:1px solid #363e47;padding:10px 14px 13px}
 .ctrl-section h3,.ctrl-section summary{font-size:12px;font-weight:600}
 .ctrl-section h3{display:flex;gap:8px;align-items:center;margin:3px 0 10px}
 .ctrl-section h3 span{margin-left:auto;color:var(--mint);font:11px var(--mono)}
+#inputUndo,#inputRedo{height:22px;width:24px;padding:0;justify-content:center}
+#inputUndo{margin-left:6px}
+#inputRedo{margin-left:-5px}
+#inputRail{
+  --cut-start:0%;--cut-end:100%;position:relative;height:22px;margin:4px 12px 10px;
+  border-radius:2px;background:repeating-linear-gradient(to right,#343e4a 0 1px,#151a20 1px 10%);
+  touch-action:none;user-select:none;cursor:pointer
+}
+#inputRail[inert]{opacity:.45}
+#inputRail [data-edge]{position:absolute;top:0;bottom:0;touch-action:none}
+#inputRail [data-edge]:focus-visible{outline:1px solid white;outline-offset:2px;z-index:1}
+#inputRail #inputSpan{
+  left:var(--cut-start);right:calc(100% - var(--cut-end));cursor:grab;
+  border-block:1px solid #60b5a6;background:#4db8a739
+}
+#inputRail #inputSpan:active{cursor:grabbing}
+#inputLeft,#inputRight{width:12px;background:#75d6c3;cursor:ew-resize}
+#inputLeft:hover,#inputRight:hover{background:#a0edde}
+#inputLeft::before,#inputRight::before{
+  content:"";position:absolute;top:6px;bottom:6px;left:4px;width:2px;border-inline:1px solid #21453f
+}
+#inputLeft{left:calc(var(--cut-start) - 12px);border-radius:3px 0 0 3px}
+#inputRight{left:var(--cut-end);border-radius:0 3px 3px 0}
 .ctrl-section .hint{font-size:11px;line-height:1.6;margin:7px 0 0}
 .ctrl-trim{display:flex;align-items:center;gap:6px;margin:4px 0}
 .ctrl-trim input{width:76px}
@@ -50,7 +76,8 @@ dialog:has(.controller-desk) .dialog-actions{padding:8px 14px;flex:none}
 }
 .ctrl-keys.down code{color:#9af1d5;background:#20483d}
 .ctrl-keys.up code{color:#f5c68a;background:#503a26}
-#inputPointer{font:11px var(--mono);line-height:18px;color:#b8c5d5;margin-top:4px}
+#inputPointer,#inputDrag{font:11px var(--mono);line-height:18px;color:#b8c5d5;margin-top:4px;overflow-wrap:anywhere}
+#inputDrag{margin:0;color:#eac678}
 .ctrl-pad{
   margin-top:7px;display:flex;align-items:center;gap:9px;background:#171c22;border-radius:5px;
   padding:7px 8px;font:11px var(--mono);color:#a9bfdb
@@ -68,8 +95,8 @@ dialog:has(.controller-desk) .dialog-actions{padding:8px 14px;flex:none}
 #inputLog button{width:100%;justify-content:start;gap:9px;padding:0 6px;font-size:11px}
 #inputLog code{min-width:34px;text-align:right;color:#8ba4bd}
 #inputLog button.on{background:#24413e;color:var(--mint)}
-#inputCode summary{cursor:pointer;color:#d1dbe5}
-#inputCode textarea{width:100%;margin-top:8px;font:11px/1.45 var(--mono);resize:vertical}
+#inputCode summary,#inputJSON summary{cursor:pointer;color:#d1dbe5}
+#inputCode textarea,#inputJSON textarea{width:100%;margin-top:8px;font:11px/1.45 var(--mono);resize:vertical}
 .ctrl-footer{width:100%}
 #inputName{width:176px}
 #inputStatus{margin:0 0 5px;font-size:11px;line-height:16px;max-height:34px;overflow:auto;overflow-wrap:anywhere}

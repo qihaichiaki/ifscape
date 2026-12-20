@@ -91,6 +91,8 @@ def verify_api(run, game):
     expected = {"recording": ORIGINAL, "source": None, "stamp": files["stamp"]}
     require(files["files"] == sorted([LIVE, PRIVATE, INVALID]), files)
     require(run.op("input.read", {"offset": 2})["files"] == [LIVE], "Wrong page of inputs")
+    reject(run, "input.read", "invalid_input", file=LIVE, offset=2)
+    reject(run, "input.read", "invalid_input", path=LIVE)
     prior = read(run, LIVE)
     raw = (game.path / LIVE).read_bytes()
     require(prior["source"] == digest(raw) and prior["recording"] == ORIGINAL, prior)
@@ -218,6 +220,7 @@ def verify_review(page, run, cut, reports):
     command(page, run, "seek", {"tick": 17})
     frozen = run.state(True)
     require(query(run, "extract")["clips"][0]["recording"] == cut, "Ignored the F8 range")
+    reject(run, "input.save", "review_active", file=NEW, source=None, recording=cut, stamp=frozen["stamp"])
     press(page, "review:inputs")
     press(page, "controller")
     frame(page, 12)
@@ -231,6 +234,7 @@ def verify_review(page, run, cut, reports):
         "Q" in page.inner_text(".ctrl-keys.down")
         and "Q" in page.inner_text(".ctrl-keys.up")
         and "+17 / -6" in page.inner_text("#inputPointer")
+        and "LEFT 拖拽 +17 / -6" in page.inner_text("#inputDrag")
         and "-1.25" in page.inner_text("#inputPointer"),
         page.inner_text("#inputInspector"),
     )
@@ -254,11 +258,21 @@ def verify_review(page, run, cut, reports):
     require(page.locator("#inputOut").is_disabled(), "Allowed an empty trim at the left edge")
     graph.press("ArrowRight")
     frame(page, 1, False)
+    graph.press("Shift+ArrowRight")
+    frame(page, 13, False)
+    require("PAD:RT" in page.inner_text(".ctrl-keys.up"), "Skipped the trigger release")
+    graph.press("Shift+ArrowLeft")
+    frame(page, 1, False)
+    graph.press("i")
+    require(page.input_value("#inputStart") == "13", "The in shortcut missed the cursor")
+    graph.press("Control+z")
+    require(page.input_value("#inputStart") == "12" and page.input_value("#inputAt") == "1", "Undo lost cursor")
     graph.press("Space")
     frame(page, 22, False)
     page.wait_for_selector('#inputPlay[aria-pressed="false"]')
     page.fill("#inputName", "镜台")
     page.click("#inputKeep")
+    require(page.locator('#inputSource option[value="last"]').count() == 1, "No in-dialog recovery")
     close_desk(page)
     after = run.state(True)
     require(
@@ -353,6 +367,58 @@ def verify_save(page, run, game, cut, reports):
     previous = inspect(run)
     require(previous["runtime"] == current["runtime"] and previous["stamp"] == current["stamp"], "Lost prior player")
     (game.path / LIVE).write_bytes(prior)
+    # Take the UI-authored clip through the public CLI save path and the
+    # actual Lua consumer. A held virtual W must not become live input.
+    command(page, run, "stop")
+    source = read(run, LIVE)
+    reply = command(
+        page,
+        run,
+        "input.save",
+        {"file": LIVE, "source": source["source"], "stamp": source["stamp"], "recording": cut, "ticks": 0},
+    )
+    require(reply["result"]["source"] == digest((game.path / LIVE).read_bytes()), "Wrong published digest")
+    command(page, run, "drive", {"steps": [{"op": "advance", "frames": 1}]})
+    state = inspect(run)["runtime"]["state"]
+    require(
+        state["duration"] == 22
+        and state["virtual"]
+        and not state["jump"]
+        and not state["first"]
+        and state["x"] == state["q"] == 0,
+        state,
+    )
+
+
+def verify_handles(page):
+    def expect(start, end):
+        found = (page.input_value("#inputStart"), page.input_value("#inputEnd"))
+        require(found == (str(start), str(end)), (found, start, end))
+
+    def move(selector, amount):
+        box = page.locator(selector).bounding_box()
+        dx = amount * page.locator("#inputRail").bounding_box()["width"] / 45
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        drag(page, (x, y), (x + dx, y))
+
+    move("#inputLeft", 3)
+    expect(15, 34)
+    move("#inputRight", -8)
+    expect(15, 26)
+    move("#inputSpan", -5)
+    expect(10, 21)
+    page.click("#inputUndo")
+    expect(15, 26)
+    page.keyboard.press("Control+z")
+    expect(15, 34)
+    page.keyboard.press("Control+y")
+    expect(15, 26)
+    move("#inputLeft", 13)
+    expect(25, 26)
+    require(page.locator("#inputRedo").is_disabled(), "Discarded branch was still redoable")
+    page.locator("#inputLeft").press("Home")
+    page.locator("#inputRight").press("End")
+    expect(0, 45)
 
 
 def verify_import(page, run, game, reports):
@@ -376,6 +442,25 @@ def verify_import(page, run, game, reports):
     page.set_input_files("#inputUpload", game.path / INVALID)
     page.wait_for_selector("#inputStatus.error")
     require(page.input_value("#inputSource") == "upload" and page.input_value("#inputAt") == "1", "Lost working cut")
+    verify_handles(page)
+    for name in ("Parade", "paraDe", "其他.json", "../game", "NUL"):
+        page.fill("#inputName", name)
+        require(
+            page.locator("#inputApply").is_disabled() and page.is_visible("#inputDestination"),
+            ("Missing destination warning", name),
+        )
+    page.fill("#inputName", "另一段")
+    require(page.locator("#inputApply").is_enabled(), "Valid new destination remained blocked")
+    # Expanded taps exceed the exported command limit. The original
+    # source remains available for a shorter cut.
+    dense = [{"op": "tap", "key": "Q"}] * 2100
+    page.set_input_files(
+        "#inputUpload", {"name": "dense.json", "mimeType": "application/json", "buffer": json.dumps(dense).encode()}
+    )
+    page.wait_for_selector("#inputCapacity")
+    require(page.locator("#inputApply").is_disabled(), "Unsaveable canonical track marked writable")
+    number(page, "#inputEnd", 8)
+    require(page.locator("#inputApply").is_enabled(), "Cannot trim back under the command limit")
     close_desk(page)
     require(
         local.read_bytes() == raw
