@@ -314,7 +314,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(candidate.read_bytes(), source.read_bytes())
         self.assertFalse((self.assets / "inputs").exists())
         for kwargs in ({}, {"release": True}, {"dev": True, "release": True}):
-            with self.assertRaisesRegex(ValueError, "track candidate"):
+            with self.assertRaisesRegex(ValueError, "requires a development player"):
                 stage(self.project, folder, "windows", sequence=source, **kwargs)
         stage(self.project, folder, "windows", dev=True)
         self.assertFalse(candidate.exists())
