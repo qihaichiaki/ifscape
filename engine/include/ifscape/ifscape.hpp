@@ -319,6 +319,7 @@ struct Camera3D {
     // Axial focus distance in metres (0 follows target). Entrance pupil
     // diameter in millimetres. Pinhole and orthographic views stay sharp.
     float focus = 0, aperture = 0;
+    float shutter = 0; // exposure angle in degrees at 60 Hz. D3D12, opaque and masked surfaces.
     float focusDistance() const { return focus>0 ? focus : glm::distance(eye,target); }
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;
