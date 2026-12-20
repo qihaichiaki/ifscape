@@ -26,10 +26,22 @@ bool needsStage(const Context& c) {
     return std::any_of(c.particles.begin(), c.particles.end(),
                        [](const Particle& p) { return p.in3D && (p.glow > 0 || !p.model.empty()); });
 }
-std::function<Bytes()> encodeFrame(Bytes raw, int width, int height) {
-    const size_t row = size_t(width) * 4;
-    if (width <= 0 || height <= 0 || raw.size() != row * height)
+#ifdef IFSCAPE_DEV
+bool FrameRenderer::readPixels(int width, int height, std::span<uint8_t> target) const {
+    if (width <= 0 || height <= 0 || frameSize() != std::pair{width, height} ||
+        target.size() != size_t(width) * height * 4)
+        return false;
+    copyPixels(target);
+    return true;
+}
+#endif
+std::function<Bytes()> FrameRenderer::deferPng() const {
+    const auto [width, height] = frameSize();
+    if (width <= 0 || height <= 0)
         throw std::runtime_error("invalid frame dimensions");
+    const size_t row = size_t(width) * 4;
+    Bytes raw(row * height);
+    copyPixels(raw);
     return [raw = std::move(raw), width, height, row] {
         Bytes png;
         if (!stbi_write_png_to_func(pngWrite, &png, width, height, 4, raw.data(), int(row)))

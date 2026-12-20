@@ -141,6 +141,21 @@ class Framing(TestCase):
         self.assertEqual(result["stats"]["draws"], 0)
         self.assertEqual(s.native.mock_calls, [])
 
+    def test_changing_player_renderer_invalidates_the_preview(self):
+        s = Session(fixture(studio_home(self)))
+        self.addCleanup(s.release_resources)
+        s.adapter = SimpleNamespace(process=SimpleNamespace(isolated_media=True))
+        s.native = Mock()
+        sources = dict(sources=["@cube"])
+        initial = gallery.Sheet(s, sources)
+        s.project.game["player"] = {"windowsRenderer": "d3d12", "screenshots": True}
+        changed = gallery.Sheet(s, sources)
+        self.assertEqual(changed.renderer, "d3d12")
+        self.assertNotEqual(initial.version, changed.version)
+        self.assertNotEqual(initial.rows[0]["key"], changed.rows[0]["key"])
+        s.project.game["player"]["screenshots"] = False
+        self.assertEqual(changed.version, gallery.Sheet(s, sources).version)
+
     def test_cache_limits_reap_and_close(self):
         cache = gallery.Gallery()
         with patch.object(gallery, "CACHE_ITEMS", 2), patch.object(gallery, "CACHE_BYTES", 8):

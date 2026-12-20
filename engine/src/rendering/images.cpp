@@ -1,7 +1,6 @@
 #include "gl.hpp"
 #include "texture_stream.hpp"
 #include <stb_image.h>
-#include "frame_data.hpp"
 #include <algorithm>
 #include <stdexcept>
 #ifdef IFSCAPE_DEV
@@ -211,19 +210,5 @@ size_t Textures::bytes() const {
     size_t total=white_.bytes;
     for (const auto& [key,t]:cache_) total+=t.bytes;
     return total;
-}
-void readFramePixels(uint8_t* raw, int width, int height) {
-    const size_t row=size_t(width)*4;
-    glPixelStorei(GL_PACK_ALIGNMENT,1);
-    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, raw);
-    checkGL("capture");
-    for (size_t y=0;y<size_t(height)/2;++y)
-        std::swap_ranges(raw + row * y, raw + row * (y + 1), raw + row * (height - 1 - y));
-}
-std::function<Bytes()> readFrame(int width, int height) {
-    const size_t row = size_t(width) * 4;
-    Bytes raw(row * height);
-    readFramePixels(raw.data(), width, height);
-    return encodeFrame(std::move(raw), width, height);
 }
 } // namespace ifscape::render

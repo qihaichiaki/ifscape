@@ -403,6 +403,7 @@ def exercise(exe, reports):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--d3d12-pick", action="store_true", help="Also exercise GPU picking on D3D12 SM 6.6")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     args = parser.parse_args()
@@ -421,6 +422,10 @@ def main():
     live_agent(game, binary.parent, args.reports)
     clone = shutil.copytree(binary, args.work / "remount")
     remount(clone / (game.id + ".exe"), args.reports)
+    if args.d3d12_pick:
+        from tests.visual import d3d12_pick
+
+        d3d12_pick.run(binary / (game.id + ".exe"), args.work / "d3d12-pick", args.reports / "d3d12-pick")
 
 
 if __name__ == "__main__":

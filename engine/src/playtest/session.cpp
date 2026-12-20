@@ -84,7 +84,7 @@ void Runtime::primeInput(const Input& initial) {
 }
 
 void Playtest::capture(Runtime& player, Json& result, const FrameWriter& writer) {
-    if (writer && writer(player.width_, player.height_))
+    if (writer && writer(*player.live_->graphics, player.width_, player.height_))
         result["previewFrame"] = {
             {"format", "rgba8"}, {"origin", "top-left"}, {"width", player.width_}, {"height", player.height_}};
     else

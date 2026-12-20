@@ -2,6 +2,10 @@
 #include "overlay.hpp"
 #include "stage.hpp"
 #include "rendering/frame_data.hpp"
+#ifdef IFSCAPE_DEV
+#include "picking.hpp"
+#include "rendering/pick_common.hpp"
+#endif
 
 namespace ifscape::render::dx12 {
 namespace {
@@ -17,12 +21,15 @@ struct Output : Display {
         d.gpu->CreateRenderTargetView(image.Get(), nullptr, rtv.cpu(0));
     }
 };
-class Renderer final : public Graphics {
+class Renderer final : public FrameRenderer {
     Device& d_;
     Assets& assets_;
     Images images_;
     Overlay overlay_;
     std::unique_ptr<Stage> stage_;
+#ifdef IFSCAPE_DEV
+    std::unique_ptr<Picking> picking_;
+#endif
     std::shared_ptr<Output> target_;
     int calls_{};
     size_t uploaded_{};
@@ -31,11 +38,10 @@ class Renderer final : public Graphics {
             stage_ = std::make_unique<Stage>(d_, assets_, images_);
         return *stage_;
     }
-    std::function<Bytes()> snapshot() const {
-        if (!target_)
-            throw std::runtime_error("D3D12 capture before frame submission");
-        return encodeFrame(d_.pixels(*target_), target_->width, target_->height);
+    std::pair<int, int> frameSize() const override {
+        return target_ ? std::pair{target_->width, target_->height} : std::pair{0, 0};
     }
+    void copyPixels(std::span<uint8_t> target) const override { d_.pixels(*target_, target); }
 
   public:
     Renderer(Device& d, Assets& assets) : d_(d), assets_(assets), images_(d, assets), overlay_(d, assets, images_) {
@@ -105,11 +111,16 @@ class Renderer final : public Graphics {
         uploaded_ = d_.lastUpload();
         d_.latest = target_.get();
     }
-    Bytes capture() const override { return snapshot()(); }
-#ifndef IFSCAPE_RELEASE
-    std::function<Bytes()> deferPng() const override { return snapshot(); }
-#endif
 #ifdef IFSCAPE_DEV
+    Pick pick(const Context& c, Vec2 point, int w, int h, std::optional<Rect> area) override {
+        return resolvePick(c, point, w, h, area, [&](Viewport viewport) {
+            CommandBatch batch(d_);
+            if (!picking_)
+                picking_ = std::make_unique<Picking>(d_);
+            auto* scene = needsStage(c) ? &stage().scene : nullptr;
+            return picking_->run(batch, c, viewport, point, area, scene, overlay_.pickList());
+        });
+    }
     void reviewImages(const Bytes& before, const Bytes& after) override {
         CommandBatch upload(d_);
         images_.review(before, after);
@@ -121,6 +132,11 @@ class Renderer final : public Graphics {
                        {"device", d_.capabilities}, {"glyphs", overlay_.glyphs()},
                        {"uploadBytes", uploaded_},  {"freeDescriptors", d_.available()}};
         images_.stats(result);
+#ifdef IFSCAPE_DEV
+        result["previewReadbackBytes"] = d_.readbackBytes();
+        if (picking_)
+            result["picking"] = picking_->stats();
+#endif
         if (stage_)
             result["stage"] = stage_->stats();
         return result;

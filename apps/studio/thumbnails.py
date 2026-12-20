@@ -131,7 +131,8 @@ class Sheet:
         self.program = session.program
         self.identity = {name: session.versions[name] for name in ("engine", "engineSha256", "codeSha256")}
         self.engine = {k: v for k, v in session.versions["resources"].items() if k.startswith("engine/shaders/")}
-        self.version = fingerprint([self.program, self.engine])
+        self.renderer = session.project.game.get("player", {}).get("windowsRenderer", "auto")
+        self.version = fingerprint([self.program, self.engine, self.renderer])
         self.rows = []
         self.unique = {}
         files = {f["path"]: f for f in session.files}
@@ -230,7 +231,15 @@ class Gallery:
         script, scene = "assets/scripts/studio.lua", "scenes/studio.json"
         write_json(
             self.data / "game.json",
-            dict(id="palette", title="Ifscape", width=FRAME[0], height=FRAME[1], scene=scene, script=script),
+            dict(
+                id="palette",
+                title="Ifscape",
+                width=FRAME[0],
+                height=FRAME[1],
+                scene=scene,
+                script=script,
+                player={"windowsRenderer": request.renderer},
+            ),
         )
         (self.data / script).parent.mkdir(parents=True)
         (self.data / script).write_text("return {update=function() end}\n", encoding="ascii")

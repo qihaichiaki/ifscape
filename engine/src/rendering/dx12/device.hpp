@@ -70,7 +70,10 @@ class Device final : public Host {
     void cancel() noexcept;
     void idle();
     void retire(std::shared_ptr<void> asset);
-    Bytes pixels(const Display& target);
+    void pixels(const Display& target, std::span<uint8_t> output);
+#ifdef IFSCAPE_DEV
+    size_t readbackBytes() const { return readback_ ? size_t(readback_->GetDesc().Width) : 0; }
+#endif
     void validate();
     Resource buffer(size_t bytes, State initial, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE,
                     D3D12_HEAP_TYPE heap = D3D12_HEAP_TYPE_DEFAULT) const;
@@ -110,6 +113,9 @@ class Device final : public Host {
 
   private:
     static constexpr unsigned descriptors = 65536;
+#ifdef IFSCAPE_DEV
+    Resource readback_;
+#endif
     std::vector<unsigned> spare_;
     HWND hwnd_;
     ComPtr<IDXGIFactory6> factory_;

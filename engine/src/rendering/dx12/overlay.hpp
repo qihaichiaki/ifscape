@@ -11,5 +11,8 @@ class Overlay {
     Overlay(Device&, Assets&, Images&);
     int draw(const Context&, CpuView target, CpuView depth = {});
     size_t glyphs() const { return list_.glyphCount(); }
+#ifdef IFSCAPE_DEV
+    QuadList& pickList() { return list_; }
+#endif
 };
 } // namespace ifscape::render::dx12

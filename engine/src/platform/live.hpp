@@ -1,6 +1,5 @@
 #pragma once
 #include "runtime/runtime.hpp"
-#include "rendering/gl.hpp"
 #ifdef IFSCAPE_DEV
 #include "preview_entities.hpp"
 #endif
@@ -51,12 +50,13 @@ public:
             if (!consume(runtime)) return;
         }
     }
-    void finished(const Runtime& runtime) {
+    void finished(const Runtime& runtime, size_t gpuObjects) {
         if (folder_.empty() || !fs::is_directory(folder_)) return;
         Json released=runtime.released();
-        released["gpuObjects"]=render::liveObjects;
+        released["gpuObjects"] = gpuObjects;
         publish(folder_/"stopped.json",released);
     }
+
 private:
     using Clock=std::chrono::steady_clock;
     fs::path folder_,pending_;
@@ -66,7 +66,7 @@ private:
     PreviewEntities entities_;
     // Only the owner of this mailbox can opt in, one request at a time.
     // The command carries no file name, pointer, handle or mapping name.
-    static bool previewPixels(const std::string& token, int width, int height) {
+    static bool previewPixels(const std::string& token, const Graphics& graphics, int width, int height) {
         if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
             return false;
         const auto name = "Local\\Ifscape.Studio.Frame." + std::to_string(GetCurrentProcessId()) + "." + token;
@@ -89,8 +89,7 @@ private:
         if (std::memcmp(data, "IFSRGBA1", 8) != 0 || std::memcmp(data + 8, size, 8) != 0 ||
             std::memcmp(data + 16, token.data(), 32) != 0)
             return false;
-        render::readFramePixels(data + 48, width, height);
-        return true;
+        return graphics.readPixels(width, height, {data + 48, length - 48});
     }
 #endif
     bool consume(Runtime& runtime) {
@@ -116,7 +115,9 @@ private:
                 const bool show = request.value("action", "") == "resume" && request.value("show", false);
                 Playtest::FrameWriter writer;
                 if (preview_ && request.value("previewFrame", "") == "rgba8")
-                    writer = [&](int width, int height) { return previewPixels(base, width, height); };
+                    writer = [&](const Graphics& graphics, int width, int height) {
+                        return previewPixels(base, graphics, width, height);
+                    };
                 report = runtime.playtest()->session(request, preview_, writer);
                 if (preview_)
                     entities_.apply(request, base, report);
