@@ -65,6 +65,7 @@ def describe():
             "compare": "DXR uses live GI before a baked field. Compare diffuseGI=false for baked only, irradianceBlend=0 for neither.",
             "scroll": "fixed (default), xz or xyz. Follow camera3d.target in whole cells. Keep at as the authored lattice origin.",
             "period": "1 to 8 renders per stationary probe update. New probes refresh immediately. A fresh trial uses two passes.",
+            "lightingLayout": "Pass lightingLayout:true for an optional GPU readback. Live DXR irradiance.adjustments contains [index,dx,dy,dz,inactive] in metres from the current grid.",
             "fit": {
                 "args": {"fit": {"ids": ["floor", "ceiling"], "mode": "room", "grid": [8, 3, 8]}},
                 "mode": "room subdivides the world bounds. floor places points above the top, with optional height in metres.",
@@ -74,6 +75,7 @@ def describe():
             "apply": "Read result.lighting.irradiance.origin and offset, then use edit with result.changes at the same revision. Check lighting.runtime.irradiance for live shift, retained, updated and rays.",
         },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
+        "probeStatus": "Optional status=relocated or inactive filters baked points before pagination. nominal is the grid point. position includes the sample's offset in metres. Inactive points do not contribute.",
         "space": "world",
         "layerAxis": "y",
         "order": "x + nx * (y + ny * z)",
@@ -104,8 +106,9 @@ def info(file, root):
     return {"probe": {"size": metadata["size"], "levels": metadata["levels"]}}
 
 
-def field_samples(session, name, layer, offset, limit):
+def field_samples(session, name, layer, offset, limit, status=None):
     require(isinstance(name, str) and name.endswith(".irradiance"), "请选择 .irradiance 文件。")
+    require(status in (None, "relocated", "inactive"), "采样点状态可选 relocated 或 inactive。")
     try:
         file, digest = mounted(session, name, limit=HEADER.size + STRIDE * LIMIT)
         key, data = getattr(session, "_field_samples", (None, None))
@@ -119,17 +122,25 @@ def field_samples(session, name, layer, offset, limit):
         raise Problem("invalid_asset", "无法读取间接光场。", file=name, reason=str(exc)) from exc
     nx, ny, nz = data["grid"]
     require(layer is None or (type(layer) is int and 0 <= layer < ny), "请检查高度层从 0 开始的序号。", layers=ny)
-    total = data["points"] if layer is None else nx * nz
+    samples = data["samples"]
+    indices = (
+        range(data["points"]) if layer is None else [n % nx + nx * (layer + ny * (n // nx)) for n in range(nx * nz)]
+    )
+    if status == "inactive":
+        indices = [i for i in indices if samples[i]["inactive"]]
+    elif status == "relocated":
+        indices = [i for i in indices if not samples[i]["inactive"] and any(samples[i]["offset"])]
     items = []
-    for n in range(offset, min(total, offset + limit)):
-        index = n if layer is None else n % nx + nx * (layer + ny * (n // nx))
+    for index in indices[offset : offset + limit]:
         xyz = [index % nx, (index // nx) % ny, index // (nx * ny)]
-        position = [v + k * step for v, k, step in zip(data["origin"], xyz, data["spacing"])]
-        items.append({"index": index, "cell": xyz, "position": position, **data["samples"][index]})
+        nominal = [v + k * step for v, k, step in zip(data["origin"], xyz, data["spacing"])]
+        row = samples[index]
+        position = [a + b for a, b in zip(nominal, row["offset"])]
+        items.append(dict(row, index=index, cell=xyz, nominal=nominal, position=position))
     return {
         "file": name,
         "irradiance": {k: v for k, v in data.items() if k != "samples"},
-        "total": total,
+        "total": len(indices),
         "items": items,
     }
 
@@ -147,7 +158,7 @@ def listing(session, args):
     require(isinstance(query, str), "请提供筛选关键字。")
     terms = query.casefold().split()
     require(only in ("lights", "looks", "irradiance"), "请选择灯光 lights、调色表 looks 或间接光场 irradiance。")
-    require(detail or not ({"file", "layer"} & args.keys()), "查看采样点请提供 only=irradiance 和 file。")
+    require(detail or not ({"file", "layer", "status"} & args.keys()), "查看采样点请提供 only=irradiance 和 file。")
     env = doc.current["environment"]
     if only == "irradiance":
         result = {
@@ -157,7 +168,7 @@ def listing(session, args):
         }
         if detail:
             require(not terms, "采样点请用 layer、offset 和 limit 筛选。")
-            result.update(field_samples(session, args["file"], args.get("layer"), offset, limit))
+            result.update(field_samples(session, args["file"], args.get("layer"), offset, limit, args.get("status")))
         else:
             fields = [
                 row for row in session.files if "irradiance" in row and all(t in row["path"].casefold() for t in terms)

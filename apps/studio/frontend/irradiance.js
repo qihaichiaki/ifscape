@@ -3,6 +3,7 @@
 import {$,$$,clamp,num} from './ui.js';
 import {add,mul,boxCorners} from './geometry.js';
 import {LiveControls,liveInfo,livePoints,validateLive} from './live-field.js';
+import {probeSamples,probeLabel,mapProbe,projectProbe} from './probe-markers.js';
 
 export const fieldRows=[
   ['irradiance','烘焙文件'],['irradianceBlend','混合',0,1],['irradianceIntensity','强度',0,8],
@@ -17,11 +18,6 @@ export function validateField(env){
 }
 
 const vector=point=>point.map(num).join('　');
-// A compressed, display-only swatch of the linear mean radiance, independent
-// of the artist's exposure, indirect strength and display grade.
-function swatch(rgb){
-  return 'rgb('+rgb.map(x=>Math.round(255*(Math.max(x,0)/(1+Math.max(x,0)))**(1/2.2))).join(',')+')';
-}
 
 export class Irradiance {
   constructor(desk){
@@ -31,6 +27,7 @@ export class Irradiance {
   }
   get env(){return this.desk.values.environment;}
   get active(){return this.desk.environmentTab==='field'&&this.desk.tab==='ibl';}
+  get auditing(){return this.active&&this.info?.live&&this.live.dxr&&this.visible&&this.audit&&!this.desk.playClock;}
   get isolating(){return this.active&&this.only&&!!this.info;}
   reference({request}){
     if(!this.isolating)return;
@@ -44,6 +41,7 @@ export class Irradiance {
     this.live.mount();
     if(!this.entered){
       this.entered=true;
+      this.desk.frame.addEventListener('pointerdown',e=>this.pickProbe(e),true);
       this.split.addEventListener('click',()=>{
         if(!this.desk.frame.classList.contains('compare')){
           this.only=false;
@@ -63,7 +61,14 @@ export class Irradiance {
         <div id="fieldExtent"></div>
         <label class="field-controls"><input id="fieldShow" type="checkbox">显示范围与分层采样</label>
         <div id="fieldSlice" hidden>
+          <label class="field-controls" id="fieldAudit" hidden title="只在查看实时采样点的静止画面中读取显卡布局">
+            <input type="checkbox">检查偏移与失效点 · 读取显卡</label>
+          <div class="field-readout" id="fieldAuditNote" role="status"></div>
           <label class="field-controls">高度层<input id="fieldLayer" type="range" min="0" step="1"><code></code></label>
+          <div class="field-controls" id="fieldChecks" hidden>
+            <button data-probe="relocated" title="跳到下一个偏移点，跨层循环"></button>
+            <button data-probe="inactive" title="跳到下一个失效点，跨层循环"></button>
+          </div>
           <canvas id="fieldMap" width="560" height="168" tabindex="0" role="group"
             aria-label="俯视采样图。方向键移动采样点，横向为 X，纵向为 Z"></canvas>
           <div class="field-readout" id="fieldSample"></div>
@@ -82,15 +87,18 @@ export class Irradiance {
     };
     $('#fieldShow').onchange=e=>{
       this.show(e.target.checked);
+      if(this.audit)this.desk.schedule();
       if(e.target.checked)$('#fieldSlice').scrollIntoView({block:'nearest'});
     };
+    $('#fieldAudit input').onchange=e=>{this.audit=e.target.checked;this.desk.schedule();};
     $('#fieldLayer').oninput=e=>{this.y=e.target.valueAsNumber;this.draw();};
+    for(const button of $$('[data-probe]',panel))button.onclick=()=>this.nextProbe(button.dataset.probe);
     const map=$('#fieldMap');
     map.onclick=e=>{
       const rect=map.getBoundingClientRect(),[nx,,nz]=this.info.grid;
       this.x=clamp(Math.floor((e.clientX-rect.left)/rect.width*nx),0,nx-1);
       this.z=clamp(Math.floor((e.clientY-rect.top)/rect.height*nz),0,nz-1);
-      this.draw();
+      this.readProbe();
     };
     map.onkeydown=e=>{
       const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
@@ -99,7 +107,7 @@ export class Irradiance {
       const [nx,,nz]=this.info.grid;
       this.x=clamp(this.x+step[0],0,nx-1);
       this.z=clamp(this.z+step[1],0,nz-1);
-      this.draw();
+      this.readProbe();
     };
     this.rebuild=true;
   }
@@ -146,7 +154,7 @@ export class Irradiance {
     if(changed){
       this.signature=signature;
       this.path=path;this.info=volume?liveInfo(volume):this.live.file;
-      this.samples=null;this.issue='';this.loading=null;
+      this.samples=null;this.issue='';this.loading=null;this.adjustments=null;
       if(this.info){
         this.setOrigin(this.info.origin);
         [this.x,this.y,this.z]=this.info.grid.map(n=>Math.floor((n-1)/2));
@@ -160,9 +168,10 @@ export class Irradiance {
     if(changed||this.rebuild){
       this.rebuild=false;
       $('#fieldInfo').hidden=!info;
+      $('#fieldAudit').hidden=!volume||!this.live.dxr;
+      $('#fieldAudit input').checked=!!this.audit;
+      $('#fieldAuditNote').textContent='';
       for(const [key] of fieldRows.slice(1))$(`[data-key="${key}"]`,this.desk.panel).hidden=!info;
-      $('#fieldLegend').textContent='向右为 +X，向下为 +Z。点击或用方向键选点。'+
-        (volume?'青色仅标记实时光场的采样位置。':'颜色示意平均入射光，橙框提示邻近表面。');
       $('#fieldHelp').textContent=volume?'DXR 优先实时光场，其他播放器沿用烘焙结果或环境光。试调仅显示首帧，响应时间请在试玩中核对。':
         info?'混合为 0 时使用原环境光。静态几何或灯光改变后需重新烘焙。':
         path?'找不到已挂载的光场，请检查资源更新。':
@@ -188,13 +197,73 @@ export class Irradiance {
   }
   extent(){
     const {grid,origin,spacing,points}=this.info;
-    $('#fieldExtent').textContent=`世界空间　${grid.join(' × ')}　·　${points} 点\n首点　${vector(origin)} m\n末点　${vector(this.bounds[1])} m\n间距　${vector(spacing)} m`;
+    const {relocated=0,inactive=0}=this.info;
+    const state=relocated||inactive?`\n偏移 ${relocated} 点　·　失效 ${inactive} 点`:'';
+    $('#fieldExtent').textContent=`世界空间　${grid.join(' × ')}　·　${points} 点\n起始格点　${vector(origin)} m\n末尾格点　${vector(this.bounds[1])} m\n间距　${vector(spacing)} m${state}`;
+    $('#fieldChecks').hidden=!state;
+    for(const button of $$('[data-probe]',this.desk.panel)){
+      const kind=button.dataset.probe,n=this.info[kind];
+      button.hidden=!n;
+      button.textContent=(kind==='relocated'?'偏移':'失效')+` · ${n||0} 点　下一个`;
+    }
+    $('#fieldLegend').textContent='向右为 +X，向下为 +Z。点击或用方向键选点，也可 Ctrl + 单击三维标记。'+
+      (this.info.live?'青点标记网格。开启检查后显示实际偏移。':'颜色示意平均入射光，橙框提示邻近表面。')+
+      (state?'青环表示偏移，红叉表示失效。分层图保留原格号，三维视图显示实际位置。':'');
+  }
+  nextProbe(kind){
+    if(!this.samples)return;
+    const {grid:[nx,ny],points}=this.info,start=(this.z*ny+this.y)*nx+this.x;
+    for(let i=1;i<=points;i++){
+      const index=(start+i)%points;
+      if(this.samples[index][kind])return this.readProbe(index);
+    }
+  }
+  readProbe(index){
+    if(index!==undefined){
+      const [nx,ny]=this.info.grid;
+      this.x=index%nx;
+      this.y=Math.floor(index/nx)%ny;
+      this.z=Math.floor(index/(nx*ny));
+      $('#fieldLayer').value=this.y;
+    }
+    this.draw();
+    $('#fieldSample').scrollIntoView({block:'nearest'});
+  }
+  *markers(){
+    // Very dense layers retain every sample in the plan view. Picking and
+    // drawing use exactly the same subset of markers in the camera view.
+    const [nx,ny,nz]=this.info.grid,stride=Math.ceil(Math.sqrt(nx*nz/1024));
+    const selected=(this.z*ny+this.y)*nx+this.x;
+    for(let z=0;z<nz;z+=stride)for(let x=0;x<nx;x+=stride){
+      const index=(z*ny+this.y)*nx+x;
+      if(index!==selected)yield this.samples[index];
+    }
+    yield this.samples[selected];
+  }
+  pickProbe(e){
+    if(!this.active||!this.visible||!this.samples||!e.ctrlKey||e.altKey||e.shiftKey||!e.isPrimary||
+        e.button!==0||e.target.closest('input'))return;
+    const {guides:g,frame}=this.desk;
+    if(g.canvas.hidden||this.desk.pending||this.desk.rendering||this.desk.playClock||this.desk.stale())return;
+    const rect=g.canvas.getBoundingClientRect(),u=(e.clientX-rect.left)/rect.width;
+    if(frame.matches('.compare.paired')&&u<+$('#lightWipe input').value/100)return;
+    const x=u*g.canvas.width,y=(e.clientY-rect.top)/rect.height*g.canvas.height;
+    let best=9*g.u,depth=Infinity,index;
+    for(const p of this.markers()){
+      const at=g.lens.project(p.position);
+      if(!at)continue;
+      const d=Math.hypot(at[0]-x,at[1]-y),z=g.lens.depth(p.position);
+      if(d<best||d===best&&z<depth){best=d;depth=z;index=p.index;}
+    }
+    if(index===undefined)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    this.readProbe(index);
   }
   show(visible){
     this.visible=visible;
     $('#fieldShow').checked=visible;$('#fieldSlice').hidden=!visible;
     if(visible&&this.info&&!this.samples&&!this.loading){
-      if(this.info.live)this.samples=livePoints(this.info);
+      if(this.info.live)this.samples=livePoints(this.info,this.adjustments);
       else this.load();
     }
     this.draw();
@@ -208,7 +277,7 @@ export class Irradiance {
     if(this.loading!==token||!this.desk.desk.isConnected)return;
     this.loading=null;
     if(result?.revision===this.desk.s.revision&&result.items?.length===this.info.points){
-      this.samples=result.items.map(p=>({...p,color:swatch(p.rgb),close:p.near<Math.min(...this.info.spacing)*.05}));
+      this.samples=probeSamples(result.items,this.info.spacing);
     }else this.issue||='资源已更新，请重新打开试调。';
     if(this.active&&this.visible)this.draw();
   }
@@ -218,12 +287,18 @@ export class Irradiance {
     note.textContent=this.live.status(data);
     note.classList.toggle('fallback',!data?.supported||!!(this.env.diffuseGI&&!this.live.dxr));
     this.camera=this.desk.camera;
-    if(this.info?.live&&this.live.moving){
+    if(this.info?.live){
       // The player decides when the window crosses a cell boundary. The
       // authored base stays intact and the selected grid index follows it.
       this.live.tracking(data);
-      const origin=data?.live&&data.origin||this.env.diffuseGI.at;
-      if(origin.some((v,i)=>v!==this.info.origin[i])){
+      const origin=data?.live&&(this.live.moving||this.auditing)&&data.origin||this.env.diffuseGI.at;
+      const rows=this.auditing&&data?.live&&Array.isArray(data.adjustments)?data.adjustments:null;
+      $('#fieldAuditNote').textContent= !this.audit||!this.live.dxr?'':this.desk.playClock?
+        '播放时暂停读取布局。':!rows?'当前画面未提供实时布局。':!rows.length?'本次未检测到偏移或失效点。':'';
+      if(rows!==this.adjustments||origin.some((v,i)=>v!==this.info.origin[i])){
+        this.adjustments=rows;
+        this.info.relocated=rows?data.relocated:0;
+        this.info.inactive=rows?data.inactive:0;
         this.setOrigin(origin);
         this.extent();
         this.samples=null;
@@ -239,31 +314,21 @@ export class Irradiance {
     const [nx,ny,nz]=this.info.grid,slider=$('#fieldLayer');
     slider.nextElementSibling.textContent=`${this.y+1}/${ny}`;
     const map=$('#fieldMap'),note=$('#fieldSample');
+    for(const button of $$('[data-probe]',this.desk.panel))button.disabled=!this.samples;
     map.hidden=!this.samples;
     if(!this.samples){note.textContent=this.issue||'正在读取采样点…';return;}
     const ctx=map.getContext('2d'),w=map.width/nx,h=map.height/nz;
     ctx.clearRect(0,0,map.width,map.height);
     for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
-      const sample=this.samples[(z*ny+this.y)*nx+x];
-      ctx.fillStyle=sample.color;
-      if(this.info.live){
-        ctx.beginPath();ctx.arc((x+.5)*w,(z+.5)*h,clamp(Math.min(w,h)*.18,1.5,6),0,Math.PI*2);ctx.fill();
-      }else ctx.fillRect(x*w,z*h,Math.ceil(w),Math.ceil(h));
-      if(sample.close){
-        ctx.strokeStyle='#ffae62';ctx.lineWidth=1.5;
-        ctx.strokeRect(x*w+1,z*h+1,Math.max(1,w-2),Math.max(1,h-2));
-      }
+      mapProbe(ctx,this.samples[(z*ny+this.y)*nx+x],x,z,w,h,this.info.live);
     }
     const p=this.samples[(this.z*ny+this.y)*nx+this.x];
     for(const [stroke,size] of [['#0b1624',5],['#fff',2]]){
       ctx.strokeStyle=stroke;ctx.lineWidth=size;
       ctx.strokeRect(this.x*w,this.z*h,w,h);
     }
-    if(this.info.live){
-      note.textContent=`实时点 #${p.index}　${vector(p.position)} m`;note.title='';return;
-    }
-    note.textContent=`#${p.index}　${vector(p.position)} m${p.close?'　临近表面':''}\n线性 RGB　${vector(p.rgb)}\n可视距离　最近 ${num(p.near)} · 平均 ${num(p.distance)} m`;
-    note.title='可视距离来自方向图，最大为 1.25 倍格对角。最近值小于最短格距的 5% 时提示邻近表面。';
+    note.textContent=probeLabel(p,this.info.live);
+    note.title=this.info.live||p.inactive?'':'可视距离来自方向图，最大为 1.25 倍格对角。最近值小于最短格距的 5% 时提示邻近表面。';
   }
   overlay(){
     const g=this.desk.guides;
@@ -272,17 +337,11 @@ export class Irradiance {
     g.ctx.clearRect(0,0,g.canvas.width,g.canvas.height);
     g.viewpoint(this.camera,g.canvas.width/(g.canvas.clientWidth||g.canvas.width));
     g.box(boxCorners(this.bounds),'#8cdeffae',1);
-    const {grid:[nx,ny,nz],spacing,origin}=this.info,y=origin[1]+this.y*spacing[1];
+    const {grid:[nx,ny],spacing,origin}=this.info,y=origin[1]+this.y*spacing[1];
     const plane=boxCorners(this.bounds.map(([x,,z])=>[x,y,z]));
     for(const [a,b] of [[0,1],[1,5],[5,4],[4,0]])g.line(plane[a],plane[b],'#64f4c2dc',1.5);
     if(!this.samples)return;
-    // The plan view retains every sample even on very dense layers.
-    const stride=Math.ceil(Math.sqrt(nx*nz/1024));
-    for(let z=0;z<nz;z+=stride)for(let x=0;x<nx;x+=stride){
-      const p=this.samples[(z*ny+this.y)*nx+x];
-      g.dot(g.lens.project(p.position),3,p.color,p.close?'#ffae62':'#e8f4ffbe');
-    }
-    const p=this.samples[(this.z*ny+this.y)*nx+this.x],at=g.lens.project(p.position);
-    if(at){g.dot(at,6,p.color,'#fff');g.text([at[0],at[1]-15*g.u],'#'+p.index,'#fff');}
+    const selected=(this.z*ny+this.y)*nx+this.x;
+    for(const p of this.markers())projectProbe(g,p,p.index===selected);
   }
 }
