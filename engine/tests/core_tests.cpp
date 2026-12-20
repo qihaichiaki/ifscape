@@ -633,6 +633,27 @@ void worldTests() {
         "cookie":"assets/leaf.png","scatter":0.02,"priority":3},
         "mesh":{"model":"@cube","lodModel":"@sphere","lodDistance":19,"cullDistance":55}}]})");
     const auto scene=World::fromJson(outdoor);
+    auto field = outdoor;
+    auto& placement = field["entities"][0]["mesh"];
+    placement["instances"] = "assets/trees.instances";
+    const auto grove = World::fromJson(field);
+    check(grove.get("pier").mesh->instances == "assets/trees.instances" &&
+              World::fromJson(grove.toJson()).toJson() == grove.toJson(),
+          "placement round trip");
+    for (const auto& invalid : Json::parse(R"([
+        {"instances":"assets/../field.instances"}, {"instances":"assets/grass.bin"},
+        {"instances":true}, {"color":"#fffffff0"}, {"materials":{"*":{"color":"#fffffff0"}}},
+        {"animation":"walk"}, {"occluders":[{"radius":1}]}
+    ])")) {
+        auto bad = field;
+        bad["entities"][0]["mesh"].update(invalid);
+        rejects([&] { World::fromJson(bad); }, "invalid placement stream");
+    }
+    placement["model"] = "assets/tree.glb";
+    field["entities"][0]["body3d"] = {{"shape", "mesh"}};
+    rejects([&] { World::fromJson(field); }, "implicit collider for a placement field");
+    field["entities"][0]["body3d"]["model"] = "assets/trunks.glb";
+    check(World::fromJson(field).get("pier").body3d->model == "assets/trunks.glb", "explicit placement proxy");
     auto studio=outdoor;
     auto& capsules=studio["entities"][0]["mesh"]["occluders"];
     capsules=Json::parse(R"([{"a":[0,1,0],"nodeB":"chest","radius":0.25}])");

@@ -17,7 +17,7 @@ class Temporal {
     int phase() const { return int((samples_ - 1) % 16); }
     void batch();
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                std::span<const float> morph, float sway);
+                std::span<const float> morph, float sway, uint64_t stream);
     void bind(GLuint currentBones);
     void resolve(const Target& scene, const Multisample& coverage);
     size_t bytes() const;
@@ -33,10 +33,13 @@ class Temporal {
     struct Key {
         uint64_t owner;
         unsigned primitive;
+        uint64_t stream;
         bool operator==(const Key&) const = default;
     };
     struct Hash {
-        size_t operator()(const Key& k) const { return size_t(k.owner) * 0x9e3779b1u + k.primitive; }
+        size_t operator()(const Key& k) const {
+            return size_t(k.owner) * 0x9e3779b1u + k.primitive + size_t(k.stream) * 0x85ebca6bu;
+        }
     };
     struct Surface {
         Mat4 model{0};

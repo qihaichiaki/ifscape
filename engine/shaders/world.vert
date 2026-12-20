@@ -10,7 +10,12 @@ layout(location=11) in vec4 instanceColor;
 layout(location=12) in float instanceTransition;
 layout(std140) uniform Bones { mat4 palette[256]; };
 uniform bool skinned;
-uniform bool instanced;
+// 0 single, 1 transient draw batch, 2 persistent placement stream.
+uniform int batchKind;
+uniform mat4 placementNode;
+uniform vec4 placementBand;
+uniform vec3 placementViewer;
+uniform bool placementPick;
 uniform float transition;
 uniform mat4 model;
 uniform vec4 tint;
@@ -48,9 +53,36 @@ vec4 deform(vec4 w,vec3 gust) {
     }
     return w;
 }
+float placementWeight(vec3 pivot) {
+    if (placementBand.xy==vec2(0)) return 1.0;
+    float range=distance(pivot,placementViewer);
+    float start=placementBand.x, end=placementBand.y;
+    if (range<start) {
+        if (placementBand.z<=0.0 || range<=start-placementBand.z) return 0.0;
+        return (range-start)/placementBand.z;
+    }
+    if (end<=0.0) return 1.0;
+    if (range>=end) return 0.0;
+    return placementBand.w>0.0?min(1.0,(end-range)/placementBand.w):1.0;
+}
 void main() {
+    bool instanced=batchKind==1;
     mat4 transform=instanced?instanceTransform:model;
+    vec4 instanceTint=instanced?instanceColor:tint;
     lodWeight=instanced?instanceTransition:transition;
+    mat4 localPlacement;
+    if (batchKind==2) {
+        localPlacement=transpose(mat4(instanceTransform[0],instanceTransform[1],instanceTransform[2],vec4(0,0,0,1)));
+        instanceTint*=instanceTransform[3];
+        transform=model*localPlacement;
+        lodWeight=placementWeight(transform[3].xyz);
+        bool hidden=lodWeight<0.0?lodWeight<=-.5:lodWeight<.5;
+        if (lodWeight==0.0 || (placementPick && hidden)) {
+            gl_Position=vec4(2,2,2,1);
+            return;
+        }
+        transform*=placementNode;
+    }
     if (skinned) {
         ivec4 j=ivec4(joints);
         mat4 skin=palette[j.x]*weights.x+palette[j.y]*weights.y
@@ -68,6 +100,7 @@ void main() {
               +priorPalette[j.z]*weights.z+priorPalette[j.w]*weights.w)*p;
         }
         vec4 old=instanced?vec4(dot(priorRow0,p),dot(priorRow1,p),dot(priorRow2,p),1):priorModel*p;
+        if (batchKind==2) old=priorModel*localPlacement*placementNode*p;
         priorClip=priorVP*deform(old,priorWind);
     }
 #endif
@@ -76,7 +109,6 @@ void main() {
     normalWS=normalize(transpose(inverse(basis))*normal);
     tangentWS=vec4(basis*tangent.xyz,tangent.w*sign(determinant(basis)));
     uv=texcoord*mapping.xy+mapping.zw;
-    vec4 instanceTint=instanced?instanceColor:tint;
     vertex=color*instanceTint;
     objectColor=instanceTint.rgb;
     gl_Position=viewProjection*w;

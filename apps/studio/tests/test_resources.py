@@ -4,12 +4,13 @@ import shutil
 import unittest
 from unittest.mock import Mock, patch
 
-from apps.studio.native import NativeHost
+from apps.studio.native import NativeHost, retainable
 from apps.studio.resources import Pending, files, scan
 from apps.studio.session import Session
 from apps.studio.tests.environment import ROOT, studio_home
 from apps.studio.tests.test_lighting import dark_room
 from toolchain.build.content import sha256
+from toolchain.build.build import stage
 from toolchain.projects.project import Problem, Project, write_json
 
 
@@ -193,6 +194,70 @@ class Resources(unittest.TestCase):
             host.prepare(pending)
         self.assertEqual(caught.exception.code, "rebuild_required")
         self.assertEqual(caught.exception.details["file"], str(linked))
+
+    def accepted(self, change):
+        pending, host = self.staged(change)
+        host.prepare(pending)
+        host.stage(pending, pending.doc.preview())
+        player = host.player = Mock()
+        player.running.return_value = True
+        player.close.side_effect = lambda: setattr(player.running, "return_value", False)
+        self.s.native.accept_candidate(pending.key)
+        return host
+
+    def test_only_retired_data_can_seed_a_later_candidate(self):
+        self.native()
+        for i in range(128):
+            (self.root / f"assets/chunk-{i}").write_bytes(b"same")
+        self.edit("assets/灯.ibl")
+        first = self.accepted(b"return {} -- 1")
+        self.assertFalse(first.spare)
+        (first.binary.parent / "mailbox").write_bytes(b"local")
+        second = self.accepted(b"return {} -- 2")
+        self.assertTrue(second.spare)
+        prior = second.spare_path()
+        self.assertFalse(first.binary.exists())
+        self.assertEqual({p.name for p in prior.iterdir()}, {"game.json", "assets", "scenes", "engine"})
+        (prior / "assets/chunk-1").write_bytes(b"edit")
+        with patch("shutil.copyfile", wraps=shutil.copyfile) as copied:
+            third = self.accepted(b"return {} -- 3")
+        written = {call.args[1].name for call in copied.call_args_list}
+        self.assertIn("chunk-1", written)
+        self.assertNotIn("chunk-2", written)
+        self.assertIn(self.source.name, written)  # reset the old draft before preview
+        self.assertEqual((third.data / "assets/chunk-1").read_bytes(), b"same")
+        self.assertFalse(prior.exists())
+        self.assertTrue(third.spare)
+        self.assertNotEqual((third.data / self.s.doc.scene).read_bytes(), self.source.read_bytes())
+
+        # A redirect inserted after retirement invalidates the spare. Stage
+        # must start in an empty workspace and leave the other file intact.
+        changed = third.spare_path() / "assets/chunk-3"
+        external = self.root.parent / "untouched"
+        external.write_bytes(b"keep")
+        changed.unlink()
+        changed.hardlink_to(external)
+        with patch("apps.studio.resources.stage", wraps=stage) as builds:
+            fourth = self.accepted(b"return {} -- 4")
+        self.assertEqual(builds.call_count, 2)
+        self.assertEqual((fourth.data / "assets/chunk-3").read_bytes(), b"same")
+        self.assertEqual(external.read_bytes(), b"keep")
+        spare = fourth.spare_path()
+        self.s.release_resources()
+        self.assertFalse(spare.exists())
+
+    def test_tiny_or_over_budget_archives_are_not_retained(self):
+        data = self.root.parent / "archive"
+        data.mkdir()
+        (data / "tiny").write_bytes(b"a")
+        self.assertFalse(retainable(data))
+        for i in range(128):
+            (data / str(i)).write_bytes(b"x")
+        self.assertTrue(retainable(data))
+        with patch("apps.studio.native.MAX_SPARE_ENTRIES", 128):
+            self.assertFalse(retainable(data))
+        with patch("apps.studio.native.MAX_SPARE_BYTES", 128):
+            self.assertFalse(retainable(data))
 
     def test_only_live_browser_can_accept(self):
         with self.assertRaises(Problem) as caught:

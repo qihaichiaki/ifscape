@@ -148,6 +148,18 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
     )
     yield Check(
+        "instances",
+        "tests/regression/instances.py",
+        "windows+art",
+        ("--work", work / "instances", "--reports", reports / "instances", *parallel),
+    )
+    yield Check(
+        "motion_matching",
+        "tests/regression/motion_matching.py",
+        "windows+art",
+        ("--work", work / "motion_matching", "--reports", reports / "motion_matching", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -449,6 +461,9 @@ AREAS = {
     "engine/src/assets/assets.hpp": "core residency animation_residency prefetch",
     "engine/src/assets/prefetch": "prefetch residency",
     "engine/src/rendering/texture_stream": "prefetch residency",
+    "engine/src/rendering/instances": "instances cli.instances",
+    "toolchain/assets/instances": "instances cli.instances",
+    "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",
     "toolchain/assets/look.py": "cli.look grading",
@@ -462,13 +477,20 @@ AREAS = {
     "docs/animation_graph3d.md": "core animation3d",
     "engine/src/animation/root_motion": "animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
-    "engine/shaders/world.vert": "animation3d",
+    "engine/shaders/world.vert": "animation3d instances temporal",
     "engine/tests/animation3d.hpp": "animation3d",
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
     "toolchain/assets/gait": "animation3d cli.gait",
-    "toolchain/assets/motion_index": "cli.motion_index",
-    "toolchain/assets/motion_features": "cli.motion_index",
+    "toolchain/assets/motion_index": "cli.motion_index motion_matching",
+    "toolchain/assets/motion_features": "cli.motion_index motion_matching",
+    "engine/include/ifscape/motion_matching3d.hpp": "core motion_matching",
+    "engine/src/animation/motion_": "core motion_matching",
+    "engine/tests/motion_matching_tests.hpp": "core motion_matching",
+    "tests/fixtures/motion/matching.lua": "motion_matching",
+    "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
+    "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
+    "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
@@ -476,7 +498,7 @@ AREAS = {
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
-        "animation3d animation_residency cli.root_motion cli.gait cli.retarget cli.retarget_plan"
+        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",

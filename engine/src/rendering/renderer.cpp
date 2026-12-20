@@ -28,7 +28,7 @@ public:
             const auto ext=assetExtension(path);
             if (ext==".png" || ext==".jpg" || ext==".jpeg")
                 textures_.get(path);
-            else if (ext == ".glb" || ext == ".gltf" || ext == ".ibl" || ext == ".look")
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".ibl" || ext == ".look" || ext == ".instances")
                 stage().preload(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);

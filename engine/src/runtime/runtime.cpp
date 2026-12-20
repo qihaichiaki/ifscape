@@ -42,14 +42,19 @@ Session::Bindings bindings(const Context& c) {
                 for (const auto* file:{&material.albedo,&material.normal,&material.orm,&material.emissionMap})
                     if (!file->empty()) result.insert({"map",*file,{},{}});
             for (const auto* model:{&m.model,&m.lodModel}) if (!model->empty()) {
-                result.insert({"mesh",*model,m.texture,m.animation});
-                if (!m.blendAnimation.empty()) result.insert({"mesh",*model,m.texture,m.blendAnimation});
-                for (const auto& layer:m.layers) {
-                    result.insert({"mesh",*model,m.texture,layer.animation});
-                    if (!layer.reference.empty()) result.insert({"mesh",*model,m.texture,layer.reference});
-                    result.insert({"branch",*model,layer.root,{}});
-                    for (const auto& node:layer.exclude) result.insert({"branch",*model,layer.root,node});
-                }
+                    if (!m.instances.empty())
+                        result.insert({"placements", *model, m.instances, {}});
+                    result.insert({"mesh", *model, m.texture, m.animation});
+                    if (!m.blendAnimation.empty())
+                        result.insert({"mesh", *model, m.texture, m.blendAnimation});
+                    for (const auto& layer : m.layers) {
+                        result.insert({"mesh", *model, m.texture, layer.animation});
+                        if (!layer.reference.empty())
+                            result.insert({"mesh", *model, m.texture, layer.reference});
+                        result.insert({"branch", *model, layer.root, {}});
+                        for (const auto& node : layer.exclude)
+                            result.insert({"branch", *model, layer.root, node});
+                    }
                 for (const auto& constraint:m.constraints)
                     result.insert({"constraint",*model,constraint.node,constraint.type});
                 for (const auto& morph:m.morphs)

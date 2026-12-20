@@ -202,11 +202,22 @@ class Pending:
             self.command[candidate.kind] = candidate.command
 
     def build(self, session):
+        if session.native and session.native.spare and not self.candidate:
+            try:
+                return self._pack(session, reuse=True)
+            except (OSError, ValueError):
+                # A damaged or locked spare must never block a clean reload.
+                pass
+        self._pack(session)
+
+    def _pack(self, session, *, reuse=False):
         self.work = tempfile.TemporaryDirectory(prefix="studio-reload-", dir=scratch_dir(), ignore_cleanup_errors=True)
         root = Path(self.work.name).resolve()
         try:
             locations.protect_generated(root)
             require(not root.is_relative_to(self.project.path), "临时目录不能设在当前工程中。", "protected_path")
+            if reuse:
+                session.native.seed(root)
             receipt = {}
             source = self.candidate.stage(root) if self.candidate else None
             stage(self.project, root, session.target, dev=True, receipt=receipt, sequence=source)

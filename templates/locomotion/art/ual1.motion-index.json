@@ -1,0 +1,84 @@
+{
+  "left": "ball_l",
+  "right": "ball_r",
+  "hips": "pelvis",
+  "clips": [
+    {
+      "clip": "Idle_Loop",
+      "velocity": [
+        0,
+        0
+      ]
+    },
+    {
+      "clip": "Walk_Loop",
+      "velocity": [
+        0,
+        0.98172
+      ]
+    },
+    {
+      "clip": "Jog_Fwd_Loop",
+      "velocity": [
+        0,
+        5.862572
+      ]
+    },
+    {
+      "clip": "Sprint_Loop",
+      "velocity": [
+        0,
+        8.830779
+      ]
+    },
+    {
+      "clip": "Turn90_L",
+      "next": "Idle_Loop"
+    },
+    {
+      "clip": "Turn90_R",
+      "next": "Idle_Loop"
+    },
+    {
+      "clip": "Jog_Left_Loop",
+      "velocity": [
+        2.25,
+        0
+      ]
+    },
+    {
+      "clip": "Jog_Right_Loop",
+      "velocity": [
+        -2.25,
+        0
+      ]
+    },
+    {
+      "clip": "Jog_Bwd_Loop",
+      "velocity": [
+        0,
+        -5
+      ]
+    },
+    {
+      "clip": "Jog_Bwd_L_Loop",
+      "velocity": [
+        3.55,
+        -3.55
+      ]
+    },
+    {
+      "clip": "Jog_Bwd_R_Loop",
+      "velocity": [
+        -3.55,
+        -3.55
+      ]
+    },
+    {
+      "clip": "Jog_Fwd_L_Loop"
+    },
+    {
+      "clip": "Jog_Fwd_R_Loop"
+    }
+  ]
+}

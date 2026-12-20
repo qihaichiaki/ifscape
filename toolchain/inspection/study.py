@@ -529,6 +529,8 @@ def _entity(item, state, mode, size, declaration):
     if "mesh" in item:
         mesh = item["mesh"]
         row["model"] = mesh["model"]
+        if mesh.get("instances"):
+            row["instances"] = mesh["instances"]
         row["distance"] = round(math.dist(position, state["camera3d"]["eye"]), 4)
         if mesh["animation"]:
             row.update(clip=mesh["animation"], time=round(mesh["time"], 4))
@@ -610,6 +612,7 @@ def _moment(prepared, shot, image, declarations, size):
             "samples",
             "temporal",
             "horizonOcclusion",
+            "placements",
         ):
             if key in stage:
                 counts[key] = stage[key]

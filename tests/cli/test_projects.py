@@ -17,7 +17,7 @@ from tests.support.workspace import isolated_home, path_settings
 from toolchain.workspace import locations
 from toolchain.projects.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
 from toolchain.inspection.replay import compose, lookup, needs_render, validate_replay
-from toolchain.projects.validate import merge, validate
+from toolchain.projects.validate import Check, merge, validate
 
 
 class ProjectTests(unittest.TestCase):
@@ -288,6 +288,34 @@ class ProjectTests(unittest.TestCase):
         issues = validate(self.game)["issues"]
         self.assertIn("/preload/0", [i["path"] for i in issues])
         self.assertIn("assets/pilot.png", [i["file"] for i in issues])
+
+    def test_shared_path_diagnostics_live_for_one_scene_only(self):
+        name = "assets/pilot.png"
+        texture = self.source / name
+        checker = Check(self.game)
+        rows = [{"id": f"id-{i}", "sprite": {"texture": name}} for i in range(256)]
+        scene = {"name": "Copies", "entities": rows}
+        with patch.object(checker.rules, "guard", wraps=checker.rules.guard) as guarded:
+            checker.scene(scene)
+            self.assertFalse(checker.issues)
+            self.assertEqual(sum(call.args[0] == texture for call in guarded.call_args_list), 1)
+        rows[0]["sprite"]["texture"] = "assets/PILOT.png"
+        checker.scene(scene)
+        self.assertEqual([i["path"] for i in checker.issues], ["/entities/0/sprite/texture"])
+        rows[0]["sprite"]["texture"] = name
+        checker.issues.clear()
+        other = self.temp / "alias"
+        other.hardlink_to(texture)
+        with patch.object(checker.rules, "guard", wraps=checker.rules.guard) as guarded:
+            checker.scene(scene)
+            self.assertEqual(sum(call.args[0] == texture for call in guarded.call_args_list), 1)
+        self.assertEqual(
+            [i["path"] for i in checker.issues], [f"/entities/{i}/sprite/texture" for i in range(len(rows))]
+        )
+        other.unlink()
+        checker.issues.clear()
+        checker.scene(scene)
+        self.assertFalse(checker.issues)
 
     def test_existing_wrong_build_rejected(self):
         build_dir = self.temp / "other"
