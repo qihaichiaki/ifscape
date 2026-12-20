@@ -126,7 +126,9 @@ struct Surface {
         if (glm::dot(dir, flat(front - back)) < 0)
             std::swap(front, back);
         const float height = sole - floor;
-        const float weight = glm::smoothstep(.008f, .045f, height) * (1 - f.plant);
+        // A raised toe can have a low trailing heel. An explicit swing
+        // gap still identifies the unweighted foot approaching a step.
+        const float weight = glm::smoothstep(.008f, .045f, std::max(height, f.clearance)) * (1 - f.plant);
         const auto edge = clearance(flat(front), dir, reach, highest, true);
         if (edge > highest) {
             const auto forecast = edge - sole + toeClearance(height, edge - floor);
@@ -169,8 +171,13 @@ struct Fit {
     bool planted = false;
     Vec3 shift{0}, base{0};
     Vec2 previous{0};
-    Vec3 pivot{0}, aim{0};
+    Vec3 pivot{0}, aim{0}, pitch{0};
     float requested = 0, minimum = 0, influence = 0, radius = 0;
+    // World lift to clear the actual floor and two upper limits from
+    // the hip. Forecast clearance yields before the anti-scuff margin.
+    float contactLift = 0, preferredLift = INFINITY, reserveLift = INFINITY;
+
+    float swingLift(const FootPose3D& foot) const { return contactLift + std::min(.04f, foot.clearance); }
 };
 
 Vec2 limited(Vec2 v, float maximum) {
@@ -393,6 +400,7 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
     }
     if (!t.airborne && f.align > 0 && count == samples.size() && highest - lowest > .001f)
         incline(fit, f, t, samples, model, inverse, penetration, highest);
+    fit.contactLift = penetration + fit.pivot.y;
     const float swing = f.stride && !t.airborne ? std::sin(std::numbers::pi_v<float> * f.stride->swing) : 0;
     if (swing>.04f) {
         const Vec2 travel=f.stride->to-f.stride->from;
@@ -443,6 +451,19 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
     fit.radius = radius;
     const float depth=std::sqrt(std::max(0.f,radius*radius-glm::dot(v,v)+along*along));
     fit.minimum=(-along-depth)/scale;
+    // A stair forecast or swing margin can push an ankle up through the
+    // hip on a short leg. Spend this extra lift before folding the knee.
+    const auto limit = [&](float bend) {
+        const auto inner = std::min(glm::dot(c - a, c - a),
+                                    upper * upper + lower * lower + 2 * upper * lower * std::cos(glm::radians(bend)));
+        const auto compressed = inner - glm::dot(v, v) + along * along;
+        if (compressed > 0 && along < 0)
+            return std::max(0.f, (-along - std::sqrt(compressed)) / scale);
+        return INFINITY;
+    };
+    fit.preferredLift = limit(150.f);
+    if (std::isfinite(fit.preferredLift))
+        fit.reserveLift = limit(162.f);
     return fit;
 }
 
@@ -481,6 +502,47 @@ void relax(Fit& fit, const Surface& surface, const FootPose3D& f, const Mat4& mo
     if (retry.hit && retry.requested + drop <= t.maxLift &&
         retry.minimum - retry.requested < fit.minimum - fit.requested)
         fit = retry;
+}
+
+// The toe can already be on the next tread. Roll an unweighted boot to
+// clear the lip if reducing the extra swing margin alone was insufficient.
+void pitchBoot(Fit& fit, const FootPose3D& foot, const Surface& surface, const Mat4& model, const Mat4& inverse,
+               float drop) {
+    if (!fit.hit || fit.planted || foot.plant > 0 || fit.aim != Vec3(0) || foot.clearance <= 0 ||
+        surface.tuning.airborne || !std::isfinite(fit.preferredLift))
+        return;
+    // Begin the roll during approach, before the advancing boot actually
+    // touches the lip. Keep the forecast weaker than measured penetration.
+    const float excess =
+        std::max({fit.contactLift + drop - fit.preferredLift, fit.swingLift(foot) + drop - fit.reserveLift,
+                  .32f * (fit.requested + drop - fit.preferredLift)});
+    if (excess < epsilon)
+        return;
+    const auto local = glm::mat3(inverse);
+    const auto axis = glm::cross(local * (foot.tip - foot.heel), local * up);
+    const float length = glm::length(axis);
+    if (length < epsilon)
+        return;
+    const float lever = std::max(glm::length(flat(foot.tip - foot.joint)), .5f * glm::length(foot.tip - foot.heel));
+    const float angle = std::min(glm::radians(25.f), std::atan2(excess * 1.25f, lever));
+    const auto turn = glm::mat3(model) * glm::mat3_cast(glm::angleAxis(angle, axis / length)) * local;
+    const auto rotate = [&](Vec3 p) { return foot.joint + fit.shift + turn * (p - foot.joint); };
+    const auto heel = rotate(foot.heel), ball = rotate(foot.ball), tip = rotate(foot.tip), side = turn * foot.side;
+    float needed = -INFINITY;
+    for (const float sign : {1.f, -1.f}) {
+        const auto h = heel + side * (sign * .65f), b = ball + side * sign, t = tip + side * (sign * .46f);
+        for (int i = -4; i <= 4; ++i) {
+            const auto p = glm::mix(b, i < 0 ? h : t, std::abs(i) * .25f);
+            const auto y = surface.sample(flat(p));
+            if (!y)
+                return;
+            needed = std::max(needed, *y - p.y);
+        }
+    }
+    if (needed >= std::max(fit.contactLift, fit.preferredLift - drop))
+        return;
+    fit.contactLift = needed;
+    fit.pitch = glm::degrees(angle) * axis / length;
 }
 
 void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
@@ -532,6 +594,11 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         if (fits[i].aim != Vec3(0) && ++controls > capacity)
             throw std::invalid_argument("footing alignment and reaches need more than 16 pose constraints");
     }
+    for (size_t i = 0; i < feet.size() && controls < capacity; ++i) {
+        pitchBoot(fits[i], feet[i], surface, model, inverse, next);
+        if (fits[i].pitch != Vec3(0))
+            ++controls;
+    }
     drop = next;
     state.placed = history || contact;
     constraints.clear();
@@ -543,7 +610,10 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         // horizontal correction without anchoring to empty space.
         if (!fit.hit && !(t.airborne && fit.planted))
             continue;
-        const float y = std::min(t.maxLift, std::max(fit.minimum, fit.requested + drop));
+        const float margin = std::min(fit.swingLift(f) + drop, fit.reserveLift);
+        const float desired =
+            std::min(fit.requested + drop, std::max({fit.preferredLift, fit.contactLift + drop, margin}));
+        const float y = std::min(t.maxLift, std::max(fit.minimum, desired));
         if (fit.planted) {
             state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
             // A slope, a tread edge or insufficient leg length can lift
@@ -556,6 +626,12 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
             aim.node = f.ankle;
             aim.axis = f.upInAnkle;
             aim.target = point(inverse, f.joint) + fit.aim;
+        }
+        if (fit.pitch != Vec3(0)) {
+            auto& rotate = constraints.emplace_back();
+            rotate.type = "rotate";
+            rotate.node = f.ankle;
+            rotate.target = fit.pitch;
         }
         const auto shift = fit.shift + fit.pivot;
         if (y > -.0021f && y < .0001f && glm::length(shift) < epsilon)

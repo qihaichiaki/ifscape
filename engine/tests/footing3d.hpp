@@ -25,6 +25,26 @@ void footing3DTests() {
     f.tip.y=-.039f;
     solve(f,flat);
     check(near(target(),f.joint+Vec3(0,.039f,0)),"independent toe can correct a raised heel");
+    {
+        // A short shin and a long boot. At the lip, simply raising the
+        // entire sole folds the knee through 180 degrees for one frame.
+        FootPose3D shortLeg{"ankle",           {0, .478f, 0},      {0, .338f, .18f},
+                            {0, .313f, .02f},  {0, .239f, -.144f}, {0, .13f, .049f},
+                            {0, .135f, .242f}, {.04f, 0, 0},       {}};
+        shortLeg.clearance = .06f;
+        solve(shortLeg, [](Vec2 p) -> std::optional<float> { return p.y > .2f ? .22f : 0.f; });
+        check(fit.constraints.size() == 2, "compressed swing shares lift with boot pitch");
+        const auto& pitch = fit.constraints[0];
+        const auto& reach = fit.constraints[1];
+        check(pitch.type == "rotate" && pitch.node == "ankle" && pitch.target.x < 0 && pitch.target.x >= -25 &&
+                  reach.type == "reach" && reach.node == "ankle" && reach.preserveRotation,
+              "pitch before the reach, preserving orientation");
+        const auto angle = glm::radians(pitch.target.x);
+        const auto tip = shortLeg.tip - shortLeg.joint;
+        const auto height = reach.target.y + std::cos(angle) * tip.y - std::sin(angle) * tip.z;
+        check(height >= .2199f && glm::distance(shortLeg.hip, reach.target) > .085f,
+              "a swinging toe clears the lip without collapsing the knee");
+    }
     f=boot;
     f.side.y=-.022f;
     solve(f,flat);
