@@ -132,7 +132,60 @@ def resources(root: Path, prefix: str, *, code=False):
                     yield name, Path(item.path)
 
 
-def prune(data: Path, files: set[str]):
+def _move_candidates(data, mapping, sizes, obsolete, retired):
+    """Use size and extension only to suggest a rename. sync() still hashes both files."""
+    buckets = {}
+    for name in sorted(obsolete, reverse=True):
+        if name.startswith("assets/"):
+            key = (Path(name).suffix.lower(), obsolete[name])
+            buckets.setdefault(key, []).append(name)
+    if not buckets:
+        return {}
+    # File/directory conversions and case-only changes keep the usual prune
+    # order. Do not create a parent that might still be retired below.
+    blocked = set(retired) | {data / name for name in obsolete}
+    moved, groups = {}, {}
+    for name, source in mapping.items():
+        if name in sizes or not name.startswith("assets/"):
+            continue
+        key = (source.suffix.lower(), source.stat().st_size)
+        choices = buckets.get(key)
+        if not choices:
+            continue
+        target = data / name
+        if target in blocked or any(parent in blocked for parent in target.parents):
+            continue
+        original = choices.pop()
+        groups.setdefault(((data / original).parent, target.parent), []).append((original, name))
+    # Moving one complete leaf folder avoids hundreds of contending writes
+    # to the same directory index. Never carry along an unclaimed child.
+    for (old, target), pairs in groups.items():
+        if old.resolve() != old or target.resolve() != target:
+            raise ValueError(f"Unexpected directory while moving staged assets: {old} -> {target}")
+        if (
+            len(pairs) > 1
+            and old in retired
+            and not check_output(target)
+            and all(Path(a).name == Path(b).name for a, b in pairs)
+            and {p.name for p in old.iterdir()} == {Path(a).name for a, _ in pairs}
+        ):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(target)
+            retired.remove(old)
+        else:
+            target.mkdir(parents=True, exist_ok=True)
+            for original, name in pairs:
+                src, dest = data / original, data / name
+                info = check_output(src)
+                if not info or not stat.S_ISREG(info.st_mode) or check_output(dest):
+                    raise ValueError(f"Unexpected staged asset: {src} -> {dest}")
+                src.rename(dest)
+        for original, name in pairs:
+            moved[name] = sizes[name] = obsolete.pop(original)
+    return moved
+
+
+def prune(data: Path, files: set[str], mapping):
     # WindowsPath equality folds case, but Emscripten preserves the spelling
     # of each directory entry. Remove stale names *before* copying new ones.
     directories = set()
@@ -141,7 +194,7 @@ def prune(data: Path, files: set[str]):
         while parent and parent not in directories:
             directories.add(parent)
             parent = parent.rpartition("/")[0]
-    removed, sizes = [], {}
+    retired, obsolete, sizes = [], {}, {}
 
     def visit(folder: Path, prefix: str):
         for path in folder.iterdir():
@@ -152,16 +205,21 @@ def prune(data: Path, files: set[str]):
             if stat.S_ISDIR(info.st_mode):
                 visit(path, name + "/")
                 if name not in directories:
-                    path.rmdir()
+                    retired.append(path)
             elif name not in files:
-                path.unlink()
-                removed.append(name)
+                obsolete[name] = info.st_size
             else:
                 sizes[name] = info.st_size
 
     if data.is_dir():
         visit(data, "")
-    return removed, sizes
+    removed = list(obsolete)
+    moved = _move_candidates(data, mapping, sizes, obsolete, retired) if obsolete else {}
+    for name in obsolete:
+        (data / name).unlink()
+    for path in retired:
+        path.rmdir()
+    return removed, sizes, moved
 
 
 def web_data(data: Path, binary: Path, entries: list, work: dict, existing=None):
@@ -284,7 +342,7 @@ def stage(
     mounted = mapping.keys() | generated
     if selection:
         mounted.update(selection.files())
-    removed, sizes = prune(data, mounted)
+    removed, sizes, moved = prune(data, mounted, mapping)
     changed, entries = [], []
     work = {"files": len(mounted), "removed": len(removed), "deleted": removed[:20], "dataPacked": False}
 
@@ -318,6 +376,8 @@ def stage(
         entries.append(entry)
         if copied:
             changed.append(entry[0])
+            moved.pop(entry[0], None)
+    work.update(moved=len(moved), movedBytes=sum(moved.values()))
     if platform == "windows" and not dev and textures.setting(read_object(data / "game.json")) != mode:
         raise Problem("source_changed", "game.json /player/windowsTextures changed while building. Build again.")
     if selection:
