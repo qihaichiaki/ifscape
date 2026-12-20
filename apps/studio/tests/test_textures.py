@@ -108,6 +108,19 @@ class Textures(unittest.TestCase):
         self.session.doc.travel(True)
         self.assertEqual(self.read()["origin"], "wildcard")
 
+    def test_illustration_textures(self):
+        slot = {"shading": "face", "shadeMap": MASK, "matcapMap": MASK, "shadeThreshold": -0.14}
+        self.session.doc.edit({"changes": [{"path": self.read()["path"], "value": slot}]}, "cli")
+        maps = self.read()["maps"]
+        self.assertEqual(maps["shadeMap"]["space"], "linear")
+        self.assertEqual(maps["shadeMap"]["channels"], "rgba")
+        self.assertEqual(maps["matcapMap"]["space"], "srgb")
+        for key in ("shadeMap", "matcapMap"):
+            self.assertEqual(maps[key]["current"], {"file": MASK})
+            self.assertEqual(maps[key]["via"], "slot")
+        self.session.doc.travel(True)
+        self.assertIsNone(self.read()["maps"]["shadeMap"]["current"])
+
     def test_limits_conflict_and_snapshot_identity(self):
         for item in (
             {"file": "game.json"},

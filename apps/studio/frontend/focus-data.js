@@ -110,6 +110,6 @@ export async function readFocus(app,args){
   const visible=pixel&&pixel[0]>=0&&pixel[1]>=0&&pixel[0]<width&&pixel[1]<height;
   const source=keys?{basis:basis??'scene',at:request.sequence.at,track:await focusTrack(p.api,base,keys,world)}:{view};
   return {scene:p.last.scene,ticks:p.ticks,frame:p.last.frame,generation:p.last.generation,...source,...subject,
-    focus,pixel:visible?pixel:null,aperture:camera.aperture||0,ortho:camera.ortho,
+    focus,pixel:visible?pixel:null,aperture:camera.aperture||0,focusRadius:camera.focusRadius||0,ortho:camera.ortho,
     current:camera.focus||dist(camera.eye,camera.target)};
 }

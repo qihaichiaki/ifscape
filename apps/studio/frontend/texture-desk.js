@@ -1,5 +1,5 @@
 import {$,$$,esc,errorLabel,icon,num} from './ui.js';
-import {maps,layerMaps,volumeMaps} from './material-values.js';
+import {maps,layerMaps,volumeMaps,illustrationMaps} from './material-values.js';
 import {describe,images,refKey,short,title,originName,imageThumb,mapName} from './surface.js';
 
 const PAGE=12;
@@ -108,7 +108,8 @@ export class TextureDesk{
     if(!table)return;
     const m=this.trial.model,initial=m.original(),current=m.effective();
     const keys=this.trial.tab==='layers'?layerMaps:this.trial.tab==='glass'?volumeMaps:
-      ['albedo','normal','orm','occlusion','emissionMap',...[...layerMaps,...volumeMaps].filter(key=>this.resolve(key).ref)];
+      this.trial.tab==='illustration'?illustrationMaps:
+      ['albedo','normal','orm','occlusion','emissionMap',...[...layerMaps,...volumeMaps,...illustrationMaps].filter(key=>this.resolve(key).ref)];
     const rows=Object.fromEntries(keys.map(key=>[key,this.resolve(key)]));
     const separate=rows.occlusion?.ref&&refKey(rows.occlusion.ref)!==refKey(rows.orm.ref);
     const signature=JSON.stringify(maps.map(k=>current[k]||''));
@@ -217,7 +218,7 @@ export class TextureDesk{
         clearcoatNormal:'清漆层独立的切线空间法线。',anisotropyMap:'RG 表示切平面方向，B 乘拉丝强度。'}[key]||'');
     const box=$('.map-hero',root);
     box.innerHTML=`<div class="map-detail"><strong>${heading}</strong>
-        <span>${origin} · ${['albedo','emissionMap','sheenColorMap'].includes(key)?'sRGB':'线性'}</span></div>
+        <span>${origin} · ${['albedo','emissionMap','sheenColorMap','matcapMap'].includes(key)?'sRGB':'线性'}</span></div>
       ${ref?`<i></i><div class="map-detail"><span class="clip" title="${esc(title(ref))}">${esc(short(ref))}</span><small></small></div>
         <div class="map-channels">${Object.keys(label).map(c=>`<button data-channel="${c}" aria-pressed="${this.channel===c}">${label[c]}</button>`).join('')}</div>`:''}
         <div class="hint">${hint}</div>`;

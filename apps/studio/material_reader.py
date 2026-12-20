@@ -123,6 +123,8 @@ def detail(session, mesh, names, args):
         ("orm", "orm", pbr.get("metallicRoughnessTexture"), "gb", "linear"),
         ("occlusion", "orm", row.get("occlusionTexture"), "rgb" if ground else "r", "linear"),
         ("emissionMap", "emissionMap", row.get("emissiveTexture"), "rgb", "srgb"),
+        ("shadeMap", "shadeMap", None, "rgba", "linear"),
+        ("matcapMap", "matcapMap", None, "rgb", "srgb"),
         *((k, k, view, channel, "srgb" if k == "sheenColorMap" else "linear") for k, (view, channel) in refs.items()),
     ):
         model = texture(source, texture_info) if texture_info is not None else None

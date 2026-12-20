@@ -68,8 +68,8 @@ const nonempty=row=>channels.some(k=>row[k]);
 const copy=values=>Object.fromEntries(Object.entries(values).map(([k,v])=>[k,structuredClone(v)]));
 const utf8=new TextEncoder();
 
-export function cameraKey({eye,target,up,fov,ortho,height,near,far,focus=0,aperture=0,shutter=0}){
-  return {eye,target,up,fov,ortho,height,near,far,focus,aperture,shutter};
+export function cameraKey({eye,target,up,fov,ortho,height,near,far,focus=0,focusRadius=0,aperture=0,shutter=0}){
+  return {eye,target,up,fov,ortho,height,near,far,focus,focusRadius,aperture,shutter};
 }
 export function startKeys(camera,push=true){
   const a=cameraKey(camera);

@@ -5,13 +5,17 @@ import {same} from './trial.js';
 
 export const layerMaps=['clearcoatMap','clearcoatRoughnessMap','clearcoatNormal','anisotropyMap','sheenColorMap','sheenRoughnessMap'];
 export const volumeMaps=['refractionMap'];
-export const maps=['albedo','normal','orm','emissionMap',...layerMaps,...volumeMaps];
+export const illustrationMaps=['shadeMap','matcapMap'];
+export const maps=['albedo','normal','orm','emissionMap',...layerMaps,...volumeMaps,...illustrationMaps];
+export const shadingNames={pbr:'物理光照',cel:'分色',skin:'皮肤',face:'面部',eye:'眼睛',hair:'头发',foliage:'花叶'};
 export const layerDefaults={
   clearcoat:0,clearcoatRoughness:0,clearcoatNormalScale:1,anisotropy:0,anisotropyRotation:0,ior:1.5,
   sheenColor:[0,0,0],sheenRoughness:0,
   refraction:0,thickness:0,attenuationDistance:0,attenuationColor:[1,1,1]
 };
 export const neutral={
+  shading:'pbr',shadeColor:[.72,.68,.85,1],inkColor:[.15,.11,.22,.85],shadeThreshold:-.05,shadeSoftness:.08,
+  highlight:.25,rimLight:.2,inkWidth:0,matcapStrength:1,shadowStart:0,
   color:'#ffffff',emission:[0,0,0],metallic:-1,roughness:-1,occlusion:-1,normalScale:-1,
   clearcoat:-1,clearcoatRoughness:-1,clearcoatNormalScale:-1,anisotropy:-1,anisotropyRotation:0,ior:-1,
   sheenColor:null,sheenRoughness:-1,

@@ -2,6 +2,7 @@
 // held native draw, not from editor overlays or a subsequent simulation tick.
 import {$,api,errorLabel,esc,icon,clamp} from './ui.js';
 import {showMaterials} from './materials.js';
+import {shadingNames} from './material-values.js';
 
 const hex=v=>'#'+v.map(c=>Math.round(c).toString(16).padStart(2,'0')).join('');
 const number=n=>Number.isFinite(n)?Number(n.toFixed(4)):'—';
@@ -35,6 +36,8 @@ function info(row,review){
     ${source?`<div class="px-actions">
       <button data-pixel-select>${b.cell?'查看分区':'选中对象'}</button>
       ${b.editable&&!review?'<button class="primary" data-pixel-material>试调材质</button>':''}</div>`:''}
+    ${a.finish?.shading&&a.finish.shading!=='pbr'?form('光照模式',shadingNames[a.finish.shading])+
+      form('明暗分界',number(a.finish.shadeThreshold))+form('描线宽度',number(a.finish.inkWidth)):''}
     ${refractive?form('材质透过率',percent(a.finish.refraction)):''}
     ${a.finish?.sheenColor?.some(x=>x>0)?form('绒色系数',vector(a.finish.sheenColor))+form('绒面粗糙系数',number(a.finish.sheenRoughness)):''}
     ${b.editable&&!review&&refractive?'<button data-pixel-sun>定位日光焦散</button>':''}
@@ -225,7 +228,8 @@ export class PixelLens{
         if(app.state.content!==result.content||app.state.stamp!==result.stamp||app.player.ticks!==result.ticks)
           throw Error('场景或画面已改变，请重新取样。');
         if(edit==='caustics')await app.action('lighting:sun',{pin:result});
-        else await showMaterials(app,a.finish?.refraction>0?'glass':'surface',result);
+        else await showMaterials(app,a.finish?.shading&&a.finish.shading!=='pbr'?'illustration':
+          a.finish?.refraction>0?'glass':'surface',result);
       }
     }catch(error){app.toast(errorLabel(error),true);}
   }

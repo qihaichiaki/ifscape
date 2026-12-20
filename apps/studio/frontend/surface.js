@@ -20,6 +20,7 @@ export function describe(app,s,id,file,slot,nodeIndex,materialIndex){
 export const originName={model:'模型',slot:'具名覆盖',wildcard:'通配覆盖',mesh:'网格',extras:'内置效果',shared:'共享材质',
   constant:'无贴图',terrain:'地形权重'};
 export const mapName={albedo:'基色',normal:'法线',orm:'粗糙 / 金属',occlusion:'遮蔽',emissionMap:'发光',
+  shadeMap:'分色遮罩',matcapMap:'反光 MatCap',
   clearcoatMap:'清漆强度',clearcoatRoughnessMap:'清漆粗糙度',clearcoatNormal:'清漆法线',anisotropyMap:'拉丝方向与强度',
   sheenColorMap:'绒面颜色',sheenRoughnessMap:'绒面粗糙度',refractionMap:'折射透过率'};
 export const refKey=ref=>JSON.stringify([ref?.file,ref?.image]);

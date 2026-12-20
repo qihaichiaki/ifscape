@@ -48,6 +48,7 @@ export const lightingTabs=[
   ['air','大气','environment',[
     '水平风',['windX','风速 X',-3,3],['windZ','风速 Z',-3,3],
     '云层',['clouds','云量',0,1],['cloudScale','云尺度',.05,5],['cloudSpeed','云速',-4,4],
+    ['cloudBands','云层分色',0,1],['cloudShade','云底色'],
     '空气透视',['fogStart','起雾距离',0,100,.1],['fogEnd','雾尽距离',1,300,.1],
     ['haze','薄雾',0,2],['shafts','光束',0,2],
     '高度雾',['mistDensity','消光 / m',0,.1,.0005],['mistHeight','基准高度 m',-20,20,.1],
@@ -68,7 +69,7 @@ export const lightingTabs=[
   ['ocean','海面','ocean',[
     '水色',['shallow','浅水色'],['deep','深水色'],['foam','浪花色'],['clarity','透光深度',.1,20],
     ['reflection','反射',0,1],'波浪',['height','海拔',-10,10],['waveHeight','浪高',0,2],
-    ['waveScale','尺度',.05,5],['speed','速度',-4,4],['foamWidth','浪花宽度',0,5]
+    ['waveScale','尺度',.05,5],['speed','速度',-4,4],['foamWidth','浪花宽度',0,5],['waveBands','波峰分色',0,1]
   ]],
   ['light','灯光','light',[
     '灯具',['color','灯色'],['intensity','强度',0,160,.1],['range','半径 m',.1,30,.1],
@@ -212,7 +213,8 @@ export class Lighting extends Trial{
   }
   setCamera(view,source='custom',active=null){
     if((this.writeCamera||this.newLamp)&&source!=='custom')this.useScene=source==='editor';
-    if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0,shutter:view.shutter||0};
+    if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,focusRadius:view.focusRadius||0,
+      aperture:view.aperture||0,shutter:view.shutter||0};
     super.setCamera(this.optics.project(view,source),source,active);
     this.optics.refresh(active);
     this.rig?.cameraChanged();

@@ -295,6 +295,14 @@ def materials(page, run, game, reports):
     field("uvScale").nth(1).fill("2.25")
     page.wait_for_selector("#lightApply:not(:disabled)")
     shot(page, reports / "maps.png")
+    tab("illustration")
+    field("shading").select_option("cel")
+    field("shadeThreshold").fill("-0.12")
+    field("inkWidth").fill("1.6")
+    field("inkAlpha").fill("0.55")
+    choose("shadeMap", "wave.png")
+    page.wait_for_selector("#lightApply:not(:disabled)")
+    shot(page, reports / "illustration.png")
     tab("motion")
     require(field("pin").is_checked(), "Embedded wind anchor was lost")
     field("scroll").nth(0).fill("0.2")
@@ -323,6 +331,9 @@ def materials(page, run, game, reports):
     fields = draft["document"]["values"]["entities"]["main"]["mesh"]["materials"]
     require(len(draft["changes"]) == 2 and draft["changes"][0]["path"].endswith("/silk~101~0A"), draft["changes"])
     require(fields[main]["pin"] and fields[main]["uvScale"] == [1.8, 2.25], fields[main])
+    require(fields[main]["shading"] == "cel" and fields[main]["shadeThreshold"] == -0.12 and
+            fields[main]["inkWidth"] == 1.6 and fields[main]["inkColor"][3] == 0.55 and
+            fields[main]["shadeMap"] == "assets/silks/wave.png", fields[main])
     require(fields["pearl"]["emission"] == [3.5, 3.5, 3.5], fields["pearl"])
     same_image = page.evaluate("()=>readPixels('scenePixels').every((v,i)=>v===testImage[i])")
     require(same_image and source.read_bytes() == original, "Applied frame differs or trial wrote to source")
@@ -375,10 +386,12 @@ def materials(page, run, game, reports):
     tab("air")
     page.locator('[data-light="windX"]').fill("-0.8")
     page.locator('[data-light="windZ"]').fill("1.2")
+    page.locator('[data-light="cloudBands"]').fill("0.64")
     tab("grade")
     page.locator('[data-light="samples"]').select_option("4")
     env = apply()["runtime"]["environment"]
     require(env["samples"] == 4 and abs(env["wind"][0] + 0.8) < 1e-5, env["wind"])
+    require(abs(env["cloudBands"] - 0.64) < 1e-5, env["cloudBands"])
     command(page, run, "undo")
     require(source.read_bytes() == original, "Preview modified source")
 

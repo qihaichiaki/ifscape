@@ -3,8 +3,8 @@ import {dist,lens} from './geometry.js';
 import {sample} from './motion-data.js';
 import {bakeFocus,focusDepth,locate,surface} from './focus-data.js';
 
-const row=(key,name,max,stop)=>`<label class="optics-row"><span>${name}</span>
-  <input data-lens-slide="${key}" type="range" min="0" max="${stop}" step="1" aria-label="${name} 滑块">
+const row=(key,name,max,stop,step=1)=>`<label class="optics-row"><span>${name}</span>
+  <input data-lens-slide="${key}" type="range" min="0" max="${stop}" step="${step}" aria-label="${name} 滑块">
   <input data-lens="${key}" type="number" min="0" max="${max}" step="any" required aria-label="${name}"></label>`;
 
 export function choices(list,all,query='',labels){
@@ -70,6 +70,7 @@ export class Optics{
         <button id="lensOff">关闭景深</button>
       </div>
       ${row('focus','对焦 m',1000000,1000)}
+      ${row('focusRadius','清晰半径 m',1000000,1,.005)}
       ${row('aperture','入瞳 mm',256,256)}
       <div id="lensPoint" hidden>
         <label><input id="lensHold" type="checkbox">调整机位时锁定</label>
@@ -87,7 +88,7 @@ export class Optics{
         <datalist id="lensNodes"></datalist>
         <p class="hint">取当前画面时刻的挂点位置。重名节点请用 #序号 区分。</p>
       </details>
-      <p class="hint">对焦距离沿视轴测量，0 表示跟随镜头目标。入瞳越大，焦外越模糊。点选时若景深关闭，将从 24 mm 开始。</p>
+      <p class="hint">对焦距离沿视轴测量，0 表示跟随镜头目标。清晰半径让焦点前后各一段距离保持清晰。入瞳越大，焦外越模糊。点选时若景深关闭，将从 24 mm 开始。</p>
       <p class="hint">锁定只辅助当前取景。${t.seq?'序列只保存各键的对焦距离，键间由引擎插值。':'修改景深会勾选写入完整开局镜头，请核对机位。'}</p>
       <h3>运动模糊</h3>
       ${row('shutter','快门角 °',360,360)}

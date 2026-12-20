@@ -1,7 +1,7 @@
 // Author named surface overrides without mutating a GLB, a prefab or the live player.
 import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {Trial,showTrial,same,rgb,tint,linearToHex,hexToLinear} from './trial.js';
-import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
+import {MaterialEdits,neutral,layerDefaults,shadingNames} from './material-values.js';
 import {MaterialLibrary,prepareLibrary} from './material-library.js';
 import {MaterialComparison} from './material-compare.js';
 import {glassLooks,glassHint} from './material-glass.js';
@@ -18,6 +18,16 @@ const looks=[
 const inherited=['roughness','metallic','normalScale','occlusion','clearcoat','clearcoatRoughness',
   'clearcoatNormalScale','anisotropy','ior','refraction','thickness','attenuationDistance','sheenRoughness'];
 const linearColors=['sheenColor','attenuationColor'];
+const coverage={alpha:'color',inkAlpha:'inkColor',shadeAlpha:'shadeColor'};
+const modes={
+  pbr:'当前使用物理光照。切换到其他模式预览下方参数，切回物理光照后保留参数。',
+  face:'以头部 +Z 为正面。遮罩 R、G 分别存 −X、+X 来光的分界，B 为高光，A 为额前发影。发影需开启描线并将阴影起点调至 0.01 米以上。',
+  eye:'遮罩 R 调虹膜亮度，G 控制下部反射，B、A 控制高光和边光。',
+  hair:'转动镜头检查发冠亮带。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
+  skin:'用较暖的暗色观察明暗交界。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
+  foliage:'可在「表面」同时调节薄片背光。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
+  cel:'遮罩 R 以 0.5 为中性，越亮越偏向受光。B、A 分别控制高光和边光。'
+};
 const degrees=radians=>num(radians*180/Math.PI);
 const alpha=color=>typeof color==='string'?
   parseInt(color.replace(/^#/,'').slice(6)||'ff',16)/255:color[3];
@@ -33,9 +43,9 @@ function row(key,label,body,title=label){
   return `<div class="lighting-row material-row" data-key="${key}" title="${title}"><span>${label}</span>
     ${body}<button data-restore="${key}" title="还原${label}" aria-label="还原${label}">${icon('reset',13)}</button></div>`;
 }
-function scalar(key,label,max=1,step=.01,min=0){
+function scalar(key,label,max=1,step=.01,min=0,bounded=false){
   return row(key,label,`<input type="range" min="${min}" max="${max}" step="${step}" data-slider="${key}" aria-label="${label}滑块">
-    <input type="number" ${min>=0?'min="'+min+'"':''} ${max===1?'max="1"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
+    <input type="number" ${min>=0||bounded?'min="'+min+'"':''} ${max===1||bounded?'max="'+max+'"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
 }
 function color(key,label){
   return row(key,label,`<input type="color" data-mat="${key}" aria-label="${label}"><code></code>`);
@@ -59,7 +69,7 @@ class Materials extends Trial{
   beforeName='原材质';
   aimHint='Alt 单击取材质';
   canFrame=true;
-  tabs=[['surface','表面'],['library','共享'],['layers','涂层'],['glass','折射'],['glow','发光'],['maps','贴图'],['motion','动态']];
+  tabs=[['surface','表面'],['illustration','分色'],['library','共享'],['layers','涂层'],['glass','折射'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
   static async prepare(app,{tab,pin}){return {...await prepareLibrary(app,tab),pin};}
   constructor(app,{tab,library,pin}){
@@ -179,6 +189,21 @@ class Materials extends Trial{
         '<p class="hint">叶片、旗帜用薄片背光。玻璃请用「折射」。点击粗糙度或金属度标签恢复自动取值。</p>'+
         (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
           '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
+    }else if(tab==='illustration'){
+      const mesh=this.model.primary.mesh;
+      const reason=mesh.unlit||this.model.meta()?.unlit?'无光照表面不显示分色效果。':
+        !this.mirror.viaRays?'分色与描线需要 D3D12 播放器。':'';
+      html=(reason?`<p class="hint error">${reason}</p>`:'')+
+        row('shading','光照模式','<select data-mat="shading" aria-label="光照模式">'+
+          Object.entries(shadingNames).map(([key,label])=>`<option value="${key}">${label} · ${key}</option>`).join('')+'</select>')+
+        '<p id="shadeHint" class="hint"></p><h3>明暗</h3>'+
+        color('shadeColor','暗面染色')+scalar('shadeAlpha','染色强度')+
+        scalar('shadeThreshold','明暗分界',1,.01,-1,true)+scalar('shadeSoftness','过渡宽度',1,.005)+
+        scalar('shadowStart','阴影起点 m',2,.001,0,true)+
+        '<h3>描线与反光</h3>'+color('inkColor','线色')+scalar('inkAlpha','线条浓度')+
+        scalar('inkWidth','线宽 px',4,.05,0,true)+scalar('highlight','高光',4,.01,0,true)+
+        scalar('rimLight','边光',4,.01,0,true)+scalar('matcapStrength','反光强度',4,.01,0,true)+
+        '<p class="hint">线宽以 1080p 为准。反光图按视线取样，受高光和遮罩 B 共同影响。</p><div id="mapDesk"></div>';
     }else if(tab==='library'){
       html='<div id="matLibrary"></div>';
     }else if(tab==='layers'){
@@ -275,7 +300,7 @@ class Materials extends Trial{
   }
   field(key){
     if(key==='fiber')return 'sheenColor';
-    return key==='alpha'?'color':key==='remaining'?'attenuationColor':['hue','power'].includes(key)?'emission':key;
+    return coverage[key]??(key==='remaining'?'attenuationColor':['hue','power'].includes(key)?'emission':key);
   }
   auto(key){
     const m=this.model,{mesh}=m.primary;
@@ -292,7 +317,9 @@ class Materials extends Trial{
   }
   refresh(active){
     const m=this.model,original={...neutral,...m.original()},data={...neutral,...m.effective()};
-    data.alpha=num(alpha(data.color));
+    for(const [channel,key] of Object.entries(coverage))data[channel]=num(alpha(data[key]));
+    const shade=$('#shadeHint',this.panel);
+    if(shade)shade.textContent=modes[data.shading];
     data.power=Math.max(...data.emission);
     data.hue=hue(data.emission);
     this.headerState();
@@ -347,12 +374,13 @@ class Materials extends Trial{
     const field=this.field(key);
     let value=el.valueAsNumber;
     if(el.type==='checkbox')value=el.checked;
-    else if(key==='color')value=tint(current.color,el.value);
+    else if(key==='shading')value=el.value;
+    else if(['color','shadeColor','inkColor'].includes(key))value=tint(current[key],el.value);
     else if(linearColors.includes(key))value=hexToLinear(el.value);
     else if(key==='hue')value=radiance(el.value,Math.max(...current.emission)||1);
     else if(!Number.isFinite(value)||!el.checkValidity()){this.schedule();return;}
     else if(key==='anisotropyRotation')value=value*Math.PI/180;
-    else if(key==='alpha')value=colorAlpha(current.color,clamp(value,0,1));
+    else if(key in coverage)value=colorAlpha(current[field],clamp(value,0,1));
     else if(key==='power'){
       const peak=Math.max(...current.emission);
       value=peak?current.emission.map(v=>+(v*value/peak).toFixed(6)):[value,value,value];
