@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -18,8 +19,8 @@ from toolchain.projects.project import (
     VERSION,
     Problem,
     Project,
+    parse_object,
     read_object,
-    scratch_dir,
     write_json,
 )
 
@@ -46,19 +47,120 @@ def inventory(folder: Path) -> dict[str, dict]:
     return dict(ordered_map(describe, paths))
 
 
-def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platform: str, profile=None) -> None:
-    """Protect other projects and local edits without a destructive --force switch."""
-    for path in (folder, archive, manifest):
+def _present(targets):
+    existing = []
+    for path in targets:
         if path.is_symlink() or (path.exists() and is_link(path)):
             raise Problem("linked_output", f"Refusing to replace a link or junction: {path}")
-    if not (folder.exists() or archive.exists() or manifest.exists()):
-        return
-    previous = read_object(manifest) if manifest.is_file() else {}
-    if (previous.get("profile") != profile or previous.get("project") != owner
-            or previous.get("platform") != platform
-            or (archive.exists() and sha256(archive) != previous.get("sha256"))
-            or (folder.exists() and inventory(folder) != previous.get("files"))):
+        if path.exists():
+            existing.append(path)
+    return existing
+
+
+def _claim(targets, owner, platform, profile):
+    """Pin the previous publication before building a potentially large ZIP."""
+    existing = _present(targets)
+    if not existing:
+        return existing, {}, None
+    folder, archive, manifest = targets
+    raw = manifest.read_bytes() if manifest.is_file() else b""
+    previous = parse_object(raw, str(manifest)) if raw else {}
+    if (
+        previous.get("profile") != profile
+        or previous.get("project") != owner
+        or previous.get("platform") != platform
+        or (folder in existing and not folder.is_dir())
+        or (archive in existing and not archive.is_file())
+    ):
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
+    return existing, previous, hashlib.sha256(raw).hexdigest()
+
+
+def _place(source, target):
+    """Never merge into an existing directory or replace a late file on Windows."""
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(target)
+    if os.name != "nt" and source.is_file():
+        os.link(source, target)
+        source.unlink()
+    else:
+        source.rename(target)
+
+
+def _install(stage, targets, claim, info, zip_only):
+    from toolchain.workspace.locations import protect_generated
+
+    folder, archive, manifest = targets
+    existing, previous, receipt = claim
+    # The directory is both a cross-workbench claim and a recovery location.
+    # It must outlive the temporary tree if another writer prevents rollback.
+    backup = folder.with_name(f".{folder.name}.ifscape-install")
+    protect_generated(backup)
+    try:
+        backup.mkdir()
+    except FileExistsError as exc:
+        raise Problem(
+            "package_busy",
+            "Another export or interrupted installation owns this destination. Wait for it or use a new --dest.",
+            directory=str(backup),
+        ) from exc
+    moved, installed = [], []
+    try:
+        if existing != _present(targets):
+            raise Problem("changed_package", f"Package targets changed during export. Use --dest: {folder.parent}")
+        # Move the old set together before hashing it. An edit during ZIP creation
+        # must survive, and a rename must never fall back to a cross-volume copy.
+        for path in reversed(existing):
+            path.rename(backup / path.name)
+            moved.append(path)
+        old = {path: backup / path.name for path in moved}
+        if moved and (
+            len(_present(old.values())) != len(moved)
+            or sha256(old[manifest]) != receipt
+            or (archive in old and sha256(old[archive]) != previous.get("sha256"))
+            or (folder in old and inventory(old[folder]) != previous.get("files"))
+        ):
+            raise Problem("changed_package", f"Existing package changed. Use a new --dest: {folder.parent}")
+        for target in targets[1:] if zip_only else targets:
+            _place(stage / target.name, target)
+            installed.append(target)
+    except BaseException as error:
+        try:
+            # Do not roll back over edits made to a partially installed copy.
+            if (folder in installed and inventory(folder) != info["files"]) or (
+                archive in installed and sha256(archive) != info["sha256"]
+            ):
+                raise FileExistsError("Installed output was edited")
+            for target in reversed(installed):
+                _place(target, stage / target.name)
+            for target in reversed(moved):
+                _place(backup / target.name, target)
+            backup.rmdir()
+        except (OSError, Problem) as blocked:
+            raise Problem(
+                "package_recovery",
+                f"An edit blocked rollback. Review previous files in {backup}.",
+                directory=str(backup),
+            ) from blocked
+        if isinstance(error, FileExistsError):
+            raise Problem("changed_package", f"Concurrent output in {folder.parent}. Use a new --dest.") from error
+        raise
+    # Only the just-verified old publication is disposable.
+    try:
+        for target in moved:
+            path = backup / target.name
+            if target == folder:
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        backup.rmdir()
+    except OSError as exc:
+        raise Problem(
+            "package_cleanup",
+            f"Installed {archive}. Previous files remain in {backup}.",
+            directory=str(backup),
+            archive=str(archive),
+        ) from exc
 
 
 _COMPRESSED_MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".dds", ".ogg", ".opus", ".mp3", ".flac", ".mp4", ".webm"}
@@ -279,11 +381,12 @@ def publish(
     dest.mkdir(parents=True, exist_ok=True)
     if zip_only and folder.exists():
         raise Problem("changed_package", "A loose copy already exists. Choose a new --dest for --zip-only.")
-    _can_replace(folder, archive, manifest, owner, platform, profile)
+    targets = (folder, archive, manifest)
+    claim = _claim(targets, owner, platform, profile)
     inputs = _payload_files(binary, payload)
     work = {"prepareMs": _ms(started), "copyMs": 0.0}
-    # Build in a private location first. Only replace artifacts with a matching inventory.
-    with tempfile.TemporaryDirectory(prefix="ifscape-package-", dir=scratch_dir()) as temp:
+    # Staging on the destination volume keeps all installation renames atomic.
+    with tempfile.TemporaryDirectory(prefix=".ifscape-package-", dir=dest) as temp:
         stage = Path(temp)
         tree = stage / stem
         tree.mkdir()
@@ -305,21 +408,7 @@ def publish(
         if profile:
             info.update(profile=profile, version=VERSION, identity=identity)
         write_json(stage / manifest.name, info)
-        backup = stage / "previous"
-        backup.mkdir()
-        installed = []
-        try:
-            for target in (archive, manifest) if zip_only else (folder, archive, manifest):
-                if target.exists():
-                    shutil.move(target, backup / target.name)
-                shutil.move(stage / target.name, target)
-                installed.append(target)
-        except OSError:
-            for target in reversed(installed):
-                shutil.move(target, stage / target.name)
-            for target in backup.iterdir():
-                shutil.move(target, dest / target.name)
-            raise
+        _install(stage, targets, claim, info, zip_only)
     work.update(installMs=_ms(install_start), packageMs=_ms(started))
     return {
         **info,

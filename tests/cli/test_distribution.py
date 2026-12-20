@@ -3,6 +3,7 @@
 from contextlib import closing
 import http.client
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -216,6 +217,142 @@ class DistributionTests(unittest.TestCase):
                 publish("trial", "windows", self.binary, self.output, "trial", payload=payload)
             self.assertEqual(caught.exception.code, "bad_package")
             self.assertFalse((self.output / "trial").exists())
+
+    def test_user_edits_while_archiving_survive_a_matching_repack(self):
+        from toolchain.build.package import _archive
+
+        for kind in ("folder", "zip", "manifest"):
+            with self.subTest(kind=kind):
+                dest = self.output / kind
+                prior = publish("atlas", "windows", self.binary, dest, "sky")
+                note = Path(prior["directory"]) / "private.txt"
+                target = {"folder": note, "zip": Path(prior["archive"]), "manifest": Path(prior["manifest"])}[kind]
+                text = b"local edit"
+
+                def edit(*args):
+                    result = _archive(*args)
+                    target.write_bytes(text)
+                    return result
+
+                with patch("toolchain.build.package._archive", edit), self.assertRaises(Problem) as caught:
+                    publish("atlas", "windows", self.binary, dest, "sky")
+                self.assertEqual(caught.exception.code, "changed_package")
+                self.assertEqual(target.read_bytes(), text)
+                self.assertEqual(len(list(dest.iterdir())), 3)
+
+    def test_a_second_workbench_can_finish_first_but_cannot_be_overwritten(self):
+        # The other writer is a separate interpreter with an independent home,
+        # so an in-process or home-local lock alone cannot pass this test.
+        foreign = self.temp / "另一工作包"
+        foreign.mkdir()
+        (self.temp / "other").mkdir()
+        (foreign / "owner.txt").write_bytes(b"other creator")
+        code = (
+            "import sys;from pathlib import Path;from toolchain.build.package import publish;"
+            "publish('atlas','windows',Path(sys.argv[1]),Path(sys.argv[2]),'sky')"
+        )
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                dest = self.output / str(replace)
+                if replace:
+                    publish("atlas", "windows", self.binary, dest, "sky")
+
+                def other(_tree):
+                    process = subprocess.run(
+                        [sys.executable, "-B", "-c", code, str(foreign), str(dest)],
+                        env=dict(os.environ, IFSCAPE_HOME=str(self.temp / "other")),
+                        cwd=ROOT,
+                        capture_output=True,
+                        timeout=60,
+                    )
+                    self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", errors="replace"))
+
+                with self.assertRaises(Problem) as caught:
+                    publish("atlas", "windows", self.binary, dest, "sky", prepare=other)
+                self.assertEqual(caught.exception.code, "changed_package")
+                self.assertEqual((dest / "sky/owner.txt").read_bytes(), b"other creator")
+                manifest = read_object(dest / "sky.manifest.json")
+                self.assertEqual(manifest["sha256"], sha256(dest / "sky.zip"))
+                self.assertEqual(len(list(dest.iterdir())), 3)
+
+    def test_install_lock_and_rollback_do_not_mix_editions(self):
+        from toolchain.build.package import _place
+
+        def deliver():
+            return publish("atlas", "windows", self.binary, self.output, "sky")
+
+        prior = deliver()
+        old = Path(prior["manifest"]).read_bytes()
+        (self.binary / "new.txt").write_bytes(b"updated")
+        archive = Path(prior["archive"])
+        errors = []
+
+        def interfere(source, target):
+            if target == Path(prior["directory"]) and not errors:
+                with self.assertRaises(Problem) as busy:
+                    deliver()
+                errors.append(busy.exception.code)
+            elif target == archive and len(errors) == 1:
+                errors.append("interrupted")
+                raise PermissionError("Locked by a ZIP reader")
+            _place(source, target)
+
+        with patch("toolchain.build.package._place", interfere), self.assertRaises(PermissionError):
+            deliver()
+        self.assertEqual(errors, ["package_busy", "interrupted"])
+        self.assertFalse((Path(prior["directory"]) / "new.txt").exists())
+        self.assertEqual(sha256(archive), prior["sha256"])
+        self.assertEqual(Path(prior["manifest"]).read_bytes(), old)
+        self.assertEqual(len(list(self.output.iterdir())), 3)
+        self.assertNotEqual(deliver()["sha256"], prior["sha256"])
+
+    def test_rollback_preserves_the_previous_file_if_a_new_edit_occupies_its_path(self):
+        from toolchain.build.package import _place
+
+        def deliver():
+            return publish("atlas", "windows", self.binary, self.output, "sky", zip_only=True)
+
+        prior = deliver()
+        archive = Path(prior["archive"])
+        manifest = Path(prior["manifest"])
+        original = manifest.read_bytes()
+        (self.binary / "new.txt").write_bytes(b"new")
+
+        def conflict(source, target):
+            if target == manifest and not manifest.exists():
+                manifest.write_bytes(b"private")
+            _place(source, target)
+
+        with patch("toolchain.build.package._place", conflict), self.assertRaises(Problem) as blocked:
+            deliver()
+        self.assertEqual(blocked.exception.code, "package_recovery")
+        saved = Path(blocked.exception.details["directory"])
+        self.assertEqual(saved.parent, self.output)
+        self.assertEqual((saved / manifest.name).read_bytes(), original)
+        self.assertEqual(manifest.read_bytes(), b"private")
+        self.assertEqual(sha256(archive), prior["sha256"])
+
+    def test_busy_old_copy_reports_the_successful_install_and_preserved_directory(self):
+        from shutil import rmtree
+
+        def hold(path, *args, **kwargs):
+            if Path(path).name == "sky":
+                raise PermissionError("Open old files")
+            return rmtree(path, *args, **kwargs)
+
+        def deliver():
+            return publish("atlas", "windows", self.binary, self.output, "sky")
+
+        prior = deliver()
+        (self.binary / "new.txt").write_bytes(b"new")
+        with patch("toolchain.build.package.shutil.rmtree", hold), self.assertRaises(Problem) as busy:
+            deliver()
+        self.assertEqual(busy.exception.code, "package_cleanup")
+        previous = Path(busy.exception.details["directory"])
+        self.assertFalse((previous / "sky/new.txt").exists())
+        self.assertTrue((previous / "sky/index.html").exists())
+        self.assertTrue((self.output / "sky/new.txt").exists())
+        self.assertNotEqual(prior["sha256"], sha256(Path(busy.exception.details["archive"])))
 
     def test_media_storage_uses_content_and_size_and_keeps_repeat_exports_identical(self):
         # Synthetic bytes test the compression choice independently of a decoder.
