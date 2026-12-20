@@ -7,7 +7,8 @@
 namespace ifscape::render::dx12 {
 namespace {
 uint rows(const SceneData& data) {
-    return data.lightGrid.x + data.lightGrid.y + DepthBands + 1 + (data.reflected.x ? 3 * WorldBands : 0);
+    return data.lightGrid.x + data.lightGrid.y + DepthBands + 1 +
+           (data.reflected.x || data.reflected.w ? 3 * WorldBands : 0);
 }
 } // namespace
 LightGrid::Masks::Masks(Device& d, size_t n) : view(d), capacity(std::bit_ceil(std::max<size_t>(n, 65536))) {
@@ -61,7 +62,7 @@ Json LightGrid::stats(const SceneData& data) const {
             {"rows", g.y},
             {"depth", DepthBands},
             {"words", g.z},
-            {"reflectedBands", g.w && data.reflected.x ? WorldBands : 0},
+            {"reflectedBands", g.w && (data.reflected.x || data.reflected.w) ? WorldBands : 0},
             {"bytes", g.w ? size_t(rows(data)) * g.z * 4 : 0},
             {"capacity", masks_ ? masks_->capacity : 0}};
 }

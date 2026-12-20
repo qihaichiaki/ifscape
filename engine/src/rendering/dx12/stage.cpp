@@ -52,16 +52,19 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     scene.gather(c, viewport);
     effects_.gather(c);
     reflections_.plan(scene, w, h);
+    scene.state.reflected.w = c.world.ocean.has_value();
     const auto& env = c.world.environment;
     const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
                          std::any_of(scene.draws.begin(), scene.draws.begin() + scene.opaque,
                                      [](const DrawData& item) { return !(item.flags.y & Unlit); });
-    tracing_ = scene.opaque && (reflections_.active() || contact || (scene.state.sunLight.w > 0 && env.intensity > 0) ||
+    tracing_ = scene.opaque && (c.world.ocean || reflections_.active() || contact ||
+                                (scene.state.sunLight.w > 0 && env.intensity > 0) ||
                                 std::any_of(scene.lights.begin(), scene.lights.end(),
                                             [](const SceneLight& light) { return light.volume.x > 0; }));
     if (tracing_) {
         if (!d_.rays)
-            throw std::runtime_error("D3D12 shadows and ambient visibility require DXR Tier 1.1");
+            throw std::runtime_error(
+                "D3D12 shadows, ambient visibility, reflections and water over geometry require DXR Tier 1.1");
         if (!rays_) {
             const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_RayMeshPS);
             const auto prepass = shader(dxil_DepthPS);
@@ -133,6 +136,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         ++passes_;
     }
     d_.mark("opaque");
+    const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, hdr, temporal_.velocityTarget(), z);
     if (temporal)
         cmd->OMSetRenderTargets(1, &hdr, false, &z);
     cmd->SetPipelineState(sky_.Get());
@@ -170,7 +174,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
+    return passes_ + 1 + water + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
            int(reflections_.active() && tracing_);
 }
 Json Stage::stats() const {
@@ -180,6 +184,7 @@ Json Stage::stats() const {
     result["temporal"] = temporal_.stats();
     result["post"] = post_.stats();
     result["effects"] = effects_.stats();
+    result["ocean"] = water_.stats();
     result["horizonOcclusion"] = ambient_.stats();
     result["reflections"] = reflections_.stats();
     result["hdr"] = true;

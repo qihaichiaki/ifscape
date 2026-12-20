@@ -72,6 +72,26 @@ python ifscape.py run $p --renderer d3d12
 
 透明模型、朝向镜头的粒子和拖尾按此顺序分批绘制。软粒子借助不透明深度隐藏穿插，仍可能遮住位于前方的透明玻璃。粒子在时序重建后绘制，极细的亮点可能闪烁。
 
+## 海面
+
+场景顶层添加 `ocean`。在 [Lua 的 afterPhysics](lua.md) 用 `c.waterAt(x,z)` 查询本帧水位、速度和法向。船只可传入第三个参数作为采样半径，减小短波影响。
+
+```json
+{
+  "ocean": {
+    "height": 0, "waveHeight": 0.27, "waveScale": 1, "speed": 1,
+    "deep": "#096083", "shallow": "#20caac", "foam": "#dff9ff",
+    "clarity": 3.4, "foamWidth": 2.1, "reflection": 1
+  }
+}
+```
+
+参与玩法的大浪和近场网格共用波谱。按网格间距衰减远处短波，按像素覆盖范围过滤表面细纹，参考 [GPU Gems 的波长筛选](https://developer.nvidia.com/gpugems/gpugems/part-i-natural-effects/chapter-1-effective-water-simulation-physical-models)。时序重建按上一帧波高回投。水体使用深浅色、逆光浪峰和接触泡沫，可对照 [Rare 的海面技术分享](https://history.siggraph.org/wp-content/uploads/2022/09/2018-Talks-Ang_The-Technical-Art-of-Sea-of-Thieves.pdf)。
+
+有不透明几何时需要 DXR 1.1。反射和水下折射都能命中画面外的物件。`clarity` 控制透过的光线在水中衰减的距离，`foamWidth` 控制接触泡沫范围，单位为米。`reflection` 控制反射和阳光高光，设为 0 可省去反射射线。太阳半影在宽高各四分之一的网格上估计，按水面斜率和深度还原。查看 `stage.ocean`、帧分析 `oceanSun` 和 `ocean`。
+
+目前面向水上视角和单一连续水域。没有潜水镜头、船尾航迹和透明物体的水下成像。极薄物件、浪尖和远处强光仍可能闪烁。可用 `python -B -m tests water` 核对折射刻度、倒影、半影和玩法查询。
+
 ## 当前边界
 
-已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、动态反射、特效、镜头、调色、2D 画面、界面和 Studio 拾取。水面和烘焙间接光仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。
+已接入静态和蒙皮模型、形态目标、地形、水面、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、动态反射、特效、镜头、调色、2D 画面、界面和 Studio 拾取。依赖烘焙间接光的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

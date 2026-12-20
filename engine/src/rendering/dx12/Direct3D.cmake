@@ -30,6 +30,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/ambient.cpp"
   "${dx_dir}/reflections.cpp"
   "${dx_dir}/effects.cpp"
+  "${dx_dir}/water.cpp"
   "${dx_dir}/post.cpp"
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
@@ -64,7 +65,14 @@ ifscape_dxil(effects RibbonVS vs ${scene_headers})
 ifscape_dxil(effects EffectsPS ps ${scene_headers})
 ifscape_dxil(effects EffectsFocusPS ps ${scene_headers})
 list(APPEND mesh_headers "${dx_dir}/shaders/reflector.hlsli")
-set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
+set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/radiance.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
+set(water_headers ${reflection_headers} "${dx_dir}/shaders/sky.hlsli")
+ifscape_dxil(water SeaVS vs ${water_headers})
+ifscape_dxil(water SeaShadePS ps ${water_headers})
+ifscape_dxil(water SeaPS ps ${water_headers})
+ifscape_dxil(water SeaMotionPS ps ${water_headers})
+ifscape_dxil(water SeaSkyPS ps ${water_headers})
+ifscape_dxil(water SeaSkyMotionPS ps ${water_headers})
 ifscape_dxil(reflections ReflectionsPS ps ${reflection_headers})
 ifscape_dxil(reflections ReflectionFilterPS ps ${reflection_headers})
 ifscape_dxil(world MeshVS vs ${mesh_headers})
@@ -89,7 +97,7 @@ ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli
 ifscape_dxil(rayMotion RayMotionPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
-ifscape_dxil(screen SkyPS ps ${screen_headers})
+ifscape_dxil(screen SkyPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
 set(lens_headers ${screen_headers} "${dx_dir}/shaders/optics.hlsli")
 ifscape_dxil(screen ResolvePS ps ${lens_headers})
 ifscape_dxil(lens SplitPS ps ${lens_headers})

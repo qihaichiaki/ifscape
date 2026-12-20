@@ -45,6 +45,7 @@ class Temporal {
     explicit Temporal(Device& d) : d_(d) {}
     bool begin(const Context&, Scene&, Viewport, int w, int h, bool continuous, bool traced);
     ID3D12PipelineState* attach(CpuView hdr, CpuView z, bool traced);
+    CpuView velocityTarget() const { return active_ ? buffers_->velocity.rtv.cpu(0) : CpuView{}; }
     void resolve(ID3D12Resource* color, uint hdr);
     Json stats() const;
     size_t bytes() const;
