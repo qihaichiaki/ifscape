@@ -834,7 +834,25 @@ class Document:
             "redo": len(self.redo),
         }
 
-    def packet(self, *, native_view=False):
+    def packet(self, *, native_view=False, fields=None, prefix=""):
+        if fields and not native_view and prefix not in fields:
+            # Keep reads of one authored field independent of world size.
+            # Unhandled fields still get the exact full document semantics.
+            start = prefix + "/"
+            wanted = {p[len(start) :].partition("/")[0] for p in fields if p.startswith(start)}
+            direct = {
+                "scene": self.scene,
+                "values": self.current,
+                "files": self.docs,
+                "content": self.content,
+                "prefabFiles": self.instances.hashes,
+                "hashes": self.hashes,
+                "saved": self.saved_changes,
+            }
+            if self.docs is self.source:
+                direct["source"] = self.current
+            if wanted <= direct.keys():
+                return direct
         edit = self.edit_packet(native_view=native_view)
         pristine = self.docs is self.source
         source = self.current if pristine else self.fields(self.source)

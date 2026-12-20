@@ -443,7 +443,7 @@ class Session:
         player = self.native.player if self.native else None
         return self.adapter.describe(player.descriptor if player and player.running() else None)
 
-    def state(self, full=False, *, native_view=False):
+    def state(self, full=False, *, native_view=False, fields=None):
         r = self.runtime
         try:
             shortcuts, invalid = read_shortcuts(self.shortcut_file)
@@ -511,7 +511,7 @@ class Session:
                 metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
                            "intervalMs": None, "stepsPerSecond": None}}
             result.update(
-                document=self.doc.packet(native_view=native_view),
+                document=self.doc.packet(native_view=native_view, fields=fields, prefix="/document"),
                 layout=self.layout,
                 assets=self.files,
                 scenes=self.library.names,
@@ -531,7 +531,7 @@ class Session:
                        activeWritable=locations.writable(path)[0] if pending else row["writable"])
         return result
 
-    def request(self, data, actor="cli", *, native_view=False):
+    def request(self, data, actor="cli", *, native_view=False, fields=None):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
             require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
@@ -561,7 +561,7 @@ class Session:
                     },
                 }
             if op == "state":
-                state = self.state(bool(a.get("full")), native_view=native_view)
+                state = self.state(bool(a.get("full")), native_view=native_view, fields=fields)
                 if self.native and self.runtime.get("playing"):
                     status = self.native.status()
                     state["player"] = status
@@ -631,7 +631,7 @@ class Session:
                     live=self.route,
                 )
             if op == "document":
-                return self.doc.packet()
+                return self.doc.packet(fields=fields)
             if op == "catalog":
                 return composition.listing(self, a)
             if op == "catalog.preview":
