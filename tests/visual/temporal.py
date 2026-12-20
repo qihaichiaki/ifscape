@@ -24,6 +24,9 @@ return {
   update=function(c)
     local f=c.frame
     if f==1 and c.held("M") then c.environment({samples=4}) end
+    if f==1 and c.held("G") then
+        for i=0,67 do c.set("bar"..i,{color="#b4b4b490"}) end
+    end
     if f>=27 and f<=44 then
         local x=(f-26)*.008
         c.camera3D({eye={x,0,8},target={x,0,0}})
@@ -100,7 +103,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--renderer", choices=("auto", "d3d12"), default="auto")
+    parser.add_argument("--renderer", choices=("gl43", "d3d12"), default="d3d12")
     args = parser.parse_args()
     work, reports = args.work.absolute(), args.reports.absolute()
     project = fixture(work / "map")
@@ -140,10 +143,6 @@ def main():
     steps.append(capture("repeat"))
     full = run("full", steps, 1)
     stage = stages(full)
-    if not stage[0]["temporal"]["supported"]:
-        require(not stage[24]["temporal"]["enabled"], "fallback enabled temporal")
-        print("Validated portable fallback.")
-        return
     require(stage[24]["temporal"]["samples"] == 25, stage[24])
     if args.renderer == "d3d12":
         require(stage[24]["indirectPasses"] == 1 and stage[24]["drawCandidates"] == 69, stage[24])
@@ -191,10 +190,6 @@ def main():
     require(sparse["renderHistory"] == dict(previous=24, warmupDraws=25), sparse.get("renderHistory"))
     for f in (24, 26):
         require(np.array_equal(image("full", f), image("sparse", f)), ("wrong sampling clock", f))
-    if args.renderer == "auto":
-        gl33 = run("portable", [advance(24), capture(24)], 8, "gl33")
-        require(not gl33["final"]["resources"]["gpu"]["stage"]["temporal"]["enabled"], "GL33 attempted temporal")
-        require(np.array_equal(image("single", 24), image("portable", 24)), "GL33 fallback changed")
     for f in (27, 28, 39, 40, 46):
         im = image("full", f)
         require(im[6, 10, 1 + f % 2] == 255 and im[6, 10, 2 - f % 2] == 0, ("HUD blended", f))
@@ -206,10 +201,20 @@ def main():
     for f in range(27, 45):
         pan.extend([advance(1), capture(f)])
     run("raw", pan)
+    if args.renderer == "d3d12":
+        # The same slats while fading into the scene. Keep their edges
+        # multisampled without feeding the glass back into temporal history.
+        glass = [dict(op="key", key="G", down=True), advance(24), capture(24)]
+        glass4 = [dict(op="key", key="M", down=True), *glass]
+        run("glass", glass)
+        run("glass4", glass4)
+        run("glassHistory", glass4, 12)
     game = project.game.copy()
     game.update(width=448 * 4, height=288 * 4)
     write_json(binary / "data/game.json", game)
     run("supersample", pan)
+    if args.renderer == "d3d12":
+        run("glassGold", glass)
 
     def linear(im):
         return ((im[:, :, 0] / 255 + 0.055) / 1.055) ** 2.4
@@ -235,6 +240,18 @@ def main():
     unfiltered = pan_errors("raw")
     temporal = pan_errors("full")
     summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
+    if args.renderer == "d3d12":
+        glass_ref = linear(image("glassGold", 24)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
+        glass_errors = {
+            key: float(np.abs((linear(image(key, 24)) - glass_ref)[area]).mean())
+            for key in ("glass", "glass4", "glassHistory")
+        }
+        summary["translucent"] = glass_errors
+        require(
+            glass_errors["glass"] > 0.01
+            and max(glass_errors["glass4"], glass_errors["glassHistory"]) < 0.6 * glass_errors["glass"],
+            glass_errors,
+        )
     if combined[1]["samples"] > 1:
         hybrid = pan_errors("hybrid")
         summary.update(hybrid=hybrid, hybridStill=error(image("hybrid", 24)))

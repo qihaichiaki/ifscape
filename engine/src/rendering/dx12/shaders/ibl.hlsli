@@ -16,7 +16,7 @@ float3 environmentSky(float3 ray, float3 base) {
     if (p.mapInfo.y == 0) return base;
     return lerp(base, sampleProbe(p, mul((float3x3)p.local, ray), 0), p.mapInfo.y);
 }
-float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, float rough, float3 fallback,
+float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, float rough, float3 fallback, float4 field,
                   inout float3 specular, inout float3 gain) {
     if (!frame.probes.y) return fallback;
     Texture2D<float2> dfg = ResourceDescriptorHeap[frame.probes.z];
@@ -48,7 +48,7 @@ float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, f
         }
         float3 reflection = sampleProbe(room, dir, rough) * spec;
         float3 irradiance = diffuseProbe(room, mul((float3x3)room.local, n));
-        total += (irradiance * matte + reflection) * w;
+        total += (lerp(irradiance, field.rgb, field.a) * matte + reflection) * w;
         glossy += reflection * w;
         weight += w;
         priority = room.info.w;
@@ -63,7 +63,7 @@ float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, f
         ProbeData sky = probes[0];
         specular = sampleProbe(sky, mul((float3x3)sky.local, r), rough) * spec;
         gain = spec;
-        fallback = diffuseProbe(sky, mul((float3x3)sky.local, n)) * matte + specular;
+        fallback = lerp(diffuseProbe(sky, mul((float3x3)sky.local, n)), field.rgb, field.a) * matte + specular;
     }
     specular = glossy + specular * (1.0 - weight);
     gain = lerp(gain, spec, weight);

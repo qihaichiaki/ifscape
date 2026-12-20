@@ -27,7 +27,7 @@ float3 reflectedLight(HitSurface hit, float3 v) {
         }
     }
     float3 specular,gain;
-    float3 indirect = environmentLight(hit.p,n,v,diffuse,f0,hit.rough,specular,gain);
+    float3 indirect = environmentLight(hit.p,n,hit.face,v,diffuse,f0,hit.rough,specular,gain);
     return hit.emission + indirect*hit.occlusion + direct;
 }
 float4 traceScene(float3 start, float3 dir, float width, float cone, float limit) {

@@ -170,11 +170,11 @@ def parser(active=None):
                 metavar="N",
                 help="draw up to N preceding ticks for temporal effects before each Windows capture",
             )
-        if name in ("run", "inspect", "benchmark", "screenshot", "test", "study"):
+        if name in ("run", "inspect", "benchmark", "screenshot", "test", "study", "bake"):
             sub.add_argument(
                 "--renderer",
                 choices=WINDOWS_RENDERERS,
-                help="select the Windows renderer for this run only (d3d12 is opt-in, no automatic fallback)",
+                help="Windows renderer for this run (auto prefers Direct3D 12 on discrete DXR hardware)",
             )
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")

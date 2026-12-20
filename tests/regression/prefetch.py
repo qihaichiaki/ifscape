@@ -35,7 +35,7 @@ return {
 """
 
 
-def fixture(root, side, arrival):
+def fixture(root, side, arrival, textures):
     assets = root / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
     (assets / "scripts/main.lua").write_text(SCRIPT, encoding="utf-8")
@@ -49,7 +49,7 @@ def fixture(root, side, arrival):
             script="assets/scripts/main.lua",
             scene="scenes/full.json",
             config=dict(arrival=arrival),
-            player=dict(windowsTextures="bc7"),
+            player=dict(windowsTextures=textures),
         ),
     )
     y, x = np.mgrid[:side, :side]
@@ -94,12 +94,12 @@ def fixture(root, side, arrival):
     return Project.load(str(root))
 
 
-def run(work, reports, jobs, side, arrival, pairs):
-    project = fixture(work / "project", side, arrival)
+def run(work, reports, jobs, side, arrival, pairs, renderer, textures):
+    project = fixture(work / "project", side, arrival, textures)
     check = validate(project)
     require(check["ok"], check["issues"][:4])
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
-    for backend in ("gl33", "auto"):
+    for backend in [renderer] if renderer else ("d3d12", "gl43"):
         match = None
         modes = ["off", "full"] * pairs + ["small", "detour", "rush"]
         for idx, mode in enumerate(modes):
@@ -123,7 +123,7 @@ def run(work, reports, jobs, side, arrival, pairs):
             cache = r.get("prefetch")
             gpu = r["gpu"]
             compressed = bool(gpu.get("cookedTextures", {}).get("textures"))
-            require(compressed == (backend == "auto" and gpu["device"]["compute"]), gpu.get("cookedTextures"))
+            require(compressed == (textures == "bc7" and gpu["device"]["compute"]), gpu.get("cookedTextures"))
             rows = result["frameProfile"]["rows"]
             row = next(item for item in rows if item["frame"] == target)
             worst = max(rows, key=lambda item: item["elapsedMs"])
@@ -147,6 +147,7 @@ def run(work, reports, jobs, side, arrival, pairs):
                 # The blueprint can become ready only after all four active
                 # images have already been consumed on the rendering thread.
                 continue
+            require(cache is not None and stream is not None, (backend, mode, cache, stream))
             require(cache["peakBytes"] <= cache["budgetBytes"] and cache["failed"] == 0, cache)
             require(
                 stream["budgetBytes"] == cache["budgetBytes"] and stream["peakBytes"] <= stream["budgetBytes"], stream
@@ -180,5 +181,16 @@ if __name__ == "__main__":
     p.add_argument("--side", type=int, default=768)
     p.add_argument("--arrival", type=int, default=720)
     p.add_argument("--pairs", type=int, default=1)
+    p.add_argument("--renderer", choices=("auto", "gl43", "d3d12"))
+    p.add_argument("--textures", choices=("source", "bc7"), default="bc7")
     args = p.parse_args()
-    run(args.work.resolve(), args.reports.resolve(), args.jobs, args.side, args.arrival, args.pairs)
+    run(
+        args.work.resolve(),
+        args.reports.resolve(),
+        args.jobs,
+        args.side,
+        args.arrival,
+        args.pairs,
+        args.renderer,
+        args.textures,
+    )

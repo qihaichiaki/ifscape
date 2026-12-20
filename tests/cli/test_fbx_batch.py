@@ -1,0 +1,258 @@
+"""Project-relative FBX receipts, explicit membership, handoff and rollback."""
+
+from argparse import ArgumentParser
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests.cli.test_dcc import model
+from tests.cli.test_fbx import binary
+from toolchain.assets import art, blender, fbx_batch
+from toolchain.build.content import sha256
+from toolchain.projects.project import Problem, read_object, scratch_dir, write_json
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=scratch_dir())
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.game = self.home / "工程"
+        self.folder = self.game / "art"
+        self.index = self.folder / "imports.json"
+        self.lock = self.folder / "imports.lock.json"
+        self.tool = self.home / ("blender.exe" if os.name == "nt" else "blender")
+        self.tool.touch()
+        self.parser = ArgumentParser()
+        art.register(lambda name, text: self.parser)
+        self.enterContext(
+            patch.dict(os.environ, IFSCAPE_HOME=str(self.home), IFSCAPE_BLENDER=str(self.tool), TMPDIR=str(self.home))
+        )
+        write_json(self.game / "game.json", {})
+        self.names = ["一", "二"]
+        self.populate(self.names)
+        self.process = self.enterContext(patch.object(blender, "_run", side_effect=self.fake))
+
+    def populate(self, names):
+        write_json(self.index, {"imports": [name + ".json" for name in names]})
+        for name in names:
+            write_json(self.folder / (name + ".json"), {"source": name + ".fbx", "output": f"assets/{name}.glb"})
+            (self.folder / (name + ".fbx")).write_bytes(binary())
+
+    def fake(self, binary_path, folder, job):
+        def convert(item):
+            file = Path(item["source"])
+            self.assertTrue(file.is_relative_to(folder))
+            self.assertFalse(file.is_relative_to(self.game))
+            data = model(endpoint=1 if b"revision" in file.read_bytes() else -1)
+            Path(item["destination"]).write_bytes(data)
+            return {
+                "version": "test",
+                "fps": 30,
+                "fbx": {
+                    "actions": [{"source": "wave", "name": "wave", "duration": 0.5}],
+                    "textures": {},
+                    "rigs": [{"name": "rig", "roots": ["tip"]}],
+                    "roots": ["pin", "tip"],
+                },
+            }
+
+        return {"batch": [convert(it) for it in job["batch"]]} if "batch" in job else convert(job)
+
+    def call(self, *args, file=None):
+        return art.dispatch(self.parser.parse_args(["blender", str(file or self.index), *args]))
+
+    def fails(self, code, *args):
+        with self.assertRaises(Problem) as caught:
+            self.call(*args)
+        self.assertEqual(code, caught.exception.code)
+        return caught.exception.details
+
+    def snapshot(self, folder=None):
+        root = folder or self.game
+        return {f.relative_to(root): (sha256(f), f.stat().st_mtime_ns) for f in root.rglob("*") if f.is_file()}
+
+    def change(self, name):
+        original = self.folder / (name + ".fbx")
+        stamp = original.stat().st_mtime_ns
+        original.write_bytes(binary(marker="revision"))
+        os.utime(original, ns=(stamp, stamp))
+
+    def test_incremental_handoff_preserves_inputs_and_unchanged_outputs(self):
+        before = self.snapshot()
+        status = self.call("--status")
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(status["summary"]["missing"], 2)
+        first = self.call("--reimport", "--expect", status["inputSha256"])
+        self.assertEqual(first["summary"]["created"], 2)
+        self.assertEqual(self.process.call_count, 1)
+        self.assertNotIn(str(self.game), str(read_object(self.lock)))
+        unchanged = self.snapshot()
+        self.assertEqual("current", self.call("--reimport")["status"])
+        self.assertEqual(unchanged, self.snapshot())
+        preview = self.call("--status")
+        self.change("二")
+        self.fails("changed", "--reimport", "--expect", preview["inputSha256"])
+        delta = self.call("--reimport")
+        self.assertEqual(delta["summary"]["current"], 1)
+        self.assertEqual(delta["changes"][0]["changes"], ["source"])
+        self.assertEqual(self.process.call_count, 2)
+        name = Path("assets/一.glb")
+        self.assertEqual(self.snapshot()[name], unchanged[name])
+        clone = self.home / "异地 副本"
+        shutil.copytree(self.game, clone)
+        for file in clone.rglob("*.json"):
+            file.write_bytes(file.read_bytes().replace(b"\n", b"\r\n"))
+        alt = self.home / "另一台"
+        alt.mkdir()
+        binary_copy = alt / self.tool.name
+        shutil.copyfile(self.tool, binary_copy)
+        self.index = clone / "art/imports.json"
+        original = self.snapshot(clone)
+        os.environ["IFSCAPE_HOME"] = str(alt)
+        os.environ["IFSCAPE_BLENDER"] = ""
+        self.assertFalse(self.call("--status")["blenderReady"])
+        self.assertEqual(self.call("--reimport")["summary"]["current"], 2)
+        os.environ["IFSCAPE_BLENDER"] = str(binary_copy)
+        self.assertEqual("current", self.call("--reimport")["status"])
+        self.assertEqual(self.process.call_count, 2)
+        binary_copy.write_bytes(b"v2")
+        self.assertEqual(self.call("--status")["changes"][0]["changes"], ["blender"])
+        self.assertEqual(original, self.snapshot(clone))
+
+    def test_invalid_membership_conflicts_and_unknown_files_are_never_adopted(self):
+        self.fails("invalid_recipe")
+        self.fails("invalid_recipe", "--replace", "0" * 64)
+        second = self.folder / "二.json"
+        spec = read_object(second)
+        write_json(second, spec | {"output": "assets/一.glb"})
+        self.fails("invalid_recipe", "--reimport")
+        write_json(second, spec)
+        for entries in (["*.json"], ["../一.json"], ["一.json", "一.json"], ["imports.json"], []):
+            write_json(self.index, {"imports": entries})
+            self.fails("invalid_recipe", "--reimport")
+        self.populate(self.names)
+        user = self.game / "assets/一.glb"
+        user.parent.mkdir()
+        user.write_bytes(model())
+        self.assertEqual(self.call("--status")["summary"]["untracked"], 1)
+        self.fails("changed", "--reimport")
+        self.process.assert_not_called()
+        self.call("--replace", sha256(user), file=self.folder / "一.json")
+        self.assertEqual(self.call("--reimport")["summary"]["created"], 1)
+        user.write_bytes(model(endpoint=1))
+        locked = self.snapshot()
+        self.fails("changed", "--reimport")
+        self.assertEqual(self.snapshot(), locked)
+        self.lock.write_text("{}", encoding="utf-8")
+        self.fails("invalid_import_lock", "--reimport")
+        self.assertEqual(self.lock.read_bytes(), b"{}")
+
+    def test_group_failure_or_late_edit_never_installs_a_partial_batch(self):
+        def change(*args):
+            result = self.fake(*args)
+            self.change("一")
+            return result
+
+        self.process.side_effect = change
+        self.fails("changed", "--reimport")
+        self.assertFalse((self.game / "assets").exists())
+        self.assertFalse(self.lock.exists())
+        self.process.side_effect = self.fake
+        self.call("--reimport")
+        old = self.snapshot()
+        for key in self.names:
+            self.change(key)
+        write_json(self.folder / "二.json", {"source": "二.fbx", "output": "assets/二.glb", "budget": {"triangles": 0}})
+        self.fails("preflight_failed", "--reimport")
+        for file in (Path("assets/一.glb"), Path("assets/二.glb"), Path("art/imports.lock.json")):
+            self.assertEqual(old[file], self.snapshot()[file])
+
+    def test_individually_verified_files_can_join_the_shared_lock_without_reconversion(self):
+        for name in self.names:
+            self.call("--reimport", file=self.folder / (name + ".json"))
+        self.process.reset_mock()
+        self.assertEqual(self.call("--status")["status"], "stale")
+        self.assertEqual(self.call("--reimport")["status"], "updated")
+        self.assertTrue(self.lock.is_file())
+        self.assertEqual(self.call("--status")["status"], "current")
+        self.process.assert_not_called()
+
+    def test_linked_manifest_recipe_source_output_and_receipt_never_authorize_writes(self):
+        self.call("--reimport")
+        twin = self.home / "linked"
+        for file in (
+            self.index,
+            self.folder / "一.json",
+            self.folder / "一.fbx",
+            self.game / "assets/一.glb",
+            self.lock,
+        ):
+            with self.subTest(path=file.name):
+                try:
+                    os.link(file, twin)
+                except OSError as exc:
+                    self.skipTest(str(exc))
+                before = self.snapshot()
+                self.fails("linked_path", "--reimport")
+                self.assertEqual(before, self.snapshot())
+                twin.unlink()
+
+    def test_failed_lock_commit_restores_old_models_and_withdraws_new_ones(self):
+        self.call("--reimport")
+        before = self.snapshot()
+        self.populate([*self.names, "三"])
+        self.change("一")
+        with patch.object(fbx_batch.Plan, "save", side_effect=Problem("blocked", "Busy lock")):
+            self.fails("blocked", "--reimport")
+        self.assertFalse((self.game / "assets/三.glb").exists())
+        self.assertEqual(before[Path("assets/一.glb")][0], sha256(self.game / "assets/一.glb"))
+        self.assertEqual(before[Path("art/imports.lock.json")], self.snapshot()[Path("art/imports.lock.json")])
+        result = self.call("--reimport")
+        self.assertEqual(result["summary"]["created"], 1)
+        self.assertEqual(result["summary"]["updated"], 1)
+        write_json(self.index, {"imports": ["一.json"]})
+        self.assertEqual("stale", self.call("--status")["status"])
+        detached = self.call("--reimport")
+        self.assertEqual("updated", detached["status"])
+        self.assertEqual(detached["detached"], ["三.json", "二.json"])
+        self.assertTrue((self.game / "assets/三.glb").exists())
+        self.assertTrue((self.game / "assets/二.glb").exists())
+
+    def test_batches_are_bounded_and_errors_name_the_authoring_recipe(self):
+        self.populate([f"item{i:02d}" for i in range(17)])
+        self.assertEqual(self.call("--reimport")["blenderRuns"], 2)
+        self.assertEqual([len(row.args[2]["batch"]) for row in self.process.call_args_list], [16, 1])
+        self.change("item07")
+        self.process.side_effect = Problem("blender_failed", "Cannot import", index=0)
+        self.assertEqual(self.fails("blender_failed", "--reimport")["recipe"], "item07.json")
+
+    def test_rollback_cannot_overwrite_a_later_manual_edit(self):
+        self.call("--reimport")
+        user = self.game / "assets/一.glb"
+        previous = user.read_bytes()
+        self.change("一")
+
+        def edit():
+            user.write_bytes(b"newer manual work")
+            raise Problem("blocked", "A late conflict")
+
+        with patch.object(fbx_batch.Plan, "save", side_effect=edit):
+            details = self.fails("import_recovery", "--reimport")
+        self.assertEqual(user.read_bytes(), b"newer manual work")
+        original = Path(details["files"][0]["original"])
+        self.assertTrue(original.is_relative_to(self.home))
+        self.assertEqual(original.read_bytes(), previous)
+
+    def test_no_tool_does_not_hide_changed_inputs(self):
+        self.call("--reimport")
+        os.environ["IFSCAPE_BLENDER"] = ""
+        self.change("一")
+        before = self.snapshot()
+        self.assertEqual(self.call("--status")["summary"]["stale"], 1)
+        self.fails("missing_blender", "--reimport")
+        self.assertEqual(before, self.snapshot())

@@ -409,6 +409,8 @@ class Document:
             require(self.instances.owner(key) in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
             obj = member.local(rows, write=write) if member else rows[key]
             prefab = member.inherited if member else {}
+            if fields[2:] == ["parent"] and not (member and member.path):
+                return obj, name, obj.get(name, prefab.get(name, "")), self.scene
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
             if body_slot(fields):
@@ -562,6 +564,15 @@ class Document:
             if fields in (["partition"], ["joints3d"]) and value is None:
                 obj.pop(key, None)
                 continue
+            if fields[0] == "entities" and fields[2:] == ["parent"] and not value:
+                member = self.instances.members.get(fields[1])
+                # A prefab can specify a parent at its root. Explicitly
+                # mask that link when detaching, otherwise omit the key.
+                if member and member.inherited.get("parent"):
+                    obj[key] = ""
+                else:
+                    obj.pop(key, None)
+                continue
             if material_slot(fields):
                 self.material(rows, fields, obj, value)
                 continue
@@ -706,6 +717,8 @@ class Document:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
             fields = split(path)
+            if not recovery and fields[0] == "entities" and fields[2:] == ["parent"]:
+                raise Problem("read_only", "请通过 compose.reparent 挂接，保留当前世界姿态。", path=path)
             if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "instances"]:
                 raise Problem("read_only", "请通过重绘散布组替换实例资源。", path=path)
             if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "model"]:
@@ -906,6 +919,30 @@ class Document:
             "redo": len(self.redo),
         }
 
+    def original_world(self, saved, created, native_view):
+        # A prop can outlive a draft group it was created under. Keep the
+        # original anchor for inspector resets without reviving the parent
+        # in the editable hierarchy, even after undo across a save.
+        if not created:
+            return world_fields(saved, children_only=native_view)
+        rows = {**saved, **created}
+        missing = {r["parent"] for r in created.values() if r.get("parent") and r["parent"] not in rows}
+        helpers = set()
+        while missing:
+            key = missing.pop()
+            original = self.origins[self.instances.owner(key)]
+            for name, row in self.instances.expand([original]).items():
+                if name not in rows:
+                    rows[name] = {**DEFAULTS, **row}
+                    helpers.add(name)
+                    if row.get("parent") and row["parent"] not in rows:
+                        missing.add(row["parent"])
+                missing.discard(name)
+        world = world_fields(rows, children_only=native_view)
+        for key in helpers:
+            world.pop(key, None)
+        return world
+
     def packet(self, *, native_view=False, fields=None, prefix=""):
         if fields and not native_view and prefix not in fields:
             # Keep reads of one authored field independent of world size.
@@ -942,7 +979,7 @@ class Document:
             "prefabFiles": self.instances.hashes,
             "originalWorld": edit["world"]
             if pristine
-            else world_fields({**source["entities"], **created}, children_only=native_view),
+            else self.original_world(source["entities"], created, native_view),
             "hashes": self.hashes,
             "saved": self.saved_changes,
         }

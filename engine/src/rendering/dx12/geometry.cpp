@@ -28,6 +28,12 @@ unsigned RawBuffer::append(Device& d, const void* src, size_t size) {
 void RawBuffer::finish(Device& d) {
     d.barrier(data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead | D3D12_RESOURCE_STATE_INDEX_BUFFER);
 }
+void Section::bind(const RawBuffer& page, unsigned v, unsigned i, unsigned vertices) {
+    const auto address = page.data->GetGPUVirtualAddress() + i;
+    vertexCount = vertices;
+    geometry = uint4(page.view.id(), v, i, uint(count));
+    indexView = uint4(uint(address), uint(address >> 32), uint(count) * 4, uint(DXGI_FORMAT_R32_UINT));
+}
 Model::Model(Device& d, Assets& assets, Images& images, const std::string& path) {
 #ifdef IFSCAPE_DEV
     file = path;
@@ -48,11 +54,7 @@ Model::Model(Device& d, Assets& assets, Images& images, const std::string& path)
                     static_cast<MeshPart&>(part) = std::move(base);
                     const auto v = page.append(d, vertices.data(), vertices.size_bytes());
                     const auto i = page.append(d, indices.data(), indices.size_bytes());
-                    const auto address = page.data->GetGPUVirtualAddress() + i;
-                    part.vertexCount = uint(vertices.size());
-                    part.geometry = uint4(page.view.id(), v, i, uint(indices.size()));
-                    part.indexView = uint4(uint(address), uint(address >> 32), uint(indices.size_bytes()),
-                                           uint(DXGI_FORMAT_R32_UINT));
+                    part.bind(page, v, i, uint(vertices.size()));
                     auto& dst = part.material;
                     static_cast<Surface&>(dst) = std::move(material);
                     dst.base = images.map(material.base);
@@ -80,7 +82,9 @@ Scene::Scene(Device& d, Assets& a, Images& images) : d_(d), assets_(a), images_(
 const Model& Scene::model(const std::string& path) {
     if (auto it = models_.find(path); it != models_.end())
         return *it->second;
-    auto next = std::make_shared<Model>(d_, assets_, images_, path);
+    auto next = images_.claimModel(path);
+    if (!next)
+        next = std::make_shared<Model>(d_, assets_, images_, path);
     geometryBytes_ += next->bytes();
     return *models_.emplace(path, std::move(next)).first->second;
 }
@@ -101,6 +105,8 @@ void Scene::preload(const std::string& path) {
         panorama(path);
     else if (ext == ".look")
         look(path);
+    else if (ext == ".irradiance")
+        field(path);
     else if (ext == ".instances")
         instances(path);
 }
@@ -108,6 +114,8 @@ void Scene::prepare(const World& world) {
     environmentMaps(world);
     if (!world.environment.look.empty())
         look(world.environment.look);
+    if (!world.environment.diffuseGI && !world.environment.irradiance.empty())
+        field(world.environment.irradiance);
     for (const auto& [id, e] : world.entities()) {
         if (e.light && !e.light->cookie.empty())
             images_.get(e.light->cookie);
@@ -127,12 +135,19 @@ void Scene::prepare(const World& world) {
                     images_.get(*path, true);
     }
 }
-void Scene::trim(const Assets::Names& keep) {
+std::vector<GpuAddress> Scene::trim(const Assets::Names& keep) {
+    std::vector<GpuAddress> dropped;
 #ifdef IFSCAPE_DEV
     surfaces.clear();
     alpha_.clear();
 #endif
     probes.clear();
+    std::erase_if(fields_, [&](auto& row) {
+        if (keep.contains(row.first))
+            return false;
+        d_.retire(row.second);
+        return true;
+    });
     std::erase_if(looks_, [&](auto& row) {
         if (keep.contains(row.first))
             return false;
@@ -151,7 +166,8 @@ void Scene::trim(const Assets::Names& keep) {
         if (!row.first.starts_with("assets/") || keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->bytes();
-        ++residency;
+        for (auto& part : row.second->sections)
+            dropped.push_back((uint64_t(part.indexView.y) << 32) | part.indexView.x);
         d_.retire(row.second);
         return true;
     });
@@ -159,9 +175,9 @@ void Scene::trim(const Assets::Names& keep) {
         if (keep.contains(row.first))
             return false;
         geometryBytes_ -= row.second->buffer.capacity;
-        ++residency;
         d_.retire(row.second);
         return true;
     });
+    return dropped;
 }
 } // namespace ifscape::render::dx12

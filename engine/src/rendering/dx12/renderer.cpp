@@ -64,7 +64,8 @@ class Renderer final : public FrameRenderer {
             const auto ext = assetExtension(name);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                 images_.get(name);
-            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look")
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look" ||
+                     ext == ".irradiance")
                 stage().scene.preload(name);
         }
         if (needsStage(c))
@@ -82,9 +83,15 @@ class Renderer final : public FrameRenderer {
     }
     void trim(const Assets::Names& keep) override {
         if (stage_)
-            stage_->scene.trim(keep);
+            stage_->trim(keep);
         images_.trim(keep);
     }
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { images_.prefetch(hints, limit); }
+#ifndef IFSCAPE_RELEASE
+    Bytes probe(const Context& c, const Json& settings, Json& report) override {
+        return stage().probe(c, settings, report);
+    }
+#endif
     void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
         if (w < 1 || h < 1)
             return;
@@ -108,6 +115,8 @@ class Renderer final : public FrameRenderer {
         calls_ += overlay_.draw(c, color);
         d_.barrier(target_->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d_.mark("canvas");
+        if (continuous && images_.pump())
+            d_.mark("streamUpload");
         frame.finish(finish);
         uploaded_ = d_.lastUpload();
         d_.latest = target_.get();

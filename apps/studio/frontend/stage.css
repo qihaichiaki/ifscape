@@ -201,6 +201,23 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
   background:linear-gradient(90deg,#89bfff,#ecf1ff,#ffc076)}
 .lighting-row[data-key=tint]>span:after{background:linear-gradient(90deg,#73db9e,#f3f4f6,#ee83db)}
 .lighting-lamp{color:var(--gold);margin:13px 0 8px;font-size:13px;font-weight:600}
+.body-link [data-action=fillLight].stage-link,[data-action=fillLight].stage-link{color:var(--gold)}
+#lightFrame.beam-active{cursor:crosshair}
+#lightFrame.beam-active:active{cursor:move}
+#lightFrame.beam-active #lightWipe input{top:calc(85% - 19px)}
+.beam-edit{border:1px solid var(--hair);padding:9px;border-radius:5px;background:#171b21}
+.beam-buttons,.beam-arm,.beam-offset{display:flex;align-items:center;gap:7px}
+.beam-offset{margin-top:6px;color:var(--muted)}
+.beam-offset input{width:88px;margin-left:auto}
+.beam-buttons select,.beam-arm label{flex:1;min-width:0}
+.beam-buttons button{background:var(--panel2)}
+.beam-buttons button.on{background:#264240;color:var(--mint)}
+.beam-arm label,#aimHelp{color:var(--muted);font-size:11px}
+.beam-arm input{width:100%;font:12px var(--mono);color:var(--fg);margin-top:3px}
+#aimReach,#aimHelp,.beam-arm{margin-top:7px}
+#aimReach{color:var(--gold);overflow-wrap:anywhere}
+#aimReach.error{color:#ffab90}
+.lighting-tabs:has([data-light-tab=light]:only-child){display:none}
 .lighting-row{display:grid;grid-template-columns:70px 1fr 72px 19px;gap:6px;align-items:center;min-height:32px}
 .lighting-desk input[type=number]:invalid{border-color:#fd9278}
 .lighting-row span{color:#b9c4d2}

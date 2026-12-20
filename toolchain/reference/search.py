@@ -11,10 +11,17 @@ from . import catalog
 # The actual signatures, arguments, limits, examples and locations live in
 # the bound sources. Guide checks fail on stale identifiers below.
 TOPICS = {
-    "角色导入 导入角色 导入模型 模型导入 blender gltf glb": (
+    "角色导入 导入角色 导入模型 模型导入 重导入 再导入 批量导入 批量重导 blender gltf glb fbx": (
         "cli:asset blender",
         "cli:asset preflight",
         "cli:asset model",
+        "doc:blender",
+    ),
+    "动作库 纯动作 重定向 骨架匹配 motiononly retarget": (
+        "cli:asset retarget-plan",
+        "cli:asset retarget",
+        "cli:asset blender",
+        "doc:retarget",
         "doc:blender",
     ),
     "脚底 脚步 落脚 落足 锁脚 台阶 脚贴合 贴地 footing footik foot": (
@@ -33,7 +40,7 @@ TOPICS = {
         "lua:cells3D",
     ),
     "材质 贴图 纹理 material texture": ("scene:mesh.materials", "lua:material3D", "doc:materials"),
-    "渲染器 direct3d dx12 d3d12 gl33 gl43": ("scene:player", "cli:run", "doc:build", "cli:inspect"),
+    "渲染器 direct3d dx12 d3d12 gl43": ("scene:player", "cli:run", "doc:build", "cli:inspect"),
     "dxc 着色器编译": ("cli:hub doctor", "doc:build"),
     "压缩 纹理烘焙 bc7": ("scene:player", "doc:build"),
     "帧诊断 帧分析 性能 掉帧 卡顿 profile profiler benchmark --profile": (

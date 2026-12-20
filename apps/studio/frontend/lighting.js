@@ -1,4 +1,4 @@
-import {$,$$,esc,icon,num,ptr,fileUrl} from './ui.js';
+import {$,$$,esc,icon,num,ptr,fileUrl,uid} from './ui.js';
 import {sub,unit,deg,rad,round,lens,pose,len} from './geometry.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {Guides} from './guides.js';
@@ -6,6 +6,8 @@ import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
 import {Irradiance,fieldRows,validateField} from './irradiance.js';
 import {Reflections,validateReflections} from './reflections.js';
+import {fillLight} from './light-aim.js';
+import {LightRig} from './light-rig.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -85,11 +87,18 @@ export class Lighting extends Trial{
   beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map,look,irradiance}={}){
+  constructor(app,{tab,map,look,irradiance,newLamp=false}={}){
     super(app);
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
     this.original={environment,ocean,light:entity?.light,probe:entity?.probe};
+    if(newLamp){
+      this.newLamp=true;
+      this.title='新增补光';
+      this.id=uid();
+      this.writeCamera=false;
+      this.original={environment,light:fillLight(this.s)};
+    }
     this.values=structuredClone(this.original);
     if(map)this.values.environment.ibl=map;
     if(look)this.values.environment.look=look;
@@ -101,12 +110,14 @@ export class Lighting extends Trial{
     this.sun=this.startSun=angles(environment.direction);
     this.tabs=lightingTabs.filter(([, ,key])=>this.original[key]);
     this.tabs.unshift(['lens','镜头','camera3d',[]]);
+    if(newLamp)this.tabs=this.tabs.filter(([id])=>id==='light');
     this.tab=this.tabs.some(t=>t[0]===tab)?tab:this.original.light?'light':this.original.probe?'probe':'sun';
   }
   reset(){
     this.values=structuredClone(this.original);
     this.sun=this.startSun;
     if(this.field)this.field.saved=null;
+    this.rig?.reset();
     this.optics.reset();
   }
   bindFields(){
@@ -114,18 +125,21 @@ export class Lighting extends Trial{
     if(this.writeCamera){
       this.grade=new Grading(this);
       this.field=new Irradiance(this);
+    }else this.environmentTab='panorama';
+    if(this.writeCamera||this.newLamp){
       const split=$('#lightSplit');
       split.insertAdjacentHTML('afterend',`<button id="lightPair" title="下载左右两幅原尺寸画面，不含辅助线"
         aria-label="下载对比 PNG">${icon('image',14)} PNG</button>`);
       this.pair=$('#lightPair');
       this.pair.onclick=()=>this.exportPair();
-    }else this.environmentTab='panorama';
+    }
     this.reflections=new Reflections(this);
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
     this.after.after(canvas);
     this.guides=new Guides(this.player.observer,canvas);
+    if(this.original.light&&(this.writeCamera||this.newLamp))this.rig=new LightRig(this);
     this.budget=$('.lighting-budget',this.desk);
     for(const button of $$('[data-light-tab]'))button.onclick=()=>this.fields(button.dataset.lightTab);
     this.panel.oninput=e=>this.input(e.target);
@@ -182,6 +196,7 @@ export class Lighting extends Trial{
     if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0};
     super.setCamera(this.optics.project(view,source),source,active);
     this.optics.refresh(active);
+    this.rig?.cameraChanged();
   }
   fields(tab){
     this.tab=tab;
@@ -201,6 +216,7 @@ export class Lighting extends Trial{
       this.grade?.mount();
       this.mirror.mount(false);
       this.panel.innerHTML='<section></section>';
+      this.rig?.mount();
       this.optics.mount($('section',this.panel));
       this.panel.scrollTop=0;
       this.schedule();
@@ -216,11 +232,13 @@ export class Lighting extends Trial{
     }
     if(tab==='light'||tab==='probe'){
       const object=this.live.entities[this.id];
-      html=`<div class="lighting-lamp">${icon(tab==='light'?'sun':'probe')}<span class="clip">${esc(this.id)}</span>
+      html=`<div class="lighting-lamp">${icon(tab==='light'?'sun':'probe')}<span class="clip">${this.newLamp?'新灯 · 应用后创建':esc(this.id)}</span>
         <button id="volumeToggle" class="push ${this.volumeOn?'on':''}" aria-pressed="${!!this.volumeOn}"
           title="显示或隐藏此处试调的范围与过渡带">${icon('cube',13)}范围</button></div>`;
-      if(!object?.[tab])html+='<p class="hint">当前时刻没有该组件，请停止播放回到开局。</p>';
+      if(this.newLamp)html+=this.rig.markup();
+      else if(!object?.[tab])html+='<p class="hint">当前时刻没有该组件，请停止播放回到开局。</p>';
       else if(this.hidden.includes(this.id)||!object.visible)html+='<p class="hint">该对象在当前视图中已隐藏。</p>';
+      else if(tab==='light'&&this.rig)html+=this.rig.markup();
       if(tab==='light')html+='<p class="hint"><span id="lampAdvice"></span>'+
         '<button id="spotPreset">转为聚光灯</button><button id="pointPreset">转为点光源</button></p>';
       else html+='<p class="hint">盒投影适合室内。实体原点是采集中心，尺寸随实体缩放。</p>';
@@ -267,6 +285,7 @@ export class Lighting extends Trial{
     this.field?.mount();
     this.reflections.mount();
     this.mirror.mount(panorama&&this.editPlane!==false);
+    this.rig?.mount();
     this.panel.scrollTop=0;
     this.refresh();
   }
@@ -312,6 +331,7 @@ export class Lighting extends Trial{
     this.grade?.refresh();
     this.field?.refresh();
     this.reflections.refresh();
+    this.rig?.refresh();
     if(spot){
       const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
       spot.hidden=!omni;point.hidden=omni;point.disabled=cookie;
@@ -373,10 +393,10 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  referenceRequest(plan){return this.rig?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.grade.isolating||this.field.isolating||this.reflections.isolating){
+      if(this.rig?.isolating||this.grade.isolating||this.field.isolating||this.reflections.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -429,8 +449,10 @@ export class Lighting extends Trial{
         c?.method==='axes'&&`光照分区占用 ${c.bytes} 字节`,compute&&'同一盏灯可能在多个分区超限。'].filter(Boolean).join('\n');
     }
     const show=this.volumeOn&&['light','probe'].includes(this.tab)&&this.live.entities[this.id]?.[this.tab];
-    this.guides.canvas.hidden=!show;
-    if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
+    if(!this.again&&!this.rig?.overlay(request)){
+      this.guides.canvas.hidden=!show;
+      if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
+    }
     this.field?.render(stats);
     if(!this.again||this.playClock)this.reflections.render(stats);
     return result;
@@ -458,7 +480,7 @@ export class Lighting extends Trial{
     if(env.fogEnd<=env.fogStart)throw Error('雾尽距离需大于起雾距离。');
     if(!Number.isInteger(env.shadowCascades))throw Error('阴影级数需为 1、2 或 3。');
     for(const [category,values] of Object.entries(this.values)){
-      if(!values)continue;
+      if(!values||this.newLamp&&category==='light')continue;
       const diff=Object.fromEntries(Object.entries(values).filter(([k,v])=>!same(this.original[category][k],v)));
       if(!Object.keys(diff).length)continue;
       const local=category==='light'||category==='probe';
@@ -469,6 +491,9 @@ export class Lighting extends Trial{
       const prefix=(local?'/entities/'+ptr(this.id):'')+'/'+category+'/';
       for(const [key,value] of Object.entries(diff))changes.push({path:prefix+key,value});
     }
+    this.rig?.plan(request,changes);
+    if(this.rig?.pending)changes.length=0;
+    if(this.newLamp)return {request,changes,hint:changes.length?'只新建一盏灯，目标和取景不写入场景。':'单击模型表面选择受光点。'};
     if(this.write.checked){
       for(const [key,initial] of Object.entries(this.sourceCamera)){
         if(!Object.hasOwn(this.camera,key))continue;
@@ -479,5 +504,9 @@ export class Lighting extends Trial{
     const hint=this.write.checked?'将更新完整开局镜头（含机位），运行时脚本仍可接管。':
       '仅预览取景。应用后从开局重新运行，可整体撤销。';
     return {changes,request,hint};
+  }
+  submit(changes,fail){
+    if(this.newLamp)return this.app.op('compose',{add:changes,label:this.title},this.s.revision,fail);
+    return super.submit(changes,fail);
   }
 }

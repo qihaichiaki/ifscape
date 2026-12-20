@@ -15,6 +15,21 @@ FORMATS = (".ibl", ".look", ".irradiance")
 def describe():
     return {
         "only": ["lights", "looks", "irradiance"],
+        "positionLight": {
+            "op": "aimLight",
+            "args": {
+                "point": [640, 360],
+                "view": "scene",
+                "orbit": {"azimuth": -32, "elevation": 28, "distance": 2.5},
+                "light": {"cone": 18, "intensity": 10},
+                "image": True,
+            },
+            "target": "One of point (visible model pixel), target (object id), at (world [x,y,z]).",
+            "source": "Omit id for a new spot. Supply id to adjust an existing light. A point light needs cone>0 to aim.",
+            "pose": "Keep existing position, set world position, use fromPoint (pixel, offset toward camera defaults to 0.08 m), or orbit around target. Degrees from lens, right positive.",
+            "apply": "Submit result.add to compose or result.changes to edit at the same revision if nonempty.",
+            "coverage": "Metres across the beam normal plane, clipped to range. Does not account for occlusion.",
+        },
         "reflections": {
             "trial": {
                 "op": "sequence.sample",

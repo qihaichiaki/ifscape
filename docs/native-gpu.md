@@ -1,6 +1,6 @@
 # Windows 高性能绘制实验
 
-Direct3D 12 当前供单独选用。用同一份工程、同一条输入回放检查画面和耗时。设备需支持 D3D12 特性级别 12_0、资源绑定层级 3 和 Shader Model 6.6。构建时会[用 Windows SDK 的 DXC 编译着色器](build.md)，玩家端无需安装开发工具。
+Windows 的 `auto` 会优先在具备 DXR 1.1 的独立显卡上使用 Direct3D 12。用同一份工程、同一条输入回放检查画面和耗时。设备需支持 D3D12 特性级别 12_0、资源绑定层级 3 和 Shader Model 6.6。构建时会[用 Windows SDK 的 DXC 编译着色器](build.md)，玩家端无需安装开发工具。
 
 ```powershell
 $p = "templates/locomotion"
@@ -10,7 +10,11 @@ python ifscape.py benchmark $p --renderer d3d12 --profile --warmup 36 --frames 1
 python ifscape.py run $p --renderer d3d12
 ```
 
-固定交付路径可在 `game.json` 的 `player` 中设置 `"windowsRenderer": "d3d12"`。显式选择后设备不足会报错。`auto` 仍走 OpenGL。Web 独立选择 WebGL 2。
+固定交付路径可在 `game.json` 的 `player` 中设置 `"windowsRenderer": "d3d12"`。显式选择后设备不足会报错。也可显式选择 `gl43`。Web 独立选择 WebGL 2。
+
+自动模式按 [DXGI 高性能顺序](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_6/nf-dxgi1_6-idxgifactory6-enumadapterbygpupreference)检查硬件适配器，优先选择满足上述要求且支持内联光追、使用独立显存架构的显卡。若没有合适的设备，使用 OpenGL 4.3。在某些核显上，光追功能齐全但每帧成本很高。显存架构是保守的初选条件，交付前还需在目标设备上实测。设备选定后的绘制错误会直接报告。
+
+测试版和开发版可在单次进程环境中设 `IFSCAPE_D3D12_ADAPTER=1` 限制 D3D12 枚举到第二块适配器，加 `--renderer d3d12` 测试该卡。正式版忽略此变量。索引取决于驱动和系统，勿写入工程。变量不影响 OpenGL 驱动选择显卡。实绘报告中的 `device` 记录请求与实选路径，D3D12 另有 `adapterIndex`、`unifiedMemory`、`rayQuery` 和 `dedicatedMiB`。
 
 ## 看懂运行数据
 
@@ -36,6 +40,14 @@ python ifscape.py run $p --renderer d3d12
 
 `stage.dxr` 中的 `instances` 为光追实例数，`staticBuilds` 是本帧新建静态网格数，`deformedVertices` 是本帧重新构建的变形顶点数，`tlasReused` 代表整棵实例层次结构复用，`bytes` 含构建时工作区。用 `python -m tests d3d12` 在符合要求的 Windows 设备上核对相机背后的投影。
 
+[分区](partition.md)卸载模型时，只回收该模型的底层加速结构。相邻空闲区间合并后可供下一批几何复用，空页在 GPU 完成后释放。用 `totalBuilds`、`released` 对照累计创建与回收数，用 `staticBytes`、`staticCapacity` 对照使用量与占用页总容量。可运行 `python -B tests/regression/model_stream.py --work <临时工程目录> --reports <报告目录>` 观察穿越两个分区时常驻背景的复用与回程画面。
+
+## 动态漫反射
+
+[在房间里布置光场](lighting.md#让反弹光跟着灯和门移动)后，D3D12 从世界空间发射射线，读取真实材质和灯光，更新距离矩、九项球谐光照和前一轮的反弹贡献。单独烘焙时用更多方向和固定的归约次序。连续帧采用分层的八面体方向采样，按颜色通道估计变化速度。光照剧变时减弱时序平均，连续同向变化时加快响应。反馈采样采用更严格的遮挡判断，减少串色在相邻区域内逐轮扩散。
+
+取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。当前实现没有自动重定位或级联网格，布点仍需避开实体内部。
+
 ## 间接光遮蔽
 
 同时设置 `horizonOcclusion: true` 和正数 `ambientOcclusion` 可以增强墙角、手指和道具接触面的立体感。`occlusionRadius` 以米为单位，建议从角色鞋长到两倍鞋长起调。D3D12 使用 DXR 1.1 的短射线，屏幕外的投影物也能遮蔽间接光。直射光、发光分量、无光照材质、半透明接收面和 UI 保持原值。
@@ -50,7 +62,11 @@ python ifscape.py run $p --renderer d3d12
 
 ## 运动和重放
 
-使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧和分辨率变化自动清空历史。半透明物件与界面在重建后合成。当前为单次光栅采样，`samples` 不控制 D3D12 的多重采样。
+使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧、覆盖采样数和分辨率变化会清空历史。
+
+`environment.samples` 支持 1、2、4，单帧和时序模式均有效。细栏杆、缆绳、镂空边缘和逐渐显形的模型可试 4 倍。按照[多重采样光栅规则](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-rules)，有覆盖的三角形可在内部取材质样本。每个像素平均 HDR 辐亮度，用最近覆盖面的运动和深度重投影。海面参与重建，半透明网格复用多样本深度，在历史之外合成。环境遮蔽、反射引导、焦距测试、粒子和界面保持单次采样。几层相交的玻璃仍受模型排序限制。
+
+查看 `stage.samples` 和 `stage.sampleBytes`。每个额外多采样目标按每像素 12 字节乘采样数估计，启用时序时为 20 字节乘采样数。以 1600×900 为例，4 倍覆盖加时序比单采样时序多约 110 MiB。在帧分析中分辨 `sampleDepth`、`opaque`、`coverage`、`temporal` 和 `transparent`。设备不支持请求的覆盖率会报错。
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 
@@ -102,4 +118,4 @@ python ifscape.py run $p --renderer d3d12
 
 ## 当前边界
 
-已接入静态和蒙皮模型、形态目标、地形、水面、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、动态反射、特效、镜头、调色、2D 画面、界面和 Studio 拾取。依赖烘焙间接光的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。
+已接入静态和蒙皮模型、形态目标、地形、水面、点光和带纹理的聚光灯、局部和全局环境贴图、烘焙漫反射光场、体积光、动态反射、特效、镜头、调色、2D 画面、界面和 Studio 拾取。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

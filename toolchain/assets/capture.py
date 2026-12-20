@@ -57,8 +57,8 @@ def plan(args, project):
     source = None if not args.script else Path("-") if args.script == "-" else project.script(args.script)
     script = compose(project, args, source)
     request = {"size": size if grid else size * 2, "exclude": args.exclude}
+    script.setdefault("windowsRenderer", project.game.get("player", {}).get("windowsRenderer", "auto"))
     if grid:
-        script["windowsRenderer"] = "gl43"
         request.update(grid=grid, spacing=args.spacing, bounces=args.bounces or 1, exposure=args.exposure)
     if args.anchor is not None:
         request["anchor"] = args.anchor
@@ -114,6 +114,8 @@ def measure(args, project, binary, prepared):
         report = _native(binary/(project.id+".exe"), script, temp, True, args.timeout)
         if not report.get("ok"):
             raise Problem("probe_failed", "The scene or replay failed.", errors=report.get("errors"))
+        if script.get("windowsRenderer") == "d3d12" and report.get("probe", {}).get("renderer") != "d3d12":
+            raise Problem("renderer_mismatch", "The player did not produce a D3D12 lighting capture. Rebuild it.")
         if "grid" in request:
             return _field(project, temp, request, report.get("probe", {}), out, preview)
         file = temp / "ifscape-probe.rgba16f"

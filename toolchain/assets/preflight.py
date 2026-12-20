@@ -24,8 +24,10 @@ def register(actions):
 
 
 def recipe(file: Path) -> dict:
-    spec = read_object(guard(file))
+    return requirements(file, read_object(guard(file)))
 
+
+def requirements(file: Path, spec: dict) -> dict:
     def valid(condition, path, message):
         if not condition:
             raise Problem("invalid_recipe", message, file=str(file), path=path)
@@ -38,12 +40,60 @@ def recipe(file: Path) -> dict:
     def name(key):
         return isinstance(key, str) and key.strip() and "\0" not in key
 
-    fields(spec, "", {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget"})
-    for key in ("source", "output", "collection"):
+    fields(
+        spec,
+        "",
+        {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget", "fbx", "copyright"},
+    )
+    for key in ("source", "output", "collection", "copyright"):
         if key in spec:
             valid(name(spec[key]), "/" + key, "Expected a non-empty name")
     mode = spec.get("animations", "actions")
     valid(mode in ("actions", "tracks", "none"), "/animations", "Choose actions, tracks or none")
+    is_fbx = spec.get("source", "").lower().endswith(".fbx")
+    if "fbx" in spec or is_fbx:
+        valid(is_fbx, "/source", "FBX options require a .fbx source")
+        valid("collection" not in spec, "/collection", "FBX imports the complete file. Omit collection.")
+        valid(mode != "tracks", "/animations", "Choose actions or none for FBX")
+        options = spec.get("fbx", {})
+        fields(options, "/fbx", {"scale", "up", "forward", "textures", "rename", "motionOnly"})
+        motion = options.get("motionOnly", False)
+        valid(type(motion) is bool, "/fbx/motionOnly", "Expected a boolean")
+        if motion:
+            valid(mode == "actions", "/animations", "A motion library requires actions")
+            valid(
+                not options.get("textures") and not spec.get("materials"),
+                "/fbx/motionOnly",
+                "Motion-only FBX files contain no materials or textures",
+            )
+        scale = options.get("scale", 1)
+        valid(
+            type(scale) in (int, float) and 0.001 <= scale <= 1000,
+            "/fbx/scale",
+            "Choose a scale multiplier between 0.001 and 1000",
+        )
+        axes = ("X", "Y", "Z", "-X", "-Y", "-Z")
+        if "up" in options or "forward" in options:
+            valid(
+                options.get("up") in axes
+                and options.get("forward") in axes
+                and options["up"][-1] != options["forward"][-1],
+                "/fbx",
+                "Supply both up and forward on different axes, e.g. Y and -Z",
+            )
+        for field in ("textures", "rename"):
+            pairs = options.get(field, {})
+            valid(
+                isinstance(pairs, dict) and all(name(k) and name(v) for k, v in pairs.items()),
+                "/fbx/" + field,
+                "Expected a map of non-empty names",
+            )
+        valid(not options.get("rename") or mode != "none", "/fbx/rename", "Static imports cannot rename actions")
+        valid(
+            len({k.casefold() for k in options.get("textures", {})}) == len(options.get("textures", {})),
+            "/fbx/textures",
+            "FBX texture names must be unique, ignoring case",
+        )
     for key in ("sockets", "materials"):
         names = spec.get(key, [])
         valid(isinstance(names, list) and all(map(name, names)) and len(names) == len(set(names)),
@@ -64,6 +114,18 @@ def recipe(file: Path) -> dict:
               path + "/duration", "Duration is a non-negative number in seconds")
         valid(type(rule.get("loop", False)) is bool, path + "/loop", "Expected a boolean")
     return spec
+
+
+def notices(*values):
+    """Keep whole, original notices. A second bake must not append the same block twice."""
+    text = ""
+    for block in values:
+        if block is None:
+            continue
+        require(isinstance(block, str) and "\0" not in block, "/asset/copyright", "Expected glTF copyright text")
+        if block and f"\n{block}\n" not in f"\n{text}\n":
+            text = text + "\n" + block if text else block
+    return text
 
 
 class Audit:
@@ -406,6 +468,11 @@ class Audit:
         return clips
 
     def run(self, report):
+        copyright = notices(self.doc["asset"].get("copyright"))
+        if copyright:
+            report["copyright"] = copyright
+        if notices(copyright, self.spec.get("copyright")) != copyright:
+            self.issue("/asset/copyright", "Missing the copyright notice in the recipe")
         required = self.doc.get("extensionsRequired", [])
         used = self.doc.get("extensionsUsed", [])
         for group in (required, used):
@@ -418,7 +485,22 @@ class Audit:
         if self.morphs:
             report["morphs"] = list(self.morphs.values())
         report["skinJoints"] = self.rig()
-        report.update(self.geometry(active))
+        if self.spec.get("fbx", {}).get("motionOnly"):
+            require(
+                not self.meshes and not self.materials and not report["images"],
+                "/meshes",
+                "Export a pure skeleton and takes for a motion library",
+            )
+            require(report["skinJoints"] and all(report["skinJoints"]), "/skins", "Expected a skeleton")
+            require(report["animations"], "/animations", "Expected at least one skeletal animation")
+            require(
+                all(i in active for skin in self.skins for i in skin["joints"]),
+                "/skins",
+                "Motion library joints must belong to the active scene",
+            )
+            report.update(triangles=0, draws=0, assetKind="motionLibrary")
+        else:
+            report.update(self.geometry(active))
         report["materialSlots"] = self.shading()
         report["clips"] = self.clips()
         report["nodes"] = len(self.nodes)
@@ -446,7 +528,7 @@ def inspect(file: Path, spec=None):
             "Export one self-contained binary GLB")
     for i, item in enumerate(objects(doc, "images")):
         require("uri" not in item, f"/images/{i}", "Embed images in the binary chunk")
-    report = describe(file)  # Shared bounds, dependencies, extras and renderer limits.
+    report = describe(file, motion_only=(spec or {}).get("fbx", {}).get("motionOnly", False))
     with file.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         return Audit(doc, Streams(doc, data), spec or {}).run(report)
 

@@ -36,6 +36,9 @@ class GuideTests(unittest.TestCase):
     def test_find_evidence_for_common_authoring_questions(self):
         cases = {
             "导入角色": "cli:asset blender",
+            "FBX 重导入": "cli:asset blender",
+            "批量导入": "cli:asset blender",
+            "骨架匹配": "cli:asset retarget-plan",
             "角色 落脚": "lua:footing3D",
             "分区": "cli:asset partition",
             "材质": "lua:material3D",

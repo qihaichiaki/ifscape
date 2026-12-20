@@ -1,6 +1,127 @@
-# 从 Blender 导出能直接接入的角色
+# 从 FBX 或 Blender 导入角色与场景模型
 
-把可编辑的 `.blend` 和一份小配方放在游戏的 `art/` 下。配方写明导出哪个集合、游戏会调用哪些挂点、动作和材质，以及预算。工具先在临时目录里生成 GLB，检查通过才装到 `assets/`。只想快速看模型摘要时可继续用 `asset model`。
+把源文件和一份 JSON 配方放在游戏的 `art/` 下。若境在临时目录生成自包含 GLB，检查挂点、动作、材质和预算，再写入 `assets/`。玩家只需要导出的 GLB。检查现成 GLB 可直接用 `asset preflight`。
+
+## 导入 FBX 与增量重导
+
+使用 [Blender 5 的原生 FBX 导入器](https://developer.blender.org/docs/release_notes/5.0/pipeline_io/)，已实测 Blender 5.3.1。在工作包根目录运行以下 PowerShell。使用源码时将 `.\Ifscape.Cli.exe` 换为 `python ifscape.py`。
+
+先把模型放在 `MyGame/art/actor/`，在同目录保存 `import.json`。首次检查只需 `source` 和 `output`。把示例文件名改成实际名称。
+
+```json
+{
+  "source": "厘米.fbx",
+  "output": "assets/models/walker.glb"
+}
+```
+
+```powershell
+.\Ifscape.Cli.exe asset blender "..\MyGame\art\actor\import.json" --status --json
+```
+
+`--status` 不启动 Blender，也不写工程。`fbx` 给出版本、每个源单位对应的米数、坐标轴、关节数、动作原名和贴图。外置图片缺少映射时，错误 `fbx_textures` 的 `missing` 列出所需文件名，`unused` 列出多余项，`error.fbx` 保留预览。按结果补齐配方。下面的例子用骨架名为 `Armature` 的角色演示。
+
+```json
+{
+  "source": "厘米.fbx",
+  "output": "assets/models/walker.glb",
+  "fbx": {
+    "textures": {"砖 色.png": "贴图.png"},
+    "rename": {"Armature|Walk": "行走"}
+  },
+  "sockets": ["root", "ball_l", "ball_r"],
+  "clips": {"Turn90_L": {"duration": 2}, "行走": {"duration": 1.333333}},
+  "budget": {"joints": 65}
+}
+```
+
+给当前终端指定可信 Blender 的绝对路径，也可每次传 `--blender`。命令不会从工程目录或 `PATH` 猜测可执行文件。以下两步将发布限定在刚检查过的配方、素材、导入器和 Blender 版本上。
+
+```powershell
+$env:IFSCAPE_BLENDER = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+$check = .\Ifscape.Cli.exe asset blender "..\MyGame\art\actor\import.json" --status --json | ConvertFrom-Json
+if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Blender 路径' }
+.\Ifscape.Cli.exe asset blender "..\MyGame\art\actor\import.json" --reimport --expect $check.inputSha256 --json
+```
+
+首次可直接创建，后续 `--reimport` 对比实际文件内容。仅改外置图片也会重导，`changes` 和 `changedTextures` 可定位变更。无变化时复查已有 GLB，跳过 Blender。单独使用 `--status` 时若未指定 Blender，`blenderReady` 为 `false`，可先检查 FBX，待指定工具再取 `inputSha256`。
+
+| `status` | 下一步 |
+|---|---|
+| `missing` | 目标尚不存在，可以直接创建。 |
+| `current` | 本地记录与 GLB、输入都吻合。 |
+| `stale` | 目标仍由当前配方管理，输入有变化。可用 `--reimport`。 |
+| `modified` 或 `untracked` | 目标被改过，或没有匹配的本地记录。核对并备份后改用新路径，或将目标的 `sha256` 作为 `--replace` 参数。 |
+
+导入记录放在本机缓存的 `imports/`，按配方和输出绝对路径区分。换机器、移动工程或清空缓存后，已有 GLB 仍可用。重新接管前先核对目标。`--expect` 检查输入，`--replace` 单独保护已有输出。源文件、图片、工具或目标在导出期间变化会中止写入。
+
+### 单位、轴、动作和贴图
+
+- 默认读取文件元数据，导出 Y 向上的米制 GLB。`fbx.scale` 是额外倍率（0.001 至 1000）。仅在源轴标记有误时同时指定 `fbx.up` 和 `fbx.forward`，如 `"Z"` 与 `"-Y"`。轴名可用带负号的 X、Y、Z，须互相垂直。报告保留原轴 `axes` 和实际导入轴 `importAxes`。
+- `fbx.textures` 的键是 FBX 记录的图片文件名，值是相对配方目录的 PNG 或 JPEG。内嵌图无需配置。若不同目录里有同名图片，请先在制作端消除歧义。不要填写磁盘绝对路径或 `..`。
+- FBX 整文件导入，省略 `collection`。默认导入全部动作，把 `Armature|Walk` 这类确实带有场景对象名前缀的动作还原为 `Walk`。`fbx.rename` 的键使用预览中的完整原名。重名、动作遗漏和过大的时长变化会阻止发布。`animations: "none"` 只导入静态内容。
+- 为保留根运动，若境保留逐帧采样，避免 Blender 将近似常量曲线简化为阶跃关键帧。文件可能变大，可用 `budget.bytes` 约束。检查 `blender.fbx.actions`、`rigs`、`textures` 与 GLB 的 `clips`、`skinJoints`、`warnings`，核对速度和落脚点时再运行 `asset gait`、`asset root-motion`。导入不会自动重算游戏的步态或动作图。
+- FBX 标准 `MetaData/Copyright` 原文会保留到 GLB 的 `asset.copyright`。可在配方顶层用 `copyright` 追加一段署名，`.blend` 也能使用。动作重定向将目标和源动作的署名原文一并保留。工具不判断授权范围，请按实际要求另附完整许可和项目 `NOTICE.txt`。
+- 只导入来自可信制作方的二进制 FBX 7.1–7.x，单文件上限 512 MiB。外部缓存、音频和跨文件引用需先处理。若境重写暂存副本中的图片路径，使用临时目录和离线后台模式，禁用脚本自动执行。此流程没有提供系统级沙箱。复杂材质节点、动画层、约束和驱动器需先烘焙，并在目标玩家里检查。
+
+源码仓库附有可重建的实测样例。它复用第三人称模板中的 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)（CC0）和程序生成的面板贴图，在指定的**新目录**生成 `厘米.fbx`、`贴图.png` 和使用内嵌图的 `米.fbx`。前者可直接用上面的完整配方，后者需修改 `source` 并去掉 `textures`。
+
+```powershell
+& $env:IFSCAPE_BLENDER --background --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 --python tests/fixtures/dcc/make_fbx.py -- "..\MyGame\art\actor"
+```
+
+## 只有骨架和动作的 FBX
+
+下载资源时常能选择只含骨架和动作的 FBX。用 `fbx.motionOnly` 建立可复用的动作库。游戏需要带网格的角色，故这类源动作库和配方都保存在工程 `art/` 下。工作台导入模型时仍要求可见网格。上面的样例生成器还会写出 `动作.fbx`，可把下面的配方保存为 `art/actor/动作.json`。
+
+```json
+{
+  "source": "动作.fbx",
+  "output": "art/actor/动作.glb",
+  "fbx": {"motionOnly": true},
+  "sockets": ["root", "pelvis"],
+  "clips": {"Turn90_L": {"duration": 2}}
+}
+```
+
+在工作包中沿用前面指定的 `IFSCAPE_BLENDER`，用 `--recipe` 告诉预检这里需要骨架和动作，不要求网格。成功时 `assetKind` 为 `motionLibrary`。纯动作来源可以超过每套蒙皮 256 个关节，可另设 `budget.joints`。常规模型仍须提供网格并满足玩家预算。源动作和角色可各自更新，重定向会另写一份有网格、可直接播放的 GLB。
+
+```powershell
+$p = '..\MyGame'
+.\Ifscape.Cli.exe asset blender "$p\art\actor\动作.json" --reimport --json
+.\Ifscape.Cli.exe asset preflight "$p\art\actor\动作.glb" --recipe "$p\art\actor\动作.json" --json
+.\Ifscape.Cli.exe asset retarget-plan "$p\art\actor\动作.glb" "$p\assets\models\walker.glb" --root root --clip Turn90_L --prefix bank_ --out "$p\art\actor\转身.json" --json
+```
+
+检查 `status`、`coverage`、`pairs` 和 `warnings`。确认骨架匹配后再烘焙。`--prefix` 避免碰到目标原有的同名动作。下面的输出保留目标材质和原动作，并新增 `bank_Turn90_L`。跨体型或需要绑定手脚时参阅[动作重定向](retarget.md)。
+
+```powershell
+.\Ifscape.Cli.exe asset retarget "$p\art\actor\动作.glb" "$p\assets\models\walker.glb" --profile "$p\art\actor\转身.json" --out "$p\assets\models\turner.glb" --json
+```
+
+## 多人签出与批量重导
+
+用一份清单同时管理可见角色与纯动作库。先在已有游戏的 `art/imports.json` 列出配方。名称相对清单目录，不递归扫描磁盘，不接受通配符、`..`、重复输出或嵌套清单。每份清单可列出 1–1024 个二进制 FBX 配方。
+
+```json
+{"imports":["actor/import.json","actor/动作.json"]}
+```
+
+```powershell
+$set = '..\MyGame\art\imports.json'
+$check = .\Ifscape.Cli.exe asset blender $set --status --json | ConvertFrom-Json
+$check.summary
+$check.changes
+if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw '请核对文件和 Blender 路径' }
+.\Ifscape.Cli.exe asset blender $set --reimport --expect $check.inputSha256 --json
+```
+
+把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
+
+- 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容，无法核对 Blender 版本或重导。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
+- `stale` 表示需要生成、更新或登记文件。`summary` 统计整份清单，`changes` 最多列 24 条，`changedTextures` 最多列 12 个贴图名。指定 Blender 后，`--reimport` 仅转换缺失和过期项。同一进程最多处理 16 件，按源文件和图片估算分组，每组约 192 MiB，单件超出时独立处理。`blenderRuns` 给出实际启动次数。
+- `blocked` 表示目标被改过或无法确认归属。先核查 `modified` 或 `untracked` 项，再改用新路径，或备份后在**单件配方**上用 `--replace` 确认旧摘要，最后更新整份清单。移出清单的配方列在 `detached`，已生成的文件仍保留。
+- 所有转换通过预检后才开始发布，最后更新锁文件。常规写入失败会回退本次写入。若此时另有人改动同一模型，`import_recovery` 会列出 `file` 和可用的旧副本 `original`，请先备份双方版本再手动合并。断电或强制终止后，用版本管理核对 GLB 和锁文件，再检查状态。
 
 ## 试一只会振翅的机械燕
 

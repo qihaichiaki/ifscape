@@ -48,6 +48,76 @@ class Composition(unittest.TestCase):
     def save(self):
         return self.op("save", stamp=self.session.stamp, content=self.session.doc.content)
 
+    def test_starting_pose_survives_placement_without_changing_other_actors(self):
+        name = "assets/models/courier.glb"
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "templates/thirdperson" / name, self.root / name)
+        self.session = Session(self.project)
+        motion = {"animation": "wave", "time": 0.15, "loop": False, "blendAnimation": "idle", "blendWeight": 0.25}
+        item = {"source": name, "motion": {**motion, "speed": 1}, "id": "a"}
+        other = {"source": name, "id": "b"}
+        old = self.op("catalog.preview", source=name)
+        mesh = self.op("catalog.preview", source=name, motion=motion)["item"]["visual"]["mesh"]
+        self.assertEqual(mesh, {"model": name, **motion})
+        self.assertEqual(self.op("catalog.preview", source=name), old)
+        add = [item, other]
+        plan = self.op("plan", add=add)
+        self.assertEqual(plan["additions"][0]["mesh"]["animation"], "wave")
+        self.assertFalse(plan["additions"][1]["mesh"].get("animation"))
+        self.assertFalse(self.op("state")["dirty"])
+        for bad in (
+            {"source": "@cube", "motion": motion},
+            {"source": "prefab:灯~环/01", "motion": motion},
+            {"source": name, "motion": {"time": True}},
+            {"source": name, "motion": {"blendWeight": 0.2}},
+            {"source": name, "motion": {"blendAnimation": "wave", "blendWeight": -1}},
+            {"source": name, "motion": {"model": "@sphere"}},
+            {"source": name, "motion": {"loop": 1}},
+            {"source": name, "motion": {"animation": "wave", "speed": float("nan")}},
+        ):
+            with self.assertRaises(Problem):
+                self.op("compose", add=[item, bad])
+        for key in ("animation", "blendAnimation"):
+            with self.assertRaises(Problem) as error:
+                self.op("compose", add=[item, {**other, "motion": {key: "gone"}}])
+            self.assertEqual(error.exception.code, "missing_clip")
+            self.assertIn("wave", error.exception.details["clips"])
+        self.assertFalse(self.op("state")["dirty"])
+        self.assertEqual(self.op("compose", add=add)["created"], ["a", "b"])
+        self.save()
+        self.assertEqual([row["mesh"] for row in read_object(self.scene)["entities"]], [mesh, {"model": name}])
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
+    def test_lamp_placement_is_one_validated_reversible_action(self):
+        values = {"intensity": 19, "cone": 13.5, "color": "#fface4", "range": 4.5, "shadows": True}
+        add = [{"source": "@spot", "position": [4, 2, 3], "rotation": [-18, 25, 0], "light": values}]
+        self.op("plan", add=add)
+        for broken in (
+            {"source": "@cube", "light": values},
+            {"source": "@point", "light": {"mistake": 0}},
+            {"source": "@spot", "light": {"intensity": False}},
+            {"source": "@spot", "light": {"cone": 90}},
+            {"source": "@spot", "light": {"cookie": "assets/missing.png"}},
+        ):
+            with self.assertRaises(Problem):
+                self.op("compose", add=add + [broken])
+        self.assertFalse(self.op("state")["dirty"])
+        (key,) = self.op("compose", add=add)["created"]
+        entity = self.op("document")["values"]["entities"][key]
+        self.assertEqual(entity["position"], add[0]["position"])
+        self.assertEqual(entity["rotation"], add[0]["rotation"])
+        self.assertEqual(values, {k: entity["light"][k] for k in values})
+        self.op("undo")
+        self.assertFalse(self.op("state")["dirty"])
+        self.op("redo")
+        self.save()
+        self.assertEqual(read_object(self.scene)["entities"][0]["light"], values)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
     def test_empty_scene_forecast_placement_and_leaf_per_save(self):
         self.assertEqual(self.op("state")["dimension"], "3d")
         self.assertEqual(self.op("catalog", query="灯~")["items"][0]["source"], "prefab:灯~环/01")

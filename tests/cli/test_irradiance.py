@@ -83,6 +83,28 @@ class Irradiance(unittest.TestCase):
         write_json(self.scene, dict(name="room", entities=[], environment=good))
         self.assertFalse(validate(self.project)["ok"])
 
+    def test_live_volume(self):
+        good = dict(at=[0, 1, 0], grid=[32, 8, 32], spacing=[0.5, 1, 0.5])
+        for value in (good, dict(good, response=0), False):
+            write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
+            self.assertTrue(validate(self.project)["ok"])
+        for value in (
+            True,
+            {},
+            dict(good, grid=[33, 8, 32]),
+            dict(good, grid=[1, 0.5, 2]),
+            dict(good, spacing=[1, 0, 1]),
+            dict(good, response=-1),
+            dict(good, response=True),
+        ):
+            write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
+            with self.subTest(value=value):
+                self.assertTrue(
+                    any(
+                        issue["path"].startswith("/environment/diffuseGI") for issue in validate(self.project)["issues"]
+                    )
+                )
+
     def test_replay_and_single_capture_default(self):
         script, _, _ = self.prepare("--at", 0, 0, 0, "--out", "lamp.ibl")
         self.assertEqual(script["_probe"]["size"], 256)
@@ -106,7 +128,7 @@ class Irradiance(unittest.TestCase):
             "--frames",
             15,
         )
-        self.assertEqual(script["windowsRenderer"], "gl43")
+        self.assertEqual(script["windowsRenderer"], "auto")
         self.assertEqual(
             script["_probe"],
             dict(
@@ -121,6 +143,11 @@ class Irradiance(unittest.TestCase):
         grid = ("--grid", 2, 2, 2)
         step = ("--spacing", 1, 1, 1)
         good = origin + grid + step
+        direct, _, _ = self.prepare(*good, "--out", "field.irradiance", "--renderer", "d3d12")
+        self.assertEqual(direct["windowsRenderer"], "d3d12")
+        self.project.game["player"] = {"windowsRenderer": "d3d12"}
+        configured, _, _ = self.prepare(*good, "--out", "field.irradiance")
+        self.assertEqual(configured["windowsRenderer"], "d3d12")
         for args in (
             origin,
             origin + step,

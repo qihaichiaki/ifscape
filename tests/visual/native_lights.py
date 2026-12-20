@@ -114,30 +114,19 @@ def run(work, reports, jobs):
         evidence[key] = dict(device=device, clusters=stage["clusters"], upload=stage["lightUploadBytes"])
         return np.asarray(Image.open(path).convert("RGB"), dtype=float), stage
 
-    ref, _ = shot("plain", "auto")
+    ref, _ = shot("plain", "gl43")
     assert ref[160, 256, 0] > 120
-    legacy, old = shot("dense", "gl33")
-    assert old["lightOverflow"] > 0 and old["clusters"]["lightsPerCell"] == 16
-    assert ref[160, 256, 0] > legacy[160, 256, 0] + 35
-    if evidence["plain-auto"]["device"]["compute"]:
-        full, grid = shot("dense", "gl43")
-        assert grid["clusters"]["peakLights"] == 64 and grid["lightOverflow"] == 0
-        assert grid["gridLights"] == 64 and abs(full - ref).max() <= 1
-        stress, grid = shot("overflow", "gl43")
-        stats = grid["clusters"]
-        assert stats["peakLights"] == 2048 and stats["droppedSources"] == 7
-        assert stats["droppedLightLinks"] > 0 and grid["gridLights"] == 2048
-        assert abs(stress - full).max() <= 1
-        empty, grid = shot("away", "gl43")
-        assert not grid["lightUploadBytes"] and not grid["gridLights"] and not grid["clusters"]["peakLights"]
-        assert empty.max() < 5
-        for scene in ("perspective", "parallel"):
-            a, _ = shot(scene, "gl33")
-            b, _ = shot(scene, "gl43")
-            assert (a.max(axis=2) > 100).mean() > 0.05
-            assert abs(a - b).mean() < 0.15 and (abs(a - b).max(axis=2) > 2).mean() < 0.001
-    else:
-        print("GL 4.3 unavailable, validated automatic fallback and the GL 3.3 path only.")
+    full, grid = shot("dense", "gl43")
+    assert grid["clusters"]["peakLights"] == 64 and grid["lightOverflow"] == 0
+    assert grid["gridLights"] == 64 and abs(full - ref).max() <= 1
+    stress, grid = shot("overflow", "gl43")
+    stats = grid["clusters"]
+    assert stats["peakLights"] == 2048 and stats["droppedSources"] == 7
+    assert stats["droppedLightLinks"] > 0 and grid["gridLights"] == 2048
+    assert abs(stress - full).max() <= 1
+    empty, grid = shot("away", "gl43")
+    assert not grid["lightUploadBytes"] and not grid["gridLights"] and not grid["clusters"]["peakLights"]
+    assert empty.max() < 5
     write_json(reports / "comparison.json", evidence)
 
 

@@ -1,0 +1,196 @@
+// Source selection and inspection are read-only. The confirmation below
+// sends one opaque ticket, never a program, command line or local source path.
+import {$,$$,esc,icon} from './ui.js';
+import {bytes} from './asset-import.js';
+
+const op='resources.fbx',pageSize=30;
+const states={missing:'等待导入',textures:'核对贴图',current:'已是最新',stale:'来源有更新',
+  untracked:'目标没有本机记录',modified:'目标被外部修改'};
+const reasons={source:'源文件',recipe:'配方',textures:'贴图',blender:'Blender',importer:'导入器'};
+const line=(text,style='hint')=>`<p class="${style}">${esc(text)}</p>`;
+const credits=(...values)=>{
+  const notices=[...new Set(values.filter(Boolean))];
+  return notices.length?`<details><summary>模型署名</summary><pre class="wrap">${esc(notices.join('\n'))}</pre></details>`:'';
+};
+const labels={invalid_fbx:'需要二进制 FBX 7.x。请先核对版本及文件完整性。',invalid_recipe:'请核对配方和映射。',
+  fbx_conversion:'动作、骨骼或贴图未通过转换检查。',changed:'导入时源文件、配方或目标发生了变化。请重新检查。',
+  missing_source:'找不到源模型或配方引用的贴图。只接受配方目录和子目录下的文件。',
+  blender_failed:'Blender 导入失败。请确认版本在 5.0 以上，动作和贴图命名有效。'};
+
+export function conversionNotice(update){
+  const rows=update.warnings||[];
+  const unused=[...new Set(rows.filter(r=>r.message==='Attribute is not sampled by Ifscape')
+    .map(r=>r.path?.split('/').at(-1)).filter(Boolean))];
+  return `<p class="fbx-receipt">已从 <code>${esc(update.recipe)}</code> 转换
+      <button id="fbxReopen">检查源文件</button></p>
+    ${credits(update.copyright)}
+    ${update.backup?`<details><summary>旧模型的本机备份</summary><code>${esc(update.backup)}</code></details>`:''}
+    ${rows.length?`<details><summary>转换提示 · ${rows.length} 处${unused.length?'　渲染时忽略 '+esc(unused.join('、')):''}</summary>
+      ${rows.map(row=>`<p class="warning">${esc(row.message)}<br><code>${esc(row.path)}</code></p>`).join('')}</details>`:''}`;
+}
+
+export function listFbx(desk){
+  const panel=desk.paint(`<h2>FBX 导入与更新</h2>
+    <p>把受信任的二进制 FBX 和贴图放在工程 <code>art/</code> 下。选择源文件可核对单位、骨骼、贴图和动作。点选配方可检查后续修改。</p>
+    <label class="filter">${icon('search',14)}<input id="fbxSearch" type="search" spellcheck="false"
+      placeholder="筛选 art/ 下的模型和配方" aria-label="筛选 FBX 与配方"></label>
+    <div id="fbxFiles"></div>`);
+  const input=$('#fbxSearch',panel),files=$('#fbxFiles',panel);
+  let token,delay;
+  const scan=async(offset=0)=>{
+    const next=token={};
+    let issue;
+    const result=await desk.app.op(op,{query:input.value,offset,limit:pageSize},undefined,e=>issue=e);
+    if(!desk.valid()||!files.isConnected||next!==token)return;
+    if(!result){desk.problem(issue,()=>listFbx(desk));return;}
+    files.innerHTML=result.items.map(({file,recipe,bytes:size})=>`<button class="asset-edge" data-fbx="${esc(file)}">
+      <span>${recipe?'配方':'模型'}</span><div><code>${esc(file)}</code></div><small>${bytes(size)}</small></button>`).join('')||
+      line(input.value?'未找到匹配的来源。':'还没有 FBX 来源。可先将文件复制到 art/，例如 art/hero/hero.fbx。');
+    files.insertAdjacentHTML('beforeend',desk.pages(offset,pageSize,result.total));
+    for(const b of $$('[data-fbx]',files))b.onclick=()=>reviewFbx(desk,{file:b.dataset.fbx});
+    for(const b of $$('[data-page]',files))b.onclick=()=>scan(+b.dataset.page);
+  };
+  input.oninput=()=>{clearTimeout(delay);token={};delay=setTimeout(()=>{if(input.isConnected)scan();},150);};
+  input.focus();scan();
+}
+
+function diagnostics(desk,e,back){
+  const info=e?.info||{};
+  if(labels[info.code]){
+    const text=labels[info.code];
+    const extra=info.detail||info.message||e.message;
+    e=Object.assign(Error(text),{info:{...info,message:text,issues:[
+      ...(info.issues||[]),{path:info.path,message:extra}]}});
+  }
+  desk.problem(e||Error('未收到结果。请检查资源更新。'),back);
+}
+
+function overview(info){
+  const {fbx,status}=info,{up,forward}=fbx.importAxes;
+  const unit=fbx.metersPerUnit===1?'米':fbx.metersPerUnit===.01?'厘米':fbx.metersPerUnit+' 米 / 单位';
+  const scale=info.value.fbx?.scale;
+  return `<h2>${esc(info.source.split('/').at(-1))}<small id="fbxState">${states[status]}</small></h2>
+    <code>${esc(info.source)}</code>
+    <div class="asset-counts">${esc(unit)}${scale?' × '+scale:''}　${esc(up)} 向上 · ${esc(forward)} 向前
+     　${fbx.joints} 骨骼　${fbx.takes.length} 动作　${fbx.textures.length} 贴图</div>
+    ${credits(fbx.copyright,info.value.copyright)}
+    ${status==='stale'?line('有变化的输入　'+info.changes.map(k=>reasons[k]||k).join('、'),'warning'):''}
+    ${status==='untracked'||status==='modified'?line('已保护现有 GLB。请换用新的输出路径，或在命令行核对旧模型和导入记录。','warning'):''}
+    <label class="asset-rename">模型输出<input id="fbxOutput" spellcheck="false" value="${esc(info.output)}" ${info.existing?'readonly':''}></label>
+    <small>${info.existing?'沿用配方':'将新建配方'}　<code>${esc(info.recipe)}</code></small>`;
+}
+
+function media(info){
+  const external=info.fbx.textures.filter(item=>!item.embedded),cfg=info.value.fbx||{};
+  if(!external.length&&!info.unused?.length)return '';
+  return `<h3>外部贴图</h3>
+    ${line(info.existing?'路径来自已保存的配方，需修改时请先编辑配方。':'可选同目录及其子目录中的 PNG 或 JPEG。路径从配方目录开始。')}
+    <datalist id="fbxImages">${(info.choices||[]).map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist>
+    ${external.map(({name})=>{
+      const item=Object.entries(cfg.textures||{}).find(([k])=>k.toLowerCase()===name.toLowerCase());
+      return `<label class="fbx-pair"><code>${esc(name)}</code><input list="fbxImages" data-image="${esc(name)}"
+        spellcheck="false" value="${esc(item?.[1]||'')}" placeholder="请选择贴图" ${info.existing?'readonly':''}></label>`;
+    }).join('')}
+    ${info.unused?.length?line('不再使用的映射　'+info.unused.join('、'),'warning'):''}`;
+}
+
+function actions(info){
+  const {takes}=info.fbx,rename=info.value.fbx?.rename||{};
+  const off=info.value.animations==='none';
+  return takes.length?`<details class="fbx-takes"><summary>${off?'仅导入静态模型，忽略':'查看'} ${takes.length} 段动作${info.existing?'':' · 可改名'}</summary>
+    ${off?'':line('左侧为 FBX 名称和时长。留空沿用工具默认名称，已识别的对象前缀会去掉。')}
+    ${takes.map(({source,duration})=>`<label class="fbx-pair"><code>${esc(source)}</code>
+      <small>${duration===undefined?'':Number(duration).toFixed(2)+' s'}</small>
+      ${off?'':`<input data-take="${esc(source)}" spellcheck="false" placeholder="默认名称"
+        value="${esc(Object.hasOwn(rename,source)?rename[source]:'')}" ${info.existing?'readonly':''}>`}</label>`).join('')}</details>`:'';
+}
+
+function impact(info){
+  const {usage,clips=[]}=info;
+  if(!usage)return '';
+  const {editing}=usage,summary=editing.ids.join('、')+(editing.count>editing.ids.length?'…':'');
+  return `<h3>影响范围</h3>
+    <p>已保存的工程中有 ${usage.directCount} 处直接引用，涉及 ${usage.sceneCount} 个场景。</p>
+    ${usage.scenes.length?`<code>${usage.scenes.map(esc).join('　')}</code>`:''}
+    ${editing.count?`<p class="fbx-receipt" id="fbxBindings">当前${usage.draft?'草稿':'场景'} · ${editing.count} 个对象　${esc(summary)}</p>`:''}
+    ${editing.clips.length?line('开局动作　'+editing.clips.join('、')):''}
+    ${editing.slots.length?line('材质覆盖　'+editing.slots.join('、')):''}
+    ${clips.length?line('原模型动作　'+clips.join('、')):''}
+    ${info.status==='stale'?`<label class="warning"><input type="checkbox" id="fbxReplace">
+      我会核对动作、材质和挂点引用，同意在备份原 GLB 后更新。</label>`:''}`;
+}
+
+export async function reviewFbx(desk,args,feedback=null){
+  let issue;
+  const node=feedback||desk.paint(line('正在检查源文件和贴图…')).firstElementChild;
+  const info=await desk.app.op(op,args,undefined,e=>issue=e);
+  if(!desk.valid()||!node.isConnected)return;
+  const back=()=>listFbx(desk);
+  if(!info&&feedback){
+    const e=issue?.info||{};
+    feedback.textContent=[labels[e.code],e.message||issue?.message||'未能完成检查。',e.path].filter(Boolean).join(' ');
+    return;
+  }
+  if(!info){diagnostics(desk,issue,back);return;}
+  const ready=info.ticket&&info.executable;
+  desk.paint(overview(info)+media(info)+actions(info)+impact(info)+
+    (info.executable?`<details id="fbxHost"><summary>使用本机 Blender · 查看程序路径</summary><code>${esc(info.executable)}</code></details>`:
+      line('未找到本机 Blender。请安装 5.0 以上版本，或在启动工作台前将 IFSCAPE_BLENDER 指向可信的 blender.exe。','warning'))+
+    `<div class="warning" id="fbxIssue" role="alert"></div>
+    <div class="asset-approve fbx-buttons"><button id="fbxBack">返回来源</button><span class="push"></span>
+      <button id="fbxCheck">重新检查</button>
+      ${ready?`<button id="fbxApply" class="primary">${info.status==='stale'?'备份并更新模型':'试载并导入'}</button>`:''}
+      ${info.usage?'<button id="fbxInspect">查看已有模型</button>':''}</div>`);
+  const apply=$('#fbxApply'),recheck=$('#fbxCheck'),confirm=$('#fbxReplace');
+  const pairs=key=>Object.fromEntries($$('input[data-'+key+']',desk.right).filter(i=>i.value.trim()).map(i=>[i.dataset[key],i.value.trim()]));
+  const update=()=>{
+    const next={file:args.file,output:$('#fbxOutput').value.trim(),textures:pairs('image'),rename:pairs('take')};
+    if(!Object.keys(next.textures).length)delete next.textures;
+    if(!Object.keys(next.rename).length)delete next.rename;
+    return info.existing?{file:args.file}:next;
+  };
+  const initial=JSON.stringify(update());
+  let expired=false;
+  const refresh=()=>{
+    const dirty=expired||initial!==JSON.stringify(update());
+    if(apply)apply.disabled=dirty||!!confirm&&!confirm.checked;
+    recheck.classList.toggle('primary',dirty||info.status==='textures');
+    recheck.textContent=dirty?'检查修改':'重新检查';
+  };
+  $('#fbxBack').onclick=back;
+  if($('#fbxInspect'))$('#fbxInspect').onclick=()=>desk.inspect(info.output);
+  recheck.onclick=async()=>{
+    const feedback=$('#fbxIssue'),fields=$$('input',desk.right),next=update();
+    expired=true;
+    refresh();
+    recheck.disabled=true;
+    feedback.textContent='正在检查源文件和贴图…';
+    for(const field of fields)field.readOnly=true;
+    try{await reviewFbx(desk,next,feedback);}
+    finally{
+      for(const field of fields)field.readOnly=!!info.existing&&field!==confirm;
+      recheck.disabled=false;
+    }
+  };
+  for(const item of $$('input',desk.right))item.oninput=refresh;
+  refresh();
+  if(apply)apply.onclick=async event=>{
+    if(!event.isTrusted||!desk.valid()||apply.disabled)return;
+    const {app}=desk;
+    apply.disabled=true;
+    desk.dialog.close();
+    app.busy('正在用本机 Blender 转换模型，试载成功后写入工程…');
+    let reply;
+    try{reply=await app.op('resources.fbx.import',{ticket:info.ticket},info.revision,e=>issue=e);}
+    finally{app.busy('');}
+    if(app.closed||app.state.copy!==desk.copy||desk.dialog.open)return;
+    const result=reply?.result?.asset;
+    if(!result){
+      const next=desk.reopen();
+      diagnostics(next,issue,()=>reviewFbx(next,args));
+      return;
+    }
+    desk.reopen(result.files[0]);
+    app.toast('已'+(result.status==='updated'?'更新':'导入')+' '+result.files[0]);
+  };
+}

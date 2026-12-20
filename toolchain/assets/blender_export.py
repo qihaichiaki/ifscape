@@ -80,12 +80,84 @@ def select_objects(collection):
     return len(selected), morph
 
 
+def import_fbx(job):
+    """Load only the private, relinked FBX prepared by the recipe reader."""
+    import bpy
+
+    if bpy.app.version < (5, 0, 0) or not hasattr(bpy.ops.wm, "fbx_import"):
+        raise ValueError("FBX import requires Blender 5 with the native FBX importer (tested with 5.3).")
+    if bpy.app.online_access:
+        raise ValueError("Run the FBX importer with --offline-mode.")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    config = job["fbx"]
+    result = bpy.ops.wm.fbx_import(
+        filepath=job["source"],
+        global_scale=config["scale"],
+        use_custom_props=False,
+        use_anim=job["animations"] != "none",
+        anim_offset=0.0,
+        validate_meshes=True,
+    )
+    if "FINISHED" not in result:
+        raise ValueError("Cannot open the staged FBX")
+    scene = bpy.context.scene
+    rate = scene.render.fps / scene.render.fps_base
+    textures = {}
+    for image in bpy.data.images:
+        if image.source != "FILE":
+            continue
+        path = Path(bpy.path.abspath(image.filepath))
+        name = config["images"].get(path.name)
+        if not name or path.parent != Path(job["source"]).parent or min(image.size) == 0:
+            raise ValueError(f"FBX image {name or path.name!r} could not be loaded from the staged textures.")
+        image.name = name
+        textures[name] = list(image.size)
+    rigs = [obj for obj in scene.objects if obj.type == "ARMATURE"]
+    actions = []
+    rename = config["rename"]
+    owners = {obj.name for obj in scene.objects}
+    edits = []
+    for action in bpy.data.actions:
+        original = action.name
+        owner, sep, take = original.partition("|")
+        default = take if sep and owner in owners and take else original
+        name = rename.get(original, default)
+        start, end = action.frame_range
+        actions.append({"source": original, "name": name, "duration": round((end - start) / rate, 6)})
+        edits.append((action, name))
+    unknown = sorted(set(rename) - {item["source"] for item in actions})
+    if unknown:
+        raise ValueError(f"Unknown FBX take {unknown[0]!r}. Use the exact source name from --status.")
+    if len(set(name for _, name in edits)) != len(edits):
+        raise ValueError("Two FBX takes have the same target name. Disambiguate with fbx.rename.")
+    # Use two passes so swapping two take names does not add .001 suffixes.
+    for index, (action, _) in enumerate(edits):
+        action.name = f"__ifscape_private_{index}"
+    for action, name in edits:
+        action.name = name
+        if action.name != name:
+            raise ValueError(f"Blender could not preserve action name {name!r}. Use a shorter fbx.rename.")
+    return {
+        "actions": actions,
+        "textures": textures,
+        "roots": sorted(obj.name for obj in scene.objects if not obj.parent and obj.type not in {"LIGHT", "CAMERA"}),
+        "rigs": [
+            {"name": rig.name, "joints": len(rig.data.bones), "roots": [b.name for b in rig.data.bones if not b.parent]}
+            for rig in rigs
+        ],
+    }
+
+
 def export(job):
     import bpy
 
-    result = bpy.ops.wm.open_mainfile(filepath=job["source"], load_ui=False, use_scripts=False)
-    if "FINISHED" not in result:
-        raise ValueError("Cannot open the source .blend")
+    extra = {}
+    if "fbx" in job:
+        extra["fbx"] = import_fbx(job)
+    else:
+        result = bpy.ops.wm.open_mainfile(filepath=job["source"], load_ui=False, use_scripts=False)
+        if "FINISHED" not in result:
+            raise ValueError("Cannot open the source .blend")
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     count, morph = select_objects(job.get("collection"))
@@ -98,23 +170,44 @@ def export(job):
         export_animations=mode != "none", export_animation_mode="NLA_TRACKS" if mode == "tracks" else "ACTIONS",
         export_force_sampling=True, export_frame_step=1, export_anim_slide_to_zero=True,
     )
+    if "copyright" in job:
+        options["export_copyright"] = job["copyright"]
+    if "fbx" in job:
+        # Blender's key reduction turns constant root channels into two STEP
+        # keys. Keep sampled curves continuous for root-motion extraction.
+        options["export_optimize_animation_size"] = False
     if morph:
         options.update(export_morph_normal=True, export_morph_tangent=True,
                        export_morph_animation=mode != "none", export_try_sparse_sk=True)
     if "FINISHED" not in bpy.ops.export_scene.gltf(**options):
         raise ValueError("glTF export was cancelled")
     scene = bpy.context.scene
-    return {"version": bpy.app.version_string, "objects": count, "fps": scene.render.fps / scene.render.fps_base}
+    return {
+        "version": bpy.app.version_string,
+        "objects": count,
+        "fps": scene.render.fps / scene.render.fps_base,
+        **extra,
+    }
 
 
 def main():
     folder = Path(sys.argv[sys.argv.index("--") + 1])
     result = folder / "status.json"
+    index = None
     try:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
-        report = export(job)
+        if "batch" in job:
+            items = []
+            for index, item in enumerate(job["batch"]):
+                if "fbx" not in item:
+                    raise ValueError("Only staged FBX inputs can share a Blender process.")
+                # import_fbx resets the scene to empty factory settings first.
+                items.append(export(item))
+            report = {"batch": items}
+        else:
+            report = export(job)
     except Exception as exc:
-        result.write_text(json.dumps({"error": str(exc)}), encoding="utf-8")
+        result.write_text(json.dumps({"error": str(exc), "index": index}), encoding="utf-8")
         raise
     result.write_text(json.dumps(report), encoding="utf-8")
 

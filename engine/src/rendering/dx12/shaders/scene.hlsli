@@ -30,9 +30,13 @@ struct SceneData {
     uint4 lightGrid;      // columns, rows, words, mask SRV
     uint4 contact;        // depth, surface normals, visibility, scratch
     float4 reflection;   // strength, ray length, roughness threshold, reserved
-    uint4 reflected;     // incident radiance, receiver surface, filter, water
+    uint4 reflected;     // incident radiance, receiver surface, filter, other radiance rays
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
+    float4 fieldOrigin;   // first probe, normal bias in cell units
+    float4 fieldSpacing;  // spacing xyz, inverse visibility range
+    uint4 fieldSize;      // probe counts, raw SRV
+    float4 fieldMix;      // blend, intensity, taps per texel, ray cone diameter
     float4 planes[6];
 };
 

@@ -157,11 +157,9 @@ void LightGrid::build(Assets& assets, const Mat4& vp, int width, int height) {
     scale_=Vec2(float(columns)/std::max(1,width),float(rows)/std::max(1,height));
     count_=overflow_=contacts_=excess_=0;
 #ifndef __EMSCRIPTEN__
-    if (device().compute) {
-        buildNative(assets, vp);
-        return;
-    }
-#endif
+    buildNative(assets, vp);
+#else
+    (void)assets;
     const int needed=occluders_.empty()?1:2;
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D,atlas_.id());
@@ -225,23 +223,25 @@ void LightGrid::build(Assets& assets, const Mat4& vp, int width, int height) {
         uploaded_+=data_.size()*sizeof(Vec4);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,stride,GLsizei(data_.size()/stride),GL_RGBA,GL_FLOAT,data_.data());
     }
+#endif
 }
 void LightGrid::apply(Program& shader) const {
 #ifndef __EMSCRIPTEN__
     if (native_) {
         glBindBufferBase(NativeDevice::storage, 0, native_->records.id());
         glBindBufferBase(NativeDevice::storage, 1, native_->cells.id());
-    } else
-#endif
-    {
-        glActiveTexture(GL_TEXTURE6);
-        glBindTexture(GL_TEXTURE_2D, atlas_.id());
     }
+#else
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, atlas_.id());
+    shader.set("lightGrid", 6);
+#endif
     layers_.bind(14); shader.set("spotDepth",14);
     glActiveTexture(GL_TEXTURE15); glBindTexture(GL_TEXTURE_2D_ARRAY,filters_.id());
     shader.set("spotCookie",15);
     if (spots_) glUniformMatrix4fv(shader.location("spotMatrix[0]"),spots_,GL_FALSE,&matrices_.front()[0][0]);
     shader.set("indirectShadows",contacts_);
-    shader.set("lightGrid",6); shader.set("gridScale",scale_); shader.set("localLights",count_);
+    shader.set("gridScale", scale_);
+    shader.set("localLights", count_);
 }
 } // namespace ifscape::render

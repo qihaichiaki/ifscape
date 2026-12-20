@@ -21,6 +21,7 @@ from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 from .hosts import for_target
 from .thumbnails import Sheet
+from .fbx_import import Conversion
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
@@ -298,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
                         app.register()
                 if isinstance(result, Sheet):
                     result = result.render()
+                elif isinstance(result, Conversion):
+                    result = result.run()
                 elif "pending" in result:
                     result = session.wait(result["pending"])
             if viewport:
