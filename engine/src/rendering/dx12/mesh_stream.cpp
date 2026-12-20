@@ -49,6 +49,8 @@ struct Images::Stream final : Transfers {
         if (src.allocation > room)
             return false;
         out.bytes = src.allocation;
+        for (const auto& part : src.parts)
+            owner.streamedAlpha |= part.material.blend;
         out.geometry = std::make_unique<Transfer>();
         auto& item = *out.geometry;
         item.model = std::make_shared<Model>();
@@ -145,6 +147,11 @@ struct Images::Stream final : Transfers {
 };
 Images::~Images() = default;
 void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
+    if (!streamedMeshes && limit)
+        streamedMeshes = std::any_of(hints.begin(), hints.end(), [](const MediaHint& hint) {
+            const auto ext = assetExtension(hint.path);
+            return ext == ".glb" || ext == ".gltf";
+        });
     if (!stream_ && !hints.empty())
         stream_ = std::make_unique<Stream>(*this);
     if (stream_) {

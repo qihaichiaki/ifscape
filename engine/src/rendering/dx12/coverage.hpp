@@ -1,6 +1,7 @@
 #pragma once
 #include "scene.hpp"
 #include "surface.hpp"
+#include <future>
 
 namespace ifscape::render::dx12 {
 // Single-sample output is kept through post. All scene meshes can
@@ -17,17 +18,31 @@ struct Targets {
     CpuView depthTarget() const { return dsv.cpu(0); }
 };
 
+struct Pass;
 class Coverage {
+    struct MaterialPipeline {
+        Pipeline pipeline;
+        bool prepared{};
+    };
     struct Pipelines {
-        Pipeline depth[2], opaque[2][2][2], sky, alpha[2][2];
+        Pipeline depth[2], sky;
+        MaterialPipeline opaque[2][2][2], alpha[2][2];
     };
     Device& d_;
+    const Images& images_;
     Pipelines passes_[3];
     Pipeline mix_[2], composite_;
     std::shared_ptr<Targets> multi_;
+    MaterialPipeline* pending_{};
+    std::future<Pipeline> job_;
+    unsigned prepared_{}, hits_{}, waits_{}, failed_{}, built_{};
+    double waitMs_{}, buildMs_{};
+    void finish(bool wait);
+    void schedule(MaterialPipeline&, const Pass&);
+    ID3D12PipelineState* require(MaterialPipeline&, const Pass&);
 
   public:
-    explicit Coverage(Device& d) : d_(d) {}
+    Coverage(Device& d, const Images& images) : d_(d), images_(images) {}
     Targets& plan(Targets& output, uint samples, bool temporal);
     ID3D12PipelineState* depth(uint samples, bool temporal);
     ID3D12PipelineState* opaque(uint samples, bool temporal, bool traced, bool layered);
@@ -35,6 +50,8 @@ class Coverage {
     void alpha(bool traced, bool layered);
     void composite(Targets& output);
     void resolve(Targets& output, CpuView velocity);
+    void anticipate(bool temporal, bool traced);
+    Json materials() const;
     size_t bytes() const { return multi_ ? multi_->bytes() : 0; }
     uint samples() const { return multi_ ? multi_->samples : 1; }
 };

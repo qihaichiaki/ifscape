@@ -2,8 +2,13 @@
 
 namespace ifscape::render::dx12 {
 Pipeline Pass::build(Device& d, std::span<const DXGI_FORMAT> targets) const {
+    auto result = compile(d.gpu.Get(), d.root.Get(), targets);
+    d.validate();
+    return result;
+}
+Pipeline Pass::compile(ID3D12Device* gpu, ID3D12RootSignature* root, std::span<const DXGI_FORMAT> targets) const {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
-    p.pRootSignature = d.root.Get();
+    p.pRootSignature = root;
     p.VS = vertex;
     p.PS = pixel;
     auto& target = p.BlendState.RenderTarget[0];
@@ -64,8 +69,7 @@ Pipeline Pass::build(Device& d, std::span<const DXGI_FORMAT> targets) const {
     p.DSVFormat = depth == Depth::Off ? DXGI_FORMAT_UNKNOWN : depthFormat;
     p.SampleDesc.Count = samples;
     Pipeline result;
-    const auto hr = d.gpu->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
-    d.validate();
+    const auto hr = gpu->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
     check(hr, "create graphics pipeline");
     return result;
 }

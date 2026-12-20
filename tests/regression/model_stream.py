@@ -181,6 +181,10 @@ def run(args):
         require([g["modelCount"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
         if args.side:
             require([g["layeredDraws"] for g in stages] == [4, 0, 4, 4, 0], stages[-1])
+            pipelines = stages[0]["materialPipelines"]
+            require(not pipelines["failed"], pipelines)
+            if mode == "full" and samples[0]["gpu"]["stream"]["hits"] == 5:
+                require(pipelines["used"] == 1 and pipelines["built"] == 1, pipelines)
         require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
         # Equal poses may share an acceleration structure, even through
         # a mirrored root. A different sample must remain independent.
