@@ -12,7 +12,7 @@ inline Json eventStatus(const AnimationEvent3D& event) {
     value["fraction"] = event.fraction;
     return value;
 }
-inline Json eventsStatus(const AnimationFrame3D& frame) {
+inline Json eventsStatus(const auto& frame) {
     auto events = Json::array();
     events.get_ref<Json::array_t&>().reserve(frame.events.size());
     for (const auto& event : frame.events)

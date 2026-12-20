@@ -120,11 +120,26 @@ end
 
 动画内校正在分层后执行，不发射地面射线，不占用用户约束槽。简化模型缺少对应脚掌链时跳过该脚。进入斜坡、台阶或需要更精确的水平锁定时，先清除上步地面约束和视觉高度补偿，等物理更新后调用匹配，再把 `frame.support` 分别赋给左右脚的 `plant`，按需启用 [Footing3D 的贴地与锁定](footing3d.md)。它会采样已经校正的姿势，最后再应用用户约束。可参考[回放中的两步处理](../tests/fixtures/motion/matching.lua)。
 
+## 脚步和动作标记
+
+`--actor` 把步态文件中共同相位 0、0.5 的 `step` 事件换算成各个片段的原生相位。额外 `--loop` 使用各自测得的落脚时刻，沿用两只脚的标签和最低触发速度。倒放步行时，脚在正放支撑窗的末端落地，工具按角色的 `support` 换算 `reversePhase`。若报告出现 `manualStepTiming`，请自行填写非标准步态的标记。出现 `noReverseContact` 表示缺少支撑时长，倒播暂用正放相位。
+
+可在 `clips` 的对应片段内手工填写 `events`。以下是第三人称模板里双向步行动作的一个左脚标记。
+
+```json
+{"name":"step","tag":"ball_l","phase":0.096573,"reversePhase":0.495327,"minSpeed":0.24543}
+```
+
+每个片段最多 128 个标记。必填 `name` 和 `phase`，其余字段可省略。循环接缝写 0，单次动作允许末端写 1。只有双向循环可另设倒放相位。触发用实际速度的大小判断 `minSpeed`。默认只在标记发生时新姿势权重达到一半后发送，`suppressedEvents` 记录因混合权重过滤的次数。
+
+只处理这一步返回的 `frame.events`。C++ 和 Lua 共用 `name`、`tag`、`phase`、`fraction`。`phase` 属于发生事件的片段，`fraction` 是整步内的时间比例。事件按时间排序，跨单次动作末端时可能先收到旧片尾的事件，再收到后继事件。跳到选中行不会补发跳过的标记，淡出的旧姿势、暂停和零秒采样也不会产生额外事件。每步最多 256 个事件。用 [inspect --pose](pose_trace.md) 检查落脚与标记的实际间距。
+
 ## 查看为什么选中这段动作
 
 Lua 第四个参数可直接写秒数，或传 `{seconds=dt,output="full"}`。输出模式只影响返回的数据量。
 
-- `"motion"` 返回 `clip`、`time`、`phase`、`changed`、`searched`、`fadeWeight`、`strideScale`、`rate`、`support={left,right}`、`contactWeight`、`rootDelta={x,0,z}` 和 `yawDelta`。支撑值是混合后的置信度，可驱动[脚底锁定](footing3d.md)。位移和转角仅为建议，控制器已移动角色时不要叠加一次。过渡时只有新动作贡献位移，跨非循环末端的剩余时间继续交给后继。
+- `"events"` 仅返回这一步的事件数组。
+- `"motion"` 返回 `clip`、`time`、`phase`、`changed`、`searched`、`fadeWeight`、`strideScale`、`rate`、`support={left,right}`、`contactWeight`、`rootDelta={x,0,z}`、`yawDelta`、`events` 和 `suppressedEvents`。支撑值是混合后的置信度，可驱动[脚底锁定](footing3d.md)。位移和转角仅为建议，控制器已移动角色时不要叠加一次。过渡时只有新动作贡献位移，跨非循环末端的剩余时间继续交给后继。
 - `"full"` 为默认，另含 `from`、`duration`、`elapsed` 和 `decision`。启用校正时，`footOffsets` 为两脚计划施加的模型 XZ 偏移，已乘权重，实际结果还受腿长和后续约束限制。其中 `reason` 为 `initial`、`continue`、`match`、`repeat`、`reverse` 或 `next`。检查 `selected`、`continuing` 的姿势、当前速度、未来位移和朝向代价，比较 `desired` 和 `matched` 三个点，可判断缺片段、预测不准或转速不符。`matched` 记录原始采样，实际播放还会按速度调整速率。未发起搜索的步骤保留上次的 `decision`，看 `searched` 区分。
 - `"pose"` 只更新姿势。用 `c.motionMatch3D("actor")`、`MotionMatching3D::inspect(mesh)` 或开发观察器的 `matching` 读取最近一帧。绘制中只可读取。用 `c.motionMatch3D("actor",false)` 或 `MotionMatching3D::reset(mesh)` 释放历史。
 
@@ -138,6 +153,7 @@ Lua 第四个参数可直接写秒数，或传 `{seconds=dt,output="full"}`。�
 | `settings.interval` | 0.083333 | 查询间隔秒数，0 表示每步查询 |
 | `settings.bias` | 0.18 | 继续播放的代价优惠，减少频繁重选 |
 | `settings.fade` | 0.12 | 平滑过渡秒数，允许打断并捕获当时的混合姿势 |
+| `settings.minEventWeight` | 0.5 | 触发标记所需的淡入权重，0 至 1 |
 | `settings.minRate`、`maxRate` | 0.6、1.5 | 运动循环与转身的播放速率范围 |
 
 速度越高，朝向和转速的权重越低，减少跑动时误选原地转身。开始播放后，只要 `velocity` 或 `path` 的权重非零，匹配器就会检查动作能否跟上控制器。

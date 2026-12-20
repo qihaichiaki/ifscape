@@ -278,7 +278,53 @@ void matchTurnTests(animation::Rig rig, Json index) {
     check(db.choose(q, 3, .8 * duration).evidence.reason != "repeat", "opposite input does not restart a left turn");
 }
 
-void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
+void matchMarkerTests(Context& c, Mesh mesh, Json index) {
+    auto& track = index["clips"][1];
+    const auto length = track["duration"].get<double>();
+    track["bidirectional"] = true;
+    track["events"] =
+        Json::array({{{"name", "quiet"}, {"phase", .15 / length}, {"minSpeed", 2.}},
+                     {{"name", "step"}, {"tag", "ball_r"}, {"phase", .18 / length}, {"reversePhase", .16 / length}},
+                     {{"name", "seam"}, {"phase", 0.}},
+                     {{"name", "step"}, {"tag", "ball_l"}, {"phase", .05 / length}, {"reversePhase", .12 / length}}});
+    const MotionMatching3D match(c, mesh.model, index);
+    MotionQuery3D walk;
+    walk.velocity = {0, 1};
+    const auto left = match.step(c, mesh, walk, .05);
+    check(left.events.size() == 1 && left.events[0].tag == "ball_l" && left.events[0].fraction == 1,
+          "first matching tick reports the end marker, never the seek or loop start");
+    c.frozen = true;
+    const auto held = match.step(c, mesh, walk, .15);
+    c.frozen = false;
+    check(held.events.empty() && match.step(c, mesh, walk, 0).events.empty(),
+          "paused and zero-length steps cannot deliver the previous event twice");
+    const auto right = match.step(c, mesh, walk, .15);
+    check(right.events.size() == 1 && right.events[0].tag == "ball_r" &&
+              std::abs(right.events[0].fraction - .13 / .15) < 1.e-6,
+          "matching honors minSpeed and exact half-open step boundaries");
+    walk.velocity = {0, -1};
+    const auto back = match.step(c, mesh, walk, .25);
+    check(back.events.size() == 3 && back.events[0].tag == "ball_r" && back.events[1].tag == "ball_l" &&
+              back.events[2].name == "seam" && std::abs(back.events[0].phase - .16 / length) < 1.e-6 &&
+              std::abs(back.events[1].fraction - .32) < 1.e-6 && std::abs(back.events[2].fraction - .8) < 1.e-6,
+          "reverse playback enters the far edge of each support window before wrapping the seam");
+    MotionMatching3D::reset(mesh);
+    walk.velocity = {0, 1};
+    walk.pose.emplace()[0].position.x = .6f;
+    check(match.step(c, mesh, walk, .001).events.empty(),
+          "seeking to a matching mid-stride pose does not fire earlier markers");
+    MotionMatching3D::reset(mesh);
+    match.step(c, mesh, {}, .03);
+    walk.pose->at(0).position.x = 0;
+    const auto mixed = match.step(c, mesh, walk, .24);
+    check(mixed.events.size() == 1 && mixed.events[0].tag == "ball_r" && mixed.suppressedEvents == 1 &&
+              mixed.fadeWeight == 1,
+          "a long tick tests the incoming pose weight at each marker, including after the fade completes");
+}
+
+void matchScriptTests(Context& c, const fs::path& root, Json index) {
+    index["clips"][2]["events"] = Json::array(
+        {{{"name", "step"}, {"tag", "ball_l"}, {"phase", .04 / index["clips"][2]["duration"].get<double>()}}});
     constexpr auto file = "assets/scripts/matching.lua";
     const std::string source = R"lua(
         local asset="assets/matching.json"
@@ -292,11 +338,14 @@ void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
                          trajectory={{0,1,0},{0,2,0},{0,3,0}}}
                 local a=c.motionMatch3D("a",asset,q,{seconds=.1,output="motion"})
                 assert(not a.decision and a.clip=="Jog" and a.support[1]==.5 and a.rootDelta[3]==.5)
+                assert(#a.events==0 and a.suppressedEvents==1)
                 local info=c.motionMatch3D("a").decision
                 assert(info.observed and info.reason=="match" and info.evaluated>0 and info.pruned>0)
                 assert(#info.desired==3 and info.matched[3][2]==3 and info.selected.total<info.continuing.total)
                 assert(c.animationGraph3D("a")==nil)
                 c.animationGraph3D("a",false)
+                local steps=c.motionMatch3D("b",asset,q,{seconds=.08,output="events"})
+                assert(#steps==1 and steps[1].tag=="ball_l" and math.abs(steps[1].fraction-.5)<1e-6)
                 assert(c.motionMatch3D("b",asset,q,{output="pose"})==nil)
                 c.motionMatch3D("b",false)
                 assert(c.motionMatch3D("b")==nil)
@@ -331,7 +380,7 @@ void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
     rejects([&] { readOnly.call("draw", c); }, "draw cannot mutate motion matching");
     for (const auto* argsText :
          {"{velocity={1}}", "{turn=2}", "{pose={1,2,3}}", "{trajectory={{1,2}}}",
-          "{goal={velocity={0,1},turnSpeed=-1}}", "{goal={yaw=30}}", "nil,{output='events'}", "nil,{seconds=.3}"}) {
+          "{goal={velocity={0,1},turnSpeed=-1}}", "{goal={yaw=30}}", "nil,{output='markers'}", "nil,{seconds=.3}"}) {
         const auto invalid = std::string(R"(return {update=function(c) c.motionMatch3D("b","assets/matching.json",)") +
                              argsText + ") end}";
         writeBytes(root / bad, Bytes(invalid.begin(), invalid.end()));
@@ -544,6 +593,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     matchStartTests(db);
     matchStrideTests(c, mesh, index);
     matchDirectionTests(c, mesh, index);
+    matchMarkerTests(c, mesh, index);
     matchTurnTests(rig, index);
     matchedContactTests(c, rig, index);
     MotionQuery3D corner;
@@ -578,6 +628,9 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     bad("/clips/0/stance", "Idle_Loop");
     bad("/clips/0/bidirectional", true);
     bad("/clips/1/bidirectional", "yes");
+    bad("/clips/1/events", Json::array({{{"name", "step"}, {"phase", 1}}}));
+    bad("/clips/1/events", Json::array({{{"name", "step"}, {"phase", .2}, {"reversePhase", .3}}}));
+    bad("/settings/minEventWeight", 1.01);
     bad("/settings/interval", -1);
     bad("/weights/poseVelocity", -1);
     const auto idle = match.step(c, mesh, {}, .025);
@@ -635,12 +688,21 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     mesh = initial;
     auto transit = index;
     transit["clips"][3]["next"] = "Jog";
+    transit["clips"][3]["events"] = Json::array({{{"name", "finish"}, {"phase", 1.}}});
+    transit["clips"][2]["events"] =
+        Json::array({{{"name", "enter"}, {"phase", .025 / transit["clips"][2]["duration"].get<double>()}}});
+    transit["settings"]["minEventWeight"] = 0;
     const MotionMatching3D oneShot(c, mesh.model, transit);
     MotionQuery3D sprint;
     sprint.velocity = {0, 9};
     for (int i = 0; i < 3; ++i)
         check(oneShot.step(c, mesh, sprint, .2).clip == "Sprint", "one-shot plays until its final interval");
     const auto tail = oneShot.step(c, mesh, sprint, .1);
+    const auto untilEnd = transit["clips"][3]["duration"].get<double>() - .6;
+    check(tail.events.size() == 2 && tail.events[0].name == "finish" && tail.events[1].name == "enter" &&
+              std::abs(tail.events[0].fraction - untilEnd / .1) < 1.e-5 &&
+              std::abs(tail.events[1].fraction - (untilEnd + .025 / 1.5) / .1) < 1.e-5,
+          "one-shot exit and successor markers share the entire step clock");
     check(tail.clip == "Jog" && tail.decision.reason == "next" && tail.time > 0 &&
               std::abs(tail.rootDelta.z - .85f) < 1.e-4f,
           "one-shot carries fractional time and root travel to its successor without selecting itself again");

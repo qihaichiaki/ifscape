@@ -8,7 +8,12 @@ struct MotionFeet;
 using MotionFeatures = std::array<float, 35>;
 
 struct MotionTrack {
+    struct Marker {
+        std::string name, tag;
+        double phase = 0, reversePhase = 0, minSpeed = 0;
+    };
     std::string name;
+    std::vector<Marker> markers;
     std::shared_ptr<const RootCurve> root;
     std::optional<Vec2> velocity;
     double duration = 0;
@@ -44,7 +49,7 @@ struct MotionDatabase {
     std::vector<MotionFeatures> rows;
     std::vector<Block> blocks;
     std::shared_ptr<const MotionFeet> feet;
-    double interval = 0, fade = 0, bias = 0, minRate = 0, maxRate = 0;
+    double interval = 0, fade = 0, bias = 0, minRate = 0, maxRate = 0, minEventWeight = .5;
 
     MotionDatabase(const Rig&, const std::string& model, const Json& index);
     MotionFeatures sample(size_t track, double time) const;

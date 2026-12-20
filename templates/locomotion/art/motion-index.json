@@ -13,6 +13,10 @@
     },
     {
       "clip": "Walk",
+      "events": [
+        {"name":"step","tag":"ball_l","phase":0.096573,"reversePhase":0.495327,"minSpeed":0.24543},
+        {"name":"step","tag":"ball_r","phase":0.595016,"reversePhase":0.996262,"minSpeed":0.24543}
+      ],
       "stance": "Idle_Loop",
       "bidirectional": true,
       "velocity": [
@@ -22,6 +26,10 @@
     },
     {
       "clip": "Jog",
+      "events": [
+        {"name":"step","tag":"ball_l","phase":0.048889,"minSpeed":0.24543},
+        {"name":"step","tag":"ball_r","phase":0.542222,"minSpeed":0.24543}
+      ],
       "velocity": [
         0,
         5.862572
@@ -29,6 +37,10 @@
     },
     {
       "clip": "Sprint",
+      "events": [
+        {"name":"step","tag":"ball_l","phase":0.055901,"minSpeed":0.24543},
+        {"name":"step","tag":"ball_r","phase":0.602484,"minSpeed":0.24543}
+      ],
       "velocity": [
         0,
         8.830779
@@ -36,10 +48,18 @@
     },
     {
       "clip": "Turn90_L",
+      "events": [
+        {"name":"step","tag":"ball_l","phase":0.495833},
+        {"name":"step","tag":"ball_r","phase":0.204167}
+      ],
       "next": "Idle_Loop"
     },
     {
       "clip": "Turn90_R",
+      "events": [
+        {"name":"step","tag":"ball_l","phase":0.475},
+        {"name":"step","tag":"ball_r","phase":0.208333}
+      ],
       "next": "Idle_Loop"
     }
   ]

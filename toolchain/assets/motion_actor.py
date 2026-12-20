@@ -134,7 +134,61 @@ class Actor:
             self.report["warnings"] = ["noAnkleCorrection"]
         if extra:
             self.report["measured"] = extend(rig, nodes, feet, clips, extra)
+        self.steps(source, clips)
         return recipe
+
+    def steps(self, source, clips):
+        """Transfer the two synchronized gait contacts to native clip time."""
+        events = self.gait.get("events", [])
+        require(isinstance(events, list), "/events", "Expected a gait event list.")
+        footfalls = [v for v in events if isinstance(v, dict) and v.get("name") == "step"]
+        if not footfalls:
+            return
+        sync = [0, 0.5]
+        steps = [next((v for v in footfalls if v.get("phase") == p), None) for p in sync]
+        if self.gait.get("sync") != sync or len(footfalls) != 2 or not all(steps):
+            self.report.setdefault("warnings", []).append("manualStepTiming")
+            return
+        spans = self.config.get("support")
+        for i, clip in enumerate(clips[1:], 1):
+            if i < len(source):
+                phases = source[i].get("sync", sync)
+                require(
+                    isinstance(phases, list)
+                    and len(phases) == 2
+                    and all(number(p, 0, 1) and p < 1 for p in phases)
+                    and phases[0] != phases[1],
+                    f"/clips/{i}/sync",
+                    "Choose the two foot phases in [0,1).",
+                )
+            else:
+                measured = self.report["measured"][i - len(source)]
+                phases = [v["start"] for v in measured["contacts"]]
+            clip["events"] = [dict(event, phase=p) for event, p in zip(steps, phases)]
+            if not clip.get("bidirectional"):
+                continue
+            if spans is None:
+                self.report.setdefault("warnings", []).append("noReverseContact")
+                continue
+            require(
+                isinstance(spans, list)
+                and len(spans) > i - 1
+                and isinstance(spans[i - 1], list)
+                and len(spans[i - 1]) == 2,
+                "/properties/locomotion/support",
+                "Expected both support spans for the reversible gait.",
+            )
+            # Running backwards touches down at the end of the forward
+            # support window. Undo the common clock's half-stride remap.
+            for side, (event, span) in enumerate(zip(clip["events"], spans[i - 1])):
+                require(
+                    number(span, 0, 1) and 0 < span < 1,
+                    f"/properties/locomotion/support/{i - 1}/{side}",
+                    "Choose a support span between zero and one cycle.",
+                )
+                gap = (phases[1 - side] - phases[side]) % 1
+                distance = gap * min(1, 2 * span) + (1 - gap) * max(0, 2 * span - 1)
+                event["reversePhase"] = round((phases[side] + distance) % 1, 6) % 1
 
 
 def extend(rig, nodes, feet, clips, names):

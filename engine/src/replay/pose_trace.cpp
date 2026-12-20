@@ -90,6 +90,10 @@ void playback(Json& out, const Mesh& mesh, uint64_t frame, bool held) {
     } else if (auto match = MotionMatching3D::inspect(mesh)) {
         out["phase"] = match->phase;
         out["fadeWeight"] = match->fadeWeight;
+        if (evaluated && !match->events.empty())
+            out["events"] = animation::eventsStatus(*match);
+        if (evaluated && match->suppressedEvents)
+            out["suppressed"] = match->suppressedEvents;
         if (evaluated && match->changed) {
             // The clip may last seconds. Only the source fade describes
             // this transition, and the first pose can be a direct cut.

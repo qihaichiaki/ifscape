@@ -218,6 +218,8 @@ def bake(rig, config):
                 row["stance"] = clip["stance"]
             if clip.get("bidirectional"):
                 row["bidirectional"] = True
+            if "events" in clip:
+                row["events"] = clip["events"]
             report.append(row)
             clip.update(duration=track.duration, rows=np.round(values, 6).tolist())
         # Normalize by RMS distance for a whole vector group. Per-component
