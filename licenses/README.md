@@ -23,9 +23,11 @@
 
 Recast Navigation 取自 v1.6.0 的修订 `6dc1667f580357e8a2154c28b7867bea7e8ad3a7`。随附 Recast 栅格化与分层、Detour、DetourTileCacheBuilder 和 DetourObstacleAvoidance 所需源码。DetourTileCacheBuilder.cpp 内标有 Ifscape 的改动为固定长度的相邻区域表添加了容量检查。
 
-NotoSansSC.ttf 原始文件的 SHA-256 为 `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`。MaShanZheng-Regular.ttf 原始文件的 SHA-256 为 `6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb`。生成脚本和字体子集的来源位于游戏的 art 目录。模型、角色、场景插图、图标、音乐和音效来自本项目的程序化创作。
+NotoSansSC.ttf 原始文件的 SHA-256 为 `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`。MaShanZheng-Regular.ttf 原始文件的 SHA-256 为 `6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb`。生成脚本和字体子集的来源位于相应示例的 art 目录。
 
-## 若境原创素材与测试样本
+## 模板、示例与测试样本
+
+「第三人称运动」模板使用 Quaternius 制作的 [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 人物、骨骼和动作，原作标注 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)。模板提取了八个动作，并增加三段原地步态。来源及转换步骤见模板内的 `NOTICE.txt` 和 `art/SOURCE.md`。各游戏自行选用的素材请参阅随游戏提供的署名和许可文件。
 
 若境的示例游戏与模板中的原创素材供本地体验，其他用途由项目所有者授权。《汐光游记》的静态标题使用重命名字形子集 `TidekeeperDisplay.ttf`。原字体版权归 The Ma Shan Zheng Project Authors（2018）所有，子集保留 [SIL OFL 1.1 声明](MaShanZheng.txt)。
 
@@ -35,4 +37,6 @@ NotoSansSC.ttf 原始文件的 SHA-256 为 `a3041811a78c361b1de50f953c805e024495
 
 Web 包用 [Emscripten 4.0.16](https://github.com/emscripten-core/emscripten/tree/4.0.16) 构建。保留 [Emscripten](Emscripten.txt)、[emsdk](emsdk.txt)、[musl](musl.txt) 与 LLVM 项目中 [libc++](libcxx.txt)、[libc++abi](libcxxabi.txt)、[libunwind](libunwind.txt)、[compiler-rt](compiler-rt.txt)、[libc](llvm-libc.txt) 的声明。SDK 版本和 Windows 下载校验值固定在 scripts/bootstrap.py。
 
-Windows 包使用 MSVC 的静态运行库和系统图形、窗口及音频 API。编译器、完整 SDK、Python、CMake、Ninja、Pillow、NumPy、Playwright、FontTools 和浏览器均留在开发端，游戏发行包中不分发这些工具。
+Windows 游戏发行包使用 MSVC 的静态运行库和系统图形、窗口及音频 API，不分发编译器、完整 SDK、Python、CMake、Ninja、Pillow、NumPy、Playwright、FontTools 和浏览器。
+
+Windows 创作工作包另附 CPython 和资源制作工具。解释器的声明见 `Runtime/LICENSE.txt`，Pillow、NumPy 等依赖的声明见 `Engine/.local/tools/python` 中各自的 `.dist-info/licenses` 目录。
