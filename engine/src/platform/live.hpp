@@ -2,6 +2,7 @@
 #include "runtime/runtime.hpp"
 #ifdef IFSCAPE_DEV
 #include "preview_entities.hpp"
+#include <memory>
 #endif
 #include <windows.h>
 #include <chrono>
@@ -19,6 +20,25 @@ public:
         const bool requested = show_;
         show_ = false;
         return requested;
+    }
+    // Sleep only after the first draw of an explicitly owned preview.
+    // Keep pumping Win32 even when no more Studio commands are coming.
+    bool waitForCommand(Runtime& runtime) {
+        if (!standby_)
+            return false;
+        if (!runtime.paused()) {
+            if (WaitForSingleObject(standby_->owner, 0) == WAIT_TIMEOUT)
+                return false;
+            runtime.context().quit();
+            return true;
+        }
+        const auto reason = standby_->wait(!pending_.empty());
+        if (reason == WAIT_OBJECT_0 || reason == WAIT_FAILED)
+            runtime.context().quit();
+        // A request can have arrived between the last scan and the wait.
+        // Never apply the ordinary running-player poll interval on wake.
+        next_ = {};
+        return true;
     }
 #endif
     void ready() {
@@ -63,6 +83,41 @@ private:
     Clock::time_point next_{},deadline_{};
 #ifdef IFSCAPE_DEV
     bool show_ = false, preview_ = false;
+    struct Standby {
+        HANDLE owner, changes;
+        Standby(const fs::path& folder, const Json& pid) {
+            if (!pid.is_number_integer() || pid <= 0 || pid > MAXDWORD || pid == GetCurrentProcessId())
+                throw std::invalid_argument("expected a Studio owner process id");
+            owner = OpenProcess(SYNCHRONIZE, FALSE, pid.get<DWORD>());
+            if (!owner)
+                throw std::runtime_error("could not watch the Studio owner process");
+            changes = FindFirstChangeNotificationW(folder.c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+        }
+        Standby(const Standby&) = delete;
+        Standby& operator=(const Standby&) = delete;
+        ~Standby() {
+            if (changes != INVALID_HANDLE_VALUE)
+                FindCloseChangeNotification(changes);
+            CloseHandle(owner);
+        }
+        DWORD wait(bool retry) {
+            const HANDLE events[] = {owner, changes};
+            const bool watch = changes != INVALID_HANDLE_VALUE;
+            // Notifications can be coalesced. Always rearm before scanning
+            // again, retry sharing violations early and bound the fallback.
+            const auto result = MsgWaitForMultipleObjectsEx(watch ? 2 : 1, events,
+                                                            retry   ? 4
+                                                            : watch ? 250
+                                                                    : 10,
+                                                            QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (watch && result == WAIT_OBJECT_0 + 1 && !FindNextChangeNotification(changes)) {
+                FindCloseChangeNotification(changes);
+                changes = INVALID_HANDLE_VALUE;
+            }
+            return result;
+        }
+    };
+    std::unique_ptr<Standby> standby_;
     PreviewEntities entities_;
     // Only the owner of this mailbox can opt in, one request at a time.
     // The command carries no file name, pointer, handle or mapping name.
@@ -123,10 +178,17 @@ private:
                     inspect = [&](const Runtime& rt, Json& result) {
                         return entities_.capture(rt, request, base, result);
                     };
-                report = runtime.playtest()->session(request, preview_, writer, inspect);
+                if (request.value("action", "") == "standby" && preview_) {
+                    report = runtime.playtest()->session({{"action", "status"}}, true);
+                    if (standby_ || !runtime.paused() || runtime.playtest()->opened())
+                        throw std::invalid_argument("standby requires a paused, unowned, hidden preview");
+                    standby_ = std::make_unique<Standby>(folder_, request.at("ownerPid"));
+                } else
+                    report = runtime.playtest()->session(request, preview_, writer, inspect);
                 if (show && report.at("ok") == true) {
                     show_ = true;
                     preview_ = false;
+                    standby_.reset();
                     entities_.clear();
                 }
             } else if (preview_ && request.value("studioPlayback", false))

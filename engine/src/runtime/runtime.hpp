@@ -99,6 +99,7 @@ public:
     void develop(std::unique_ptr<PlaytestIO> io);
     void endDevelop() { playtest_.reset(); }
     Playtest* playtest() const { return playtest_.get(); }
+    bool paused() const { return paused_; }
 #ifndef __EMSCRIPTEN__
     void primeInput(const Input& initial);
     void reveal() {
