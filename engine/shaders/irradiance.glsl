@@ -34,7 +34,7 @@ vec3 sampleFieldSH(int i,vec3 n) {
         fieldData[i].sh[8].rgb*(n.x*n.x-n.y*n.y);
     return max(diffuse,vec3(0));
 }
-vec4 fieldDiffuse(vec3 position,vec3 n) {
+vec4 fieldDiffuse(vec3 position,vec3 n,vec3 surface) {
     if (fieldSettings.x<=0.0) return vec4(0);
     vec3 last=fieldDimensions-1.0;
     vec3 query=position-fieldOrigin;
@@ -42,7 +42,16 @@ vec4 fieldDiffuse(vec3 position,vec3 n) {
     float fade=1.0-smoothstep(.5,1.0,max(edge.x,max(edge.y,edge.z)));
     if (fade<=0.0) return vec4(0);
     float unit=min(fieldSpacing.x,min(fieldSpacing.y,fieldSpacing.z));
-    query+=n*(unit*fieldSettings.z);
+    // At the outside of a closed room all nearby probes can lie behind
+    // the receiver. Renormalizing their small visibility weights would
+    // project the indoor lighting through the roof. Fade to the ambient
+    // fallback according to the available front half-space. Use the
+    // unperturbed normal so a normal map cannot reopen the boundary.
+    vec3 corner=clamp(query+sign(surface)*fieldSpacing,vec3(0),last*fieldSpacing);
+    float support=dot(corner-query,surface);
+    fade*=smoothstep(-.3*dot(abs(surface),fieldSpacing),0.0,support);
+    if (fade<=0.0) return vec4(0);
+    query+=surface*(unit*fieldSettings.z);
     vec3 g=clamp(query/fieldSpacing,vec3(0),last);
     vec3 base=floor(g), f=g-base;
     float sum=0.0;
@@ -70,5 +79,5 @@ vec4 fieldDiffuse(vec3 position,vec3 n) {
     return vec4(rgb*(fieldSettings.y/max(sum,.001)),fieldSettings.x*fade);
 }
 #else
-vec4 fieldDiffuse(vec3 position,vec3 n) { return vec4(0); }
+vec4 fieldDiffuse(vec3 position,vec3 n,vec3 surface) { return vec4(0); }
 #endif

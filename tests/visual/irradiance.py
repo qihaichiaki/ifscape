@@ -31,6 +31,14 @@ return {
         c.set("marble",{position={1.45,1.4,0}})
     end
     if c.frame==7 then c.environment({samples=4,temporalAA=true,horizonOcclusion=true}) end
+    if c.frame==24 then
+        c.environment({samples=1,temporalAA=false,horizonOcclusion=false})
+        c.camera3D({eye={0,1.4,9},target={0,1.4,0},height=2.7})
+    end
+    if c.frame==25 then c.camera3D({eye={0,8,0},up={0,0,-1}}) end
+    if c.frame==26 then c.camera3D({eye={0,7,8},up={0,1,0},height=6.6}) end
+    if c.frame==27 then c.environment({ambient="#bababf",ground="#717f8d"}) end
+    if c.frame==28 then c.environment({irradianceBlend=0}) end
   end
 }
 """
@@ -124,7 +132,7 @@ def render(project, work, reports, jobs):
         with Image.open(reports / name / f"f{f}.png") as im:
             return np.asarray(im.convert("RGB"), dtype=np.int16)
 
-    stages = run("native", "gl43", [0, 1, 2, 3, 4, 5, 6, 23])
+    stages = run("native", "gl43", [0, 1, 2, 3, 4, 5, 6, 23, 24, 25, 26, 27, 28])
     fallback = run("fallback", "gl33", [0, 1, 2, 3, 4, 5])
     require(not np.any(image(0)), "room should have no direct illumination")
     require(np.array_equal(image(0), image(4)), "blend zero still changes indirect light")
@@ -152,6 +160,10 @@ def render(project, work, reports, jobs):
         "second diffuse pass or intensity response missing",
     )
     require(np.abs(image(6) - image(23)).mean() < 1 and stages[23]["enabled"], "temporal combination")
+    for f in (24, 25, 26):
+        exterior = image(f)
+        require(exterior.max() <= 2, (f, exterior.max(), exterior.mean(), "inside light leaked through exterior"))
+    require(image(27).mean() > 15 and np.array_equal(image(27), image(28)), "exterior lost its local environment")
     return {"leak": blocked, "unoccluded": unblocked, "runtime": stages[2], "fallback": fallback[2]}
 
 
