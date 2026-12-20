@@ -12,6 +12,15 @@ struct SurfaceOutput {
     float4 motion : SV_Target1;
 #endif
 };
+// Reject hidden fragments before invoking costly inline ray queries.
+void DepthPS(Vertex i, bool incoming : SV_IsFrontFace) {
+    DrawData item = draws[drawId];
+    bool front = incoming != ((item.flags.y & Flipped) != 0);
+    if (!front && !(item.flags.y & TwoSided)) discard;
+    coverage(i, item);
+    if (item.properties.x > 0 && !(item.flags.y & Terrain) &&
+        i.color.a * surfaceMap(item.maps.x, i.uv).a < item.properties.x) discard;
+}
 // Optically thin gauze leaves the focal plane behind it intact.
 float FocusPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     DrawData item = draws[drawId];

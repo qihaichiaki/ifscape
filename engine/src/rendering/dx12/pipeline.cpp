@@ -32,7 +32,7 @@ Pipeline Pass::build(Device& d) const {
     ds.DepthWriteMask = depth == Depth::Write || depth == Depth::ReverseWrite ? D3D12_DEPTH_WRITE_MASK_ALL
                                                                               : D3D12_DEPTH_WRITE_MASK_ZERO;
     ds.DepthFunc = depth == Depth::ReverseRead || depth == Depth::ReverseWrite ? D3D12_COMPARISON_FUNC_GREATER_EQUAL
-                   : depth == Depth::Sky                                       ? D3D12_COMPARISON_FUNC_EQUAL
+                   : depth == Depth::Equal                                     ? D3D12_COMPARISON_FUNC_EQUAL
                                                                                : D3D12_COMPARISON_FUNC_LESS_EQUAL;
     ds.FrontFace.StencilFailOp = ds.FrontFace.StencilDepthFailOp = ds.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
     ds.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;

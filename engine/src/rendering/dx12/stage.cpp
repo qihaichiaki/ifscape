@@ -3,6 +3,8 @@
 #include "MeshVS.dxil.hpp"
 #include "MeshPS.dxil.hpp"
 #include "RayMeshPS.dxil.hpp"
+#include "DepthPS.dxil.hpp"
+#include "MotionVS.dxil.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "SkyPS.dxil.hpp"
 #include <algorithm>
@@ -36,7 +38,7 @@ Stage::Stage(Device& d, Assets& a, Images& images)
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
-    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Sky}.build(d);
+    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Equal}.build(d);
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
@@ -55,7 +57,11 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             throw std::runtime_error("D3D12 shadows require DXR Tier 1.1");
         if (!rays_) {
             const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_RayMeshPS);
-            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            const auto prepass = shader(dxil_DepthPS);
+            depthOnly_ = Pass{vertex, prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            motionDepth_ =
+                Pass{shader(dxil_MotionVS), prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
+            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::Equal}.build(d_);
             shadowAlpha_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d_);
             rays_ = std::make_unique<RayScene>(d_);
         }
@@ -91,6 +97,15 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(6, lights);
     cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
+    if (tracing_) {
+        cmd->OMSetRenderTargets(0, nullptr, false, &z);
+        cmd->SetPipelineState(temporal ? motionDepth_.Get() : depthOnly_.Get());
+        indirect_.execute(0, scene.opaque);
+        ++passes_;
+        if (!temporal)
+            cmd->OMSetRenderTargets(1, &hdr, false, &z);
+        d_.mark("depthPrepass");
+    }
     auto* opaque = temporal ? temporal_.attach(hdr, z, tracing_) : (tracing_ ? shadowSolid_.Get() : solid_.Get());
     if (scene.opaque) {
         cmd->SetPipelineState(opaque);
