@@ -1,0 +1,74 @@
+{
+  "id": "orrery",
+  "title": "星仪陈列室",
+  "width": 1440,
+  "height": 864,
+  "seed": 17,
+  "scene": "scenes/salon.json",
+  "script": "assets/scripts/main.lua",
+  "player": {
+    "windowsRenderer": "d3d12",
+    "fullscreen": false,
+    "screenshots": true
+  },
+  "config": {
+    "views": [
+      {
+        "name": "全景",
+        "target": [
+          -0.042,
+          0.868,
+          0.11
+        ],
+        "yaw": 4.386,
+        "pitch": 7.14,
+        "radius": 5.165,
+        "fov": 29.6,
+        "focus": 4.89,
+        "aperture": 32
+      },
+      {
+        "name": "天球仪",
+        "target": [
+          -0.291,
+          0.838,
+          -0.116
+        ],
+        "yaw": -9.2,
+        "pitch": 7.4,
+        "radius": 3.12,
+        "fov": 17.8,
+        "focus": 2.82,
+        "aperture": 16
+      },
+      {
+        "name": "聚光",
+        "target": [
+          -0.762,
+          0.278,
+          0.55
+        ],
+        "yaw": 12.5,
+        "pitch": 28,
+        "radius": 3.4,
+        "fov": 19.8,
+        "focus": 3.4,
+        "aperture": 38
+      },
+      {
+        "name": "琥珀",
+        "target": [
+          0.712,
+          0.646,
+          0.302
+        ],
+        "yaw": 22,
+        "pitch": 10.2,
+        "radius": 3.86,
+        "fov": 23.5,
+        "focus": 3.63,
+        "aperture": 39
+      }
+    ]
+  }
+}
