@@ -2,6 +2,7 @@
 #include <ifscape/ifscape.hpp>
 #include <array>
 #include <span>
+#include "hull.hpp"
 
 namespace ifscape::cloth {
 using Face = std::array<uint32_t, 3>;
@@ -13,6 +14,7 @@ struct Anchor {
     glm::mat3 basis{1};
     Vec3 origin{0};
     std::vector<Obstacle> obstacles; // relative to origin
+    std::vector<Hull> hulls;
 };
 class Solver {
   public:

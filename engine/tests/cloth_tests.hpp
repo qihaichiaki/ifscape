@@ -34,6 +34,37 @@ void clothTests() {
     check(s.points.front().at.z > .4079f && s.points[1].at.z > .4079f, "cloth resists fast capsule");
     s = panel();
     mount.obstacles.clear();
+    const auto slab = [](float offset) {
+        cloth::Hull h;
+        Mat4 joint(1);
+        joint[3].z = offset;
+        h.begin(joint);
+        for (float x : {-.6f, .6f})
+            for (float y : {-.1f, .1f})
+                for (float z : {-.02f, .02f})
+                    h.add({x, y, z});
+        return h;
+    };
+    mount.hulls.push_back(slab(-.3f));
+    step(0);
+    mount.hulls[0] = slab(.3f);
+    step();
+    check(std::abs(s.points[0].at.z - .328f) < .00001f && std::abs(s.points[1].at.z - .328f) < .00001f,
+          "cloth resists a convex body moving 15 widths in one step");
+    check(s.points[2].at.z == 0 && s.points[3].at.z == 0, "swept cloth hull preserves pins");
+    cloth::HullStep motion;
+    cloth::HullStep::Contact contact;
+    motion.prepare(slab(0), slab(0), 0, 1, Vec3(0), input.thickness);
+    check(motion.project({-2, 0, -.3f}, {.8f, 0, .1f}, true, contact), "crossing survives slab clipping");
+    check(!motion.project({-2, 0, -.3f}, {.8f, 0, -.1f}, true, contact), "grazing path outside cloth hull");
+    check(!motion.project({0, 0, -.028f}, {0, 0, -.5f}, true, contact),
+          "cloth hull does not pull separating points back");
+    check(!motion.project({-2, 0, -.02f}, {0, 0, .3f}, true, contact), "disjoint crossing intervals miss a hull");
+    input.hulls = {{"wrist", "wrist"}};
+    rejects([&] { input.validate(); }, "duplicate hull joint");
+    input.hulls.clear();
+    s = panel();
+    mount.hulls.clear();
     s.faces.push_back({0, 1, 3});
     rejects([&] { step(0); }, "duplicate cloth triangles");
     s = panel();

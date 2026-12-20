@@ -14,7 +14,8 @@ def describe():
         "target": "布料实体，或只挂一件布料的角色。暂停后传 ticks、generation、scene 可锁定现场。",
         "frame": "按冻结的实际姿势取样，不能传非零 timeOffset。离线可传 recording，image:true 返回同镜头干净 PNG。",
         "coordinates": "胶囊端点和 markers.position 为世界米，screen 为画面逻辑像素。inFrame 未测遮挡。",
-        "stats": "stretch 是最大边相对伸长，不是力。pinOverlap 为固定点，overlap 为自由点。胶囊从 0 起，-1 为地面。",
+        "stats": "stretch 为最大边相对伸长。pinOverlap 为固定点，overlap 为自由点。capsule 和 hull 从 0 起，-1 为地面。",
+        "hulls": "传 hulls:true 读取当前蒙皮凸体的世界空间顶点，包含布料厚度。按 settings.hulls 顺序返回。",
         "edit": "有 path 时，将 authored 中的胶囊数组改好后用 edit 提交。修改后请重新运行到目标帧再检查。",
     }
 
@@ -81,7 +82,8 @@ def capsules(frame, key, settings):
 def sample(session, args):
     from toolchain.inspection.study import _project
 
-    require(args.keys() <= paused_view.FRAME_ARGS | {"id"}, "布料检查中有未知参数。")
+    require(args.keys() <= paused_view.FRAME_ARGS | {"id", "hulls"}, "布料检查中有未知参数。")
+    require(type(args.get("hulls", False)) is bool, "hulls 应为布尔值。")
     require(type(args.get("image", False)) is bool, "image 应为布尔值。")
     require(args.get("timeOffset", 0) == 0, "请步进或定位到目标帧。动作预览不求解布料。")
     frame = paused_view.prepare(session, args, allow_game_scene=True)
@@ -116,6 +118,8 @@ def sample(session, args):
         markers=markers,
         capsules=volumes,
     )
+    if args.get("hulls") and stats.get("hullSamples"):
+        report["hulls"] = frame.draw({"clothHulls": key})["clothHulls"]
     if frame.report["scene"] == session.doc.scene:
         draft = session.doc.current["entities"].get(key, {})
         mesh = draft.get("mesh") or {}

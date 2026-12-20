@@ -2,6 +2,7 @@
 #include "playtest/motion.hpp"
 #include "playtest/pixels.hpp"
 #include "playtest/sequence.hpp"
+#include "physics/cloth/surface.hpp"
 #include "scene/components.hpp"
 #include <ifscape/input_track.hpp>
 #include <algorithm>
@@ -188,6 +189,16 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
     const World::DocumentLoader read = [&](const std::string& name) { return c.readJson(name); };
     scene::MaterialLibrary library(read);
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
+    if (request.contains("clothHulls")) {
+        const auto& e = c.world.get(request.at("clothHulls").get<std::string>());
+        if (!e.mesh || !e.mesh->deformation || !e.mesh->cloth || e.mesh->deformation->input != e.mesh->cloth)
+            throw std::invalid_argument("clothHulls needs a solved garment");
+        const auto& anchor = e.mesh->deformation->solver.frame();
+        auto& clouds = result["clothHulls"] = Json::array();
+        for (const auto& shape : anchor.hulls)
+            clouds.push_back(shape.vertices(anchor.origin, e.mesh->cloth->thickness));
+        return result;
+    }
     if (request.contains("inputTrack")) {
         result["inputTrack"] = sampleInput(request.at("inputTrack"));
         return result;

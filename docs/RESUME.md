@@ -41,6 +41,7 @@ python -B -m tests --list
 - [角色制作](studio-3d.md)可配置上身层、生成和试用角色、重做及撤销。楼梯和起跳过渡有 [inspect --pose](pose_trace.md) 与 `tests/regression/stairs3d.py`。连续坡面已验证，下行台阶仍有少数脚步时刻未贴合。
 - 玻璃折射、介质吸收和太阳焦散见 [原生渲染](native-gpu.md)。`templates/optics` 有可重建的资产、控制和回放。用 `asset swatch`、Studio 材质库和 `material.compare` 试材质，`pixel.searchSun` 比较焦散。实时反弹支持[随镜头移动和分帧采光](lighting.md#沿街道和地形移动)。可用 `tests/visual/irradiance.py --renderer d3d12` 的隔墙、跳转和分帧场景检查。
 - D3D12 的 `environment.renderScale` 可在 0.5 至 1 调节，降低内部渲染像素，时域输出回到显示分辨率。Windows [耳机空间声](audio.md)用 `c.headphones(true,4)` 显式预热，UI 和音乐走原立体声。角色动作匹配可从预制件生成索引，和动画图交接时延续动作。第三人称模板按 M 体验[动态布料](cloth3d.md)，查看 `/cloth3d/mantle` 获取最坏边拉伸与挂点冲突。独立原生试验 `tests/visual/cloth.py` 核对模拟、可见面和光追阴影。
+- Windows 新增快门运动模糊、自动曝光、当前帧遮挡剔除、[分簇几何](lod.md)与[绒面](materials.md)，原生回归入口为 `tests/visual/{shutter,exposure,visibility,clusters,material_layers}.py`。Studio 已支持分区地形雕刻、候选笔迹对比、跨骨架换装。角色骨链支持辅助节点，离线重定向可用 `--omit`。对第三人称模板运行 `inspect templates/locomotion --script art/fitting.json --cloth-fit mantle --headless --json` 可测蒙皮和显示布面的交线，5 个蒙皮凸体与 6 个胶囊共同约束披风。
 - 查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 

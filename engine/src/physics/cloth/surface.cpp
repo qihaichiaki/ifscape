@@ -1,4 +1,5 @@
 #include "surface.hpp"
+#include "hull_source.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
@@ -116,9 +117,18 @@ void Surface::deform(const Solver& solver, const Proxy& proxy) {
         std::copy_n(glm::value_ptr(projected), 3, row + 6);
     }
 }
-void Instance::step(const Context& c, const Entity& e, float dt) {
+void Instance::step(const Context& c, Assets& assets, const Entity& e, float dt) {
     const Mat4 matrix = c.world.matrix(e.id);
-    Anchor target{glm::mat3(matrix), Vec3(matrix[3]), {}};
+    Anchor target{glm::mat3(matrix), Vec3(matrix[3]), {}, {}};
+    if (!input->hulls.empty()) {
+        const auto& parent = c.world.get(e.parent);
+        if (!parent.mesh || parent.mesh->model.starts_with("@") || parent.mesh->cloth ||
+            !parent.mesh->instances.empty())
+            throw std::invalid_argument("cloth hulls require a glTF parent");
+        if (!hulls || !hulls->matches(*parent.mesh))
+            hulls = std::make_shared<HullSource>(assets, *parent.mesh, *input);
+        hulls->fit(c, e.parent, target.origin, target.hulls);
+    }
     target.obstacles.reserve(input->capsules.size());
     const auto endpoint = [&](Vec3 p, const std::string& node) {
         if (node.empty())
@@ -149,7 +159,7 @@ void update(Context& c, Assets& assets, float dt) {
                 state = std::make_shared<Instance>(assets, entity);
             else if (state.use_count() > 1)
                 state = std::make_shared<Instance>(*state);
-            state->step(c, entity, dt);
+            state->step(c, assets, entity, dt);
         } catch (const std::exception& error) {
             throw std::runtime_error(id + ".mesh.cloth: " + error.what());
         }

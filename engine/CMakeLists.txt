@@ -66,6 +66,8 @@ add_library(ifscape_core STATIC
   src/rendering/morph_source.cpp
   src/rendering/primitives.cpp
   src/physics/cloth/solver.cpp
+  src/physics/cloth/hull.cpp
+  src/physics/cloth/hull_source.cpp
   src/physics/cloth/proxy.cpp
   src/physics/cloth/surface.cpp
   src/physics/character3d.cpp

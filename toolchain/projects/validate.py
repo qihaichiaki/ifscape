@@ -511,7 +511,9 @@ class Check:
             else:
                 self.reference(loc + "/proxy", proxy)
         for key in (
-            options.keys() - limits.keys() - {"floor", "pin", "substeps", "iterations", "wind", "capsules", "proxy"}
+            options.keys()
+            - limits.keys()
+            - {"floor", "pin", "substeps", "iterations", "wind", "capsules", "proxy", "hulls"}
         ):
             self.issue(loc + "/" + pointer(key), "unknown cloth field")
         if options.get("pin", "top") not in ("left", "right", "bottom", "top", "back", "front"):
@@ -529,6 +531,21 @@ class Check:
         counts = options.get("substeps", 4), options.get("iterations", 3)
         if any(type(x) is not int or not 1 <= x <= 16 for x in counts) or counts[0] * counts[1] > 64:
             self.issue(loc, "expected 1..16 substeps and iterations, product <=64")
+        hulls = options.get("hulls", [])
+        if not isinstance(hulls, list) or len(hulls) > 16:
+            self.issue(loc + "/hulls", "expected up to 16 cloth hulls")
+        else:
+            for i, group in enumerate(hulls):
+                if (
+                    not isinstance(group, list)
+                    or not 1 <= len(group) <= 16
+                    or not all(
+                        isinstance(key, str) and 0 < len(key.encode("utf-8")) <= 4096 and "\0" not in key
+                        for key in group
+                    )
+                    or len(set(group)) != len(group)
+                ):
+                    self.issue(f"{loc}/hulls/{i}", "expected 1..16 distinct parent joints")
         caps = options.get("capsules", [])
         if not isinstance(caps, list) or len(caps) > 32:
             self.issue(loc + "/capsules", "expected up to 32 cloth capsules")

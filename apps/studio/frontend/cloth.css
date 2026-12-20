@@ -19,6 +19,7 @@
 }
 .cloth-desk .cloth-peak b{font-size:21px;font-weight:500;color:var(--gold)}
 .cloth-hit b{color:#ff9490}
+.cloth-hit[data-hull] b{color:var(--mint);white-space:nowrap}
 .cloth-item b{color:var(--mint);font:12px var(--mono)}
 .cloth-item .clip{flex:1;text-align:left}
 .cap-row{display:flex;align-items:center;gap:6px;margin:6px 0;color:var(--muted)}

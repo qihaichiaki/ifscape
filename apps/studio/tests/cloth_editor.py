@@ -39,10 +39,12 @@ def exercise(page, run, reports):
     ]
     command(page, run, "drive", {"steps": steps})
     command(page, run, "select", {"id": "actor"})
-    report = run.op("cloth.sample", dict(id="actor", ticks=33))
+    report = run.op("cloth.sample", dict(id="actor", ticks=33, hulls=True))
     stats, volumes = report["stats"], report["capsules"]
     require(report["id"] == "mantle" and "path" not in report and report["solved"], "Wrong live cloth")
     require(len(volumes) == 6 and volumes[0]["nodeA"] == "spine_03", volumes)
+    require(len(stats["hullSamples"]) == 5 and min(stats["hullSamples"]) > 10, stats)
+    require(len(report["hulls"]) == 5 and all(8 <= len(cloud) <= 192 for cloud in report["hulls"]), "Incomplete hull")
     a, b = stats["edgePoints"]
     require(stats["stretch"] > 0 and dist(a, b) > 0.001, stats)
     require(dist(stats["edgeCenter"], [(x + y) / 2 for x, y in zip(a, b)]) < 1e-5, stats)
@@ -51,6 +53,8 @@ def exercise(page, run, reports):
     press(page, "cloth")
     ready(page)
     shot(page, reports / "cloak.png")
+    page.uncheck("#clothHulls")
+    require(page.locator("[data-hull]").count() == 5, "Missing fitted regions")
     # The right arm is separated from the torso in this focused pose.
     box = page.locator("#lightFrame").bounding_box()
     page.mouse.click(box["x"] + box["width"] * 0.577, box["y"] + box["height"] * 0.33)
@@ -60,6 +64,10 @@ def exercise(page, run, reports):
     page.click(".cloth-peak")
     ready(page)
     shot(page, reports / "shoulder.png")
+    page.click('[data-hull="0"]')
+    ready(page)
+    require(page.is_checked("#clothHulls"), "Focus did not restore the fitted body")
+    shot(page, reports / "chest.png")
     press(page, "dismiss")
     state = inspect(run)
     require(state["ticks"] == 33 and not state["dirty"], "Inspection advanced or modified the game")
@@ -141,7 +149,7 @@ def outfit(page, run, reports):
     page.wait_for_selector("#propQueue")
     ready(page)
     offsets = [float(v.input_value()) for v in page.locator("[data-offset]").all()]
-    require("spine_03" in page.inner_text("#propApply") and offsets == [0, 0.136, -0.177], offsets)
+    require("spine_03" in page.inner_text("#propApply") and offsets == [0, 0.136, -0.185], offsets)
     page.click("#propQueue")
     page.fill("#boneFilter", "hand_r")
     page.click('[data-bone][title="hand_r"] span')

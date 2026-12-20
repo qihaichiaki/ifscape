@@ -136,7 +136,7 @@ class CapsuleEditing(TestCase):
 
     def test_preview_attachment_keeps_prefab_offsets_and_runtime_id_free(self):
         data = self.op("catalog.preview", source="prefab:mantle")["item"]
-        self.assertEqual(data["attachment"]["position"], [0, 0.136, -0.177])
+        self.assertEqual(data["attachment"]["position"], [0, 0.136, -0.185])
         args = dict(add=[dict(source="prefab:mantle", parent="actor", parentNode="spine_03")])
         plan = self.op("plan", **args)
         self.assertEqual(
@@ -144,9 +144,23 @@ class CapsuleEditing(TestCase):
         )
         self.assertFalse(self.s.doc.patch)
         self.op("compose", **args)
-        self.assertEqual(self.s.doc.current["entities"]["actor_mantle"]["position"], [0, 0.136, -0.177])
+        self.assertEqual(self.s.doc.current["entities"]["actor_mantle"]["position"], [0, 0.136, -0.185])
         self.op("undo")
         self.assertFalse(self.s.doc.patch)
+
+    def test_skinned_regions_are_a_single_undoable_override(self):
+        path = self.path.rsplit("/", 1)[0] + "/hulls"
+        for groups in ([[]], [["spine_03", "spine_03"]], [["missing"]], [["spine_01"]] * 17):
+            with self.subTest(groups=groups), self.assertRaises(Problem):
+                self.op("edit", changes=[dict(path=path, value=groups)])
+        self.assertFalse(self.s.doc.patch)
+        groups = [["spine_02", "spine_03"], ["hand_l"]]
+        self.op("edit", changes=[dict(path=path, value=groups)])
+        self.save()
+        self.assertEqual(read_object(self.scene)["entities"][-1]["mesh"], dict(cloth=dict(hulls=groups)))
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.before)
 
     def test_invalid_bone_radius_and_parent(self):
         for change in (dict(nodeA="lost"), dict(nodeB="#9999"), dict(radius=0), dict(a=[False, 0.04, 0])):

@@ -153,6 +153,7 @@ def mounted(session, owner):
         item = {k: entity[k] for k in (*TRS, "parentNode")}
         if isinstance(mesh.get("cloth"), dict):
             item["capsules"] = mesh["cloth"].get("capsules", [])
+            item["hulls"] = mesh["cloth"].get("hulls", [])
         result.append({"source": source, **item})
     return result
 
@@ -163,7 +164,7 @@ def prepare(session, owner, items, assets):
     for item in items:
         require(
             isinstance(item, dict)
-            and item.keys() <= {"source", "parent", "parentNode", *TRS, "capsules", "grip"}
+            and item.keys() <= {"source", "parent", "parentNode", *TRS, "capsules", "hulls", "grip"}
             and item.get("parent", owner) == owner,
             "请使用同一角色的挂件与局部变换。",
         )
@@ -187,13 +188,14 @@ def prepare(session, owner, items, assets):
             composition.grip_offset(part, defaults)
         mesh = defaults.get("mesh") or {}
         cloth = mesh.get("cloth")
-        if "capsules" in item or isinstance(cloth, dict) and cloth.get("capsules"):
-            require(isinstance(cloth, dict), "目标预制件没有布料，无法绑定胶囊。", source=key)
-            parts_list = item.get("capsules", cloth.get("capsules"))
+        fields = [k for k in ("capsules", "hulls") if k in item or isinstance(cloth, dict) and cloth.get(k)]
+        if fields:
+            require(isinstance(cloth, dict), "目标预制件没有布料，无法绑定碰撞体。", source=key)
+            colliders = {k: item.get(k, cloth.get(k)) for k in fields}
             check = SceneCheck(session.project)
-            check.cloth("/mesh", {**mesh, "cloth": {**cloth, "capsules": parts_list}})
-            require(not check.issues, "请检查挂件的碰撞胶囊。", issues=check.issues[:8])
-            part["capsules"] = deepcopy(parts_list)
+            check.cloth("/mesh", {**mesh, "cloth": {**cloth, **colliders}})
+            require(not check.issues, "请检查挂件的碰撞体。", issues=check.issues[:8])
+            part.update(deepcopy(colliders))
         parts.append((entry, part))
     return parts
 
@@ -202,6 +204,9 @@ def slots(parts):
     keys = {}
     for _, part in parts:
         keys[part["parentNode"]] = None
+        for group in part.get("hulls", []):
+            for joint in group:
+                keys[joint] = None
         for cap in part.get("capsules", []):
             for key in ("nodeA", "nodeB"):
                 if cap.get(key):
@@ -249,6 +254,9 @@ def transfer(part, mapped, matrices):
         scales = [hypot(*v) for v in basis]
         part["rotation"] = transforms.angles([[v / s for v in axis] for axis, s in zip(basis, scales)])
         part["scale"] = [v if abs(s - 1) < 1e-8 else v * s for v, s in zip(part["scale"], scales)]
+    if "hulls" in part:
+        # A shorter spine can map multiple source joints onto one.
+        part["hulls"] = [list(dict.fromkeys(mapped[node] for node in group)) for group in part["hulls"]]
     for cap in part.get("capsules", []):
         a = cap.get("nodeA", "")
         b = cap.get("nodeB", a)
@@ -269,7 +277,8 @@ def addition(owner, entry, part):
     defaults = {**visual, "position": entry.get("attachment", {}).get("position", ZERO)}
     if isinstance((visual.get("mesh") or {}).get("cloth"), dict):
         defaults["capsules"] = visual["mesh"]["cloth"].get("capsules", [])
-    for field in (*TRS, "capsules"):
+        defaults["hulls"] = visual["mesh"]["cloth"].get("hulls", [])
+    for field in (*TRS, "capsules", "hulls"):
         if field not in part:
             continue
         fallback = [1, 1, 1] if field == "scale" else ZERO
@@ -352,9 +361,10 @@ def plan(session, args):
             transfer(part, mapped, matrices)
             if original:
                 body.drape(original, part)
-            if "capsules" in part:
+            colliders = {k: part[k] for k in ("capsules", "hulls") if k in part}
+            if colliders:
                 check = SceneCheck(session.project)
-                check.cloth("/mesh", {**mesh, "cloth": {**mesh["cloth"], "capsules": part["capsules"]}})
-                require(not check.issues, "请检查换算后的碰撞胶囊。", issues=check.issues[:8])
+                check.cloth("/mesh", {**mesh, "cloth": {**mesh["cloth"], **colliders}})
+                require(not check.issues, "请检查换算后的碰撞体。", issues=check.issues[:8])
         result["add"] = [addition(owner, entry, part) for entry, part in parts]
     return result

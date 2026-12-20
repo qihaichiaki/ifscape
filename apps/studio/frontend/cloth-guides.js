@@ -43,6 +43,29 @@ export function drawCapsules(g,volumes,active=-1,touched=[]){
   return hits;
 }
 
+// A perspective projection of a convex body stays convex on the image
+// plane. Trace its silhouette instead of showing every internal edge.
+export function drawHulls(g,hulls,selected,touched){
+  const turn=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  const chain=points=>{
+    const out=[];
+    for(const p of points){
+      while(out.length>1&&turn(out.at(-2),out.at(-1),p)<=0)out.pop();
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  hulls.forEach((cloud,index)=>{
+    const points=cloud.map(g.lens.project);
+    if(points.length<3||points.some(p=>!p))return;
+    points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    const line=chain(points).concat(chain(points.reverse()));
+    const active=index===selected,ink=touched.includes(index)?red:mint;
+    g.path(line,ink+(active?'ff':selected>=0?'55':'db'),active?2.4:1.2,true,ink+(active?'48':'15'));
+  });
+}
+
 export function pickCapsule(g,hits,event){
   const r=g.canvas.getBoundingClientRect();
   const p=[(event.clientX-r.left)*g.canvas.width/r.width,(event.clientY-r.top)*g.canvas.height/r.height];
@@ -78,6 +101,7 @@ export class ClothOverlay{
     g.camera=camera;g.lens=lens(camera,width,height);
     g.ctx.clearRect(0,0,width,height);g.ctx.lineJoin=g.ctx.lineCap='round';
     const {stats,markers}=t.data;
+    if(t.showHulls)drawHulls(g,t.data.hulls,t.selectedHull,[stats.overlap?.hull,stats.pinOverlap?.hull]);
     const overlaps=[stats.overlap,stats.pinOverlap].map(m=>m?.capsule);
     this.hits=t.showCapsules?drawCapsules(g,t.volumes,t.active,t.edit?.dirty?[]:overlaps):[];
     if(t.showCapsules)t.edit?.draw(g);

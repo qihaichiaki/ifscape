@@ -154,6 +154,9 @@ struct Cloth3D {
     float teleport = 2.5f, thickness = .008f, friction = .35f;
     std::optional<float> floor;
     std::vector<Capsule> capsules;
+    // Each group fits one convex collider to the corresponding skinned
+    // regions of the parent. The first joint supplies the moving basis.
+    std::vector<std::vector<std::string>> hulls;
     void validate() const;
 };
 // Named glTF subtrees. The closest rule wins, "*" changes the default

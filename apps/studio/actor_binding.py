@@ -146,6 +146,9 @@ def plan(session, file):
         if result["mantle"]["next"]:
             cloth = doc.instances.templates[mantle].get("mesh", {}).get("cloth") or {}
             layout = Layout(_metadata(guard_project(session.project.path / result["model"]))[0])
+            for group in cloth.get("hulls", []):
+                for name in group:
+                    layout.resolve(name)
             for capsule in cloth.get("capsules", []):
                 for field in ("nodeA", "nodeB"):
                     if name := capsule.get(field):

@@ -428,6 +428,7 @@ def placements(items, session, used):
                 "light",
                 "motion",
                 "capsules",
+                "hulls",
                 "grip",
             },
             "放置参数无效。",
@@ -446,13 +447,16 @@ def placements(items, session, used):
             stem = f"{item['parent']}_{stem}"
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
-        if "capsules" in item:
+        colliders = {k: item[k] for k in ("capsules", "hulls") if k in item}
+        if colliders:
             cloth = (entry.get("visual", {}).get("mesh") or {}).get("cloth")
             require(
-                entry["kind"] == "prefab" and isinstance(cloth, dict) and isinstance(item["capsules"], list),
-                "仅布料预制件支持碰撞胶囊列表。",
+                entry["kind"] == "prefab"
+                and isinstance(cloth, dict)
+                and all(isinstance(v, list) for v in colliders.values()),
+                "仅布料预制件支持碰撞胶囊和蒙皮凸体列表。",
             )
-            row["mesh"] = {"cloth": {"capsules": item["capsules"]}}
+            row["mesh"] = {"cloth": colliders}
         if "light" in item:
             options = item["light"]
             require(
