@@ -12,7 +12,7 @@ class Picking {
         Tile(Device&, int, int);
         int width, height;
         Resource pixels, depth;
-        View view;
+        View view, z;
         Heap rtv, dsv;
     };
     std::unique_ptr<Tile> tile_;
