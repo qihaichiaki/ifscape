@@ -16,6 +16,7 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
+from . import fbx_import, fbx_sources
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -38,6 +39,7 @@ READS = {
     "joints",
     "resources.scan",
     "resources.list",
+    "resources.fbx",
     "resources.why",
     "resources.moves",
     "resources.plan",
@@ -150,6 +152,7 @@ AUTHORING = {
     "terrain.create",
     "resources.move",
     "resources.import",
+    "resources.fbx.import",
 }
 
 
@@ -257,6 +260,9 @@ class Session:
         self.lock = threading.RLock()
         self.args = args
         self.target = getattr(args, "target", "windows") if args else None
+        self.blender = fbx_sources.installed() if self.target == "windows" else None
+        self.fbx_review = None
+        self.converting = False
         self.adapter = for_target(self.target) if args else None
         self.native = None
         self.native_sample = None
@@ -294,6 +300,7 @@ class Session:
         require(document.sources_match(versions), "打开过程中场景或预制件已在外部更改。", "source_conflict")
         self.program = resources.program(binary, self.adapter.programs(project)) if self.adapter else {}
         self.release_resources()
+        self.fbx_review = None
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         if binary and self.adapter.process:
             from .native import NativeHost
@@ -587,7 +594,7 @@ class Session:
                     "host": self.host_info(),
                     "reads": sorted(READS if thumbnails.supported(self) else READS - {"catalog.thumbnails"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
-                    "resources": asset_desk.describe(),
+                    "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe()},
                     "operations": list(OPERATIONS),
                     **(
                         {
@@ -662,6 +669,8 @@ class Session:
                 return resources.scan(self, a)
             if op == "resources.list":
                 return asset_desk.listing(self, a)
+            if op == "resources.fbx":
+                return fbx_sources.review(self, a, ui=actor == "ui")
             if op == "resources.why":
                 return asset_desk.usage(self, a)
             if op == "resources.moves":
@@ -806,7 +815,7 @@ class Session:
             if actor == "ui" and op == "resources.upload":
                 return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
-            importing = actor == "ui" and op == "resources.import"
+            importing = actor == "ui" and op in ("resources.import", "resources.fbx.import")
             require(accept or importing or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
             require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
@@ -817,6 +826,8 @@ class Session:
                 return self.reload_resources(a)
             if op == "resources.move":
                 return self.reload_resources(a, management=asset_desk.Move)
+            if importing and op == "resources.fbx.import":
+                return fbx_import.Conversion(self, a)
             if importing:
                 return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":

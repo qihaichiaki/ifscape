@@ -513,6 +513,19 @@ ifscape studio capture --session ID --view scene --out cube-moved.png
 - 在线调用 `resources.move`，把预演时的 `revision` 传给 `--base`。参数保留原 `source`、`target` 并加入 `stamp` 和 `planHash`。若列出了 `resetHistory`，核对受影响场景后加入 `"resetHistory":true`。成功后在 `result.asset` 读取 `receipt` 和 `backup`。
 - `resources.moves` 列出当前工程副本保存在本机的回执。撤销时把原路径参数换成 `{"undo":"完整回执 ID"}`，重新预演并提交。试载时若有并发改动，先检查资源更新再继续。移动回执与场景的 Ctrl + Z 分开。
 
+### 从 FBX 导入角色并跟进美术更新
+
+在 Windows 工作台打开「资源 → 管理 → FBX 导入与更新」。需要本机 Blender 5.0 或以上。启动时优先采用 `IFSCAPE_BLENDER` 指定的可信 `blender.exe` 绝对路径，未设置时查找标准安装目录和 Steam 的系统安装记录。在导入页展开「查看程序路径」可核对。工作台不执行工程提供的程序，不搜索 PATH，不打开 `.blend`。
+
+1. 把可信的二进制 FBX 7.x 及其 PNG、JPEG 贴图放在本工程，例如 `art/邮差/邮差.fbx`。选择 FBX 可看单位、朝向、骨骼、动作及贴图。列目录和检查文件都不会启动 Blender。
+2. 选择新的 GLB 输出位置。外部贴图按原文件名逐项关联，填写相对配方目录的路径。展开动作列表可填新动作名。留空使用[导入器](blender.md)的默认规则。修改后点「检查修改」，没有缺图或目标冲突后再点「试载并导入」。
+3. 工作台在独立目录调用 Blender，核对转换结果和工程，在原生播放器试载后才写入 GLB 和同目录的 `邮差.fbx.json`。原始 FBX 和纹理不会改动。点击模型图可预览、放置，也能在「动作与挂点」检查动画。配方和原始素材留在 `art/`，不会打进游戏。
+4. 美术更新源文件、贴图或配方后，选择配方检查变化。已有配方保留原内容，要改映射请编辑配方再检查。重新导入会列出已保存场景和当前草稿中的对象与动作引用。核对挂点、材质和脚本后勾选确认，点「备份并更新模型」。转换或试载失败时保留旧模型，源文件中途变化会中止提交。
+
+模型更新使用本机导入记录，外部改过的 GLB 或没有对应记录的同名文件会受保护。可换用新输出，或用命令行核对摘要。更新成功后可在资源详情展开旧 GLB 的备份位置。备份位于工作台个人目录的 `history/<副本 ID>/imports/<原 SHA-256>.glb`。Ctrl + Z 只撤销场景操作。恢复备份后请检查外部资源更新。
+
+Agent 可用只读 `resources.fbx` 列出来源，支持 `query`、`offset` 和 `limit`。用 `{"file":"art/邮差/邮差.fbx"}` 或给出配方文件名获取 `fbx.takes`、`fbx.textures` 与 `status`。新配方可以一起传 `output`、`textures` 和 `rename` 试算，缺贴图时 `missing` 给出原文件名，`choices` 列出前 256 个可选路径。更新已有模型时，`usage.editing` 标明当前场景中引用模型的对象、动作及材质槽，`usage.scenes` 来自已保存的工程。工作台仅在本地界面显式确认后转换。
+
 ### 刷新外部资源
 
 在线调用 `resources.scan` 查看挂载版本 `stamp`、磁盘版本 `target`、会话 `revision`、文件计数和变化列表。可用 `offset` 和 `limit` 分页，默认 80、最多 200。遇到 `blocked` 时先处理其原因。把本次返回的 `target` 写入 `refresh.json`，例如 `{"target":"磁盘版本","replay":true}`。若 `resetHistory` 列出将失效的场景历史，核对后才能附加 `"resetHistory":true`。
