@@ -157,6 +157,19 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 `package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
 
+### 交付前核对已登记的 FBX
+
+若美术改了原始 FBX 或外置贴图，忘记重导的 GLB 仍然可以独立运行。已登记团队素材的工程可选用下面两步。工作包中将 `python ifscape.py` 换成 `.\Ifscape.Cli.exe`。
+
+```powershell
+python ifscape.py asset audit $p --imports art/imports.json --json
+python ifscape.py package $p -p windows --imports art/imports.json --dest ..\ship --zip-only --json
+```
+
+`package --imports` 检查明确列出的[导入清单](blender.md)及对应锁文件，路径相对工程，支持重复传参。完整构建会在编译之前拦截过期输入。`--no-build` 复用打包时刚核对过的模型摘要。两种模式都会在写入交付物前复查源件和模型。出现 `stale_imports` 或 `changed_imports` 时用 [asset audit](asset-audit.md) 定位，再确认配方与模型是否同步。
+
+不需要 Blender。交付清单的 `imports` 只包含清单数、模型数和内容摘要，源码路径、原始文件和团队锁不进玩家 ZIP。未指定 `--imports` 时继续按运行时文件打包。常规构建和试玩无需签出 `art/`。
+
 ### 导出前检查玩家说明和署名
 
 在「构建与导出」页查看随包说明，或先运行一次预览。检查 `documents` 后，把 `expected` 原样传给实际导出命令。工程副本、作品名、说明或许可文件发生变化时需要重新预览。这个确认值不锁定游戏资产、平台或输出目录。

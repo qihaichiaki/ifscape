@@ -233,7 +233,7 @@ def _payload(project, platform, binary, profile):
     files = dict(receipt["program"])
     if platform == "windows":
         files.update(identity.windows_files(project, versions, receipt, profile))
-    return files, identity.fingerprint(versions)
+    return files, identity.fingerprint(versions), versions["resources"]
 
 
 def package(
@@ -246,6 +246,7 @@ def package(
     test_host=False,
     zip_only=False,
     expected_documents=None,
+    imports=None,
 ) -> dict:
     started = time.perf_counter()
     if dev and test_host:
@@ -258,8 +259,21 @@ def package(
     documents = Documents(project, ROOT / "licenses")
     if expected_documents and expected_documents != documents.revision:
         raise documents_changed()
-    files, digest = _payload(project, platform, binary, profile)
+    files, digest, resources = _payload(project, platform, binary, profile)
+    review = None
+    if imports:
+        from toolchain.assets.import_audit import ImportAudit
+
+        review = imports if isinstance(imports, ImportAudit) else ImportAudit(project, imports, resources=resources)
+        if review.project.path != project.path:
+            raise Problem("changed_imports", "Select the import sets from the project being packaged.")
+        review.require(resources=resources)
     inputs_ms = _ms(started)
+
+    def recheck():
+        if review:
+            review.verify()
+        documents.verify()
 
     def notices(tree):
         documents.prepare(tree)
@@ -295,10 +309,11 @@ def package(
         dest,
         stem,
         notices,
-        recheck=documents.verify,
+        recheck=recheck,
         payload=files,
         profile=profile,
         identity=digest,
+        import_proof=review.proof if review else None,
         zip_only=zip_only,
     )
     result["documents"] = documents.summary()
@@ -387,6 +402,7 @@ def publish(
     profile=None,
     identity=None,
     zip_only=False,
+    import_proof=None,
 ) -> dict:
     """Install a complete local distribution only if earlier output is unchanged."""
     started = time.perf_counter()
@@ -427,6 +443,8 @@ def publish(
         }
         if profile:
             info.update(profile=profile, version=VERSION, identity=identity)
+        if import_proof:
+            info["imports"] = import_proof
         write_json(stage / manifest.name, info)
         _install(stage, targets, claim, info, zip_only, recheck)
     work.update(installMs=_ms(install_start), packageMs=_ms(started))

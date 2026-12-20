@@ -628,6 +628,135 @@ class Batch(unittest.TestCase):
         self.assertEqual(len(self.process.call_args.args[-1]["batch"]), 1)
         self.assertEqual(self.snapshot()[Path("assets/二.glb")], previous[Path("assets/二.glb")])
 
+    def test_explicit_audit_ties_stale_imports_to_scenes_without_using_local_receipts(self):
+        from apps.cli.app import parser
+        from toolchain.assets.audit import dispatch
+
+        self.move_fixture()
+        os.environ["IFSCAPE_BLENDER"] = ""
+        model = "assets/角色/一.glb"
+
+        def audit(*args):
+            command = parser("asset").parse_args(["asset", "audit", str(self.game), *args])
+            return dispatch(command)
+
+        approved = ("--imports", "art/imports.json", "--why", model)
+        current = audit(*approved)
+        self.assertTrue(current["ok"])
+        self.assertEqual(current["why"]["import"]["source"], "art/角色/一.fbx")
+        self.assertEqual(current["imports"]["models"], 2)
+        self.assertFalse(audit(*approved, "--max-bytes", "0")["ok"])
+        old = self.lock.read_bytes()
+        self.lock.unlink()
+        self.assertEqual(audit(*approved)["why"]["import"]["status"], "untracked")
+        self.lock.write_bytes(old)
+        self.change("角色/一")
+        report = audit(*approved)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["imports"]["issueCount"], 1)
+        issue = report["imports"]["issues"][0]
+        self.assertEqual(issue["recipe"], "art/角色/一.json")
+        self.assertEqual(issue["changes"], ["source"])
+        self.assertEqual(issue["scenes"], ["scenes/main.json"])
+        self.assertNotIn("imports", audit("--why", model))
+        self.process.assert_called_once()
+
+    def test_checked_package_preserves_previous_zip_on_late_source_changes(self):
+        from toolchain.build import package
+
+        project = self.move_fixture()
+        output = self.home / "交付"
+        binary = self.home / "bin"
+        binary.mkdir()
+        (binary / "handoff.exe").write_bytes(b"player")
+        resources = {}
+        files = {"handoff.exe": sha256(binary / "handoff.exe")}
+        for key in ("一", "二"):
+            name = f"assets/角色/{key}.glb"
+            source = self.game / name
+            target = binary / "data" / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(source, target)
+            files["data/" + name] = resources[name] = sha256(source)
+        self.enterContext(patch.object(package, "_payload", return_value=(files, "build", resources)))
+
+        def publish(*manifests):
+            return package.package(project, "windows", binary, output, zip_only=True, imports=manifests)
+
+        manifest = "art/imports.json"
+        ordinary = publish()
+        self.assertNotIn("imports", ordinary)
+        with patch.object(fbx_batch, "sha256", wraps=sha256) as hashed:
+            verified = publish(manifest)
+        # The first pass reuses the project's already verified resource map.
+        # A second pass checks the actual GLB again just before installation.
+        model = self.game / "assets/角色/一.glb"
+        self.assertEqual(sum(call.args[0] == model for call in hashed.call_args_list), 1)
+        self.assertEqual(ordinary["sha256"], verified["sha256"])
+        receipt = read_object(Path(verified["manifest"]))
+        self.assertEqual(receipt["imports"], verified["imports"])
+        self.assertEqual(set(receipt["imports"]), {"models", "manifests", "identity"})
+        old = self.snapshot(output)
+        archive = package._archive
+
+        def change(*args):
+            result = archive(*args)
+            self.change("角色/一")
+            return result
+
+        with patch.object(package, "_archive", side_effect=change):
+            with self.assertRaises(Problem) as caught:
+                publish(manifest)
+        self.assertEqual(caught.exception.code, "stale_imports")
+        self.assertEqual(self.snapshot(output), old)
+        with patch.object(package, "_archive", side_effect=AssertionError("stale source was archived")):
+            with self.assertRaises(Problem) as caught:
+                publish(manifest)
+        self.assertEqual(caught.exception.code, "stale_imports")
+        self.assertEqual(self.snapshot(output), old)
+
+    def test_import_review_rejects_external_or_duplicate_owners(self):
+        from toolchain.assets.import_audit import ImportAudit
+
+        project = self.move_fixture()
+        for path in (self.home / "imports.json", "art/../game.json", "game.json", "art/imports.lock.json"):
+            with self.assertRaises(Problem):
+                ImportAudit(project, [path])
+        write_json(self.folder / "other.json", {"imports": ["角色/一.json"]})
+        with self.assertRaises(Problem) as caught:
+            ImportAudit(project, ["art/imports.json", "art/other.json"])
+        self.assertEqual(caught.exception.code, "invalid_recipe")
+        alias = self.home / "redirect"
+        alias.hardlink_to(self.folder / "角色/一.fbx")
+        with self.assertRaises(Problem) as caught:
+            ImportAudit(project, ["art/imports.json"])
+        self.assertEqual(caught.exception.code, "linked_path")
+
+    def test_verified_inputs_fail_before_compile_and_must_match_player_data(self):
+        from apps.cli import app, commands
+        from toolchain.assets.import_audit import ImportAudit
+
+        project = self.move_fixture()
+        original = ImportAudit(project, ["art/imports.json"])
+        recipe = self.folder / "角色/一.json"
+        recipe.write_bytes(recipe.read_bytes().replace(b"\n", b"\r\n"))
+        checked = ImportAudit(project, ["art/imports.json"])
+        self.assertEqual(original.proof, checked.proof)
+        with self.assertRaises(Problem) as changed:
+            original.verify()
+        self.assertEqual(changed.exception.code, "changed_imports")
+        with self.assertRaises(Problem) as mismatch:
+            checked.require(resources={**checked.assets, "assets/角色/一.glb": "0" * 64})
+        self.assertEqual(mismatch.exception.code, "changed_imports")
+        self.change("角色/一")
+        args = app.parser("package").parse_args(
+            ["package", str(self.game), "-p", "windows", "--imports", "art/imports.json"]
+        )
+        with patch.object(commands, "build", side_effect=AssertionError("started compiler before checking inputs")):
+            with self.assertRaises(Problem) as stale:
+                commands.dispatch(args, None)
+            self.assertEqual(stale.exception.code, "stale_imports")
+
     def test_no_tool_does_not_hide_changed_inputs(self):
         self.call("--reimport")
         os.environ["IFSCAPE_BLENDER"] = ""

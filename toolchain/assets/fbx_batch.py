@@ -80,7 +80,7 @@ def lock_entries(file, value, manifest):
     return doc["entries"]
 
 
-def _state(path, target, spec, inputs, before, entry):
+def _state(path, target, spec, inputs, before, entry, *, registered_only=False):
     if before is None:
         return "missing", [], [], False
     bound = isinstance(entry, dict) and entry.get("output") == spec["output"]
@@ -88,6 +88,11 @@ def _state(path, target, spec, inputs, before, entry):
         old = entry["inputs"]
         fbx.previous_tool(inputs, old)
         current = {**inputs, "recipe": fingerprint(spec)}
+        if registered_only and not current["blender"]:
+            return "untracked", [], [], False
+    elif registered_only:
+        # A local cache cannot authorize a delivery on behalf of the team.
+        return "modified" if bound else "untracked", [], [], False
     else:
         # An explicit single-file import on this machine can establish new ownership.
         _, saved = blender._status(fbx.receipt(path, target), target, inputs)
@@ -130,7 +135,7 @@ def manifest_names(doc):
 
 
 class Plan:
-    def __init__(self, path, raw_hash, doc, binary, *, member=None):
+    def __init__(self, path, raw_hash, doc, binary, *, member=None, audit_project=None, resources=None):
         names = manifest_names(doc)
         self.path = path
         self.raw_hash = raw_hash
@@ -140,6 +145,8 @@ class Plan:
         self.root = next((d for d in path.parents if (d / "game.json").is_file()), None)
         if not self.root or not path.is_relative_to(self.root / "art") or path.suffix.lower() != ".json":
             raise Problem("invalid_recipe", "Put the import manifest under the project's art directory.")
+        if audit_project is not None and self.root != audit_project.path:
+            raise Problem("invalid_recipe", "Select an import manifest owned by this project.", file=str(path))
         self.name = path.relative_to(self.root).as_posix()
         self.lock = self.rules.guard_project(path.with_suffix(".lock.json"))
         self.raw = self.lock.read_bytes() if self.lock.exists() else None
@@ -177,8 +184,19 @@ class Plan:
                     rules=self.rules,
                     checksum=checksum,
                 )
-                before = checksum(target) if target.exists() else None
-                state = _state(recipe, target, spec, inputs, before, self.old.get(key))
+                before = None
+                if target.exists():
+                    if target.stat().st_nlink != 1:
+                        raise Problem("linked_path", "Choose an output without hard links.", file=str(target))
+                    # A package has just hashed every asset against the live
+                    # project and its matching build. Reuse that pass once.
+                    if audit_project is not None and resources is not None and spec["output"].startswith("assets/"):
+                        before = resources.get(spec["output"])
+                    else:
+                        before = checksum(target)
+                state = _state(
+                    recipe, target, spec, inputs, before, self.old.get(key), registered_only=audit_project is not None
+                )
                 self.items.append(Item(key, recipe, spec, source, target, inputs, images, before, *state))
         self.dirty = [item for item in self.items if item.dirty]
         self.check_only = (

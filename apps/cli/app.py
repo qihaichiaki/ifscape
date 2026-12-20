@@ -116,6 +116,12 @@ def parser(active=None):
         if name == "package":
             sub.add_argument("--dest", default=None, help="parent directory for local releases")
             sub.add_argument(
+                "--imports",
+                action="append",
+                metavar="art/imports.json",
+                help="require a current FBX import set and matching shared lock before publishing (repeatable)",
+            )
+            sub.add_argument(
                 "--zip-only", action="store_true", help="write the ZIP and manifest without an expanded copy"
             )
             continue

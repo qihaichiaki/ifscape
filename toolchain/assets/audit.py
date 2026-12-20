@@ -22,6 +22,12 @@ def register(actions):
     p.add_argument("--top", type=int, default=6, help="Limit each ranked list to 1..100 rows")
     p.add_argument("--full", action="store_true", help="Include complete lists and the source reference graph")
     p.add_argument("--max-bytes", type=int, help="Fail above this uncompressed assets/ byte total")
+    p.add_argument(
+        "--imports",
+        action="append",
+        metavar="art/imports.json",
+        help="verify a selected FBX import set and its source files without Blender (repeatable)",
+    )
     p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
 
@@ -268,4 +274,14 @@ def dispatch(args):
             ok=actual <= args.max_bytes,
             budget={"maxBytes": args.max_bytes, "actualBytes": actual, "overBytes": max(0, actual - args.max_bytes)},
         )
+    if getattr(args, "imports", None):
+        from .import_audit import ImportAudit
+
+        review = ImportAudit(project, args.imports)
+        output["imports"] = review.report(audit=audit, top=top)
+        output["ok"] = output.get("ok", True) and not review.issues
+        if args.why:
+            source = review.outputs.get(args.why.casefold())
+            if source and source["output"] == args.why:
+                output["why"]["import"] = source
     return output
