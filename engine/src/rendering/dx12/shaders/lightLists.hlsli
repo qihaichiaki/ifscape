@@ -7,6 +7,12 @@ uint3 lightCells(float2 pixel, float depth) {
     uint x = frame.lightGrid.x, y = frame.lightGrid.y;
     return uint3(min(tile.x, x - 1), min(tile.y, y - 1) + x, band + x + y) * frame.lightGrid.z;
 }
+uint3 reflectedCells(float3 position) {
+    float3 d = position - frame.eyeTime.xyz;
+    uint base = frame.lightGrid.x + frame.lightGrid.y + DepthBands + 1;
+    uint3 cell = uint3(worldBand(d.x), worldBand(d.y) + WorldBands, worldBand(d.z) + 2*WorldBands);
+    return (base + cell) * frame.lightGrid.z;
+}
 uint lightBits(uint3 cells, uint word) {
     if (frame.lightGrid.w == 0) return (1u << frame.counts.z) - 1u;
     ByteAddressBuffer masks = ResourceDescriptorHeap[frame.lightGrid.w];

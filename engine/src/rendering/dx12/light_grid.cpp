@@ -5,6 +5,11 @@
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
+namespace {
+uint rows(const SceneData& data) {
+    return data.lightGrid.x + data.lightGrid.y + DepthBands + 1 + (data.reflected.x ? 3 * WorldBands : 0);
+}
+} // namespace
 LightGrid::Masks::Masks(Device& d, size_t n) : view(d), capacity(std::bit_ceil(std::max<size_t>(n, 65536))) {
     bits = d.buffer(capacity, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
@@ -26,7 +31,7 @@ void LightGrid::plan(SceneData& frame) {
             (n + 31) / 32, 0};
     if (n <= 8)
         return;
-    const size_t bytes = size_t(grid.x + grid.y + DepthBands + 1) * grid.z * 4;
+    const size_t bytes = size_t(rows(frame)) * grid.z * 4;
     if (!masks_ || masks_->capacity < bytes) {
         auto next = std::make_shared<Masks>(d_, bytes);
         d_.retire(std::move(masks_));
@@ -45,7 +50,7 @@ void LightGrid::build(const SceneData& data, GpuAddress frame, GpuAddress lights
     cmd->SetComputeRootShaderResourceView(6, lights);
     cmd->SetComputeRootUnorderedAccessView(10, masks->GetGPUVirtualAddress());
     cmd->SetPipelineState(mark_.Get());
-    cmd->Dispatch((grid.z + 1) / 2, grid.x + grid.y + DepthBands + 1, 1);
+    cmd->Dispatch((grid.z + 1) / 2, rows(data), 1);
     d_.barrier(masks, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, shaderRead);
     d_.mark("lightGrid");
 }
@@ -56,7 +61,8 @@ Json LightGrid::stats(const SceneData& data) const {
             {"rows", g.y},
             {"depth", DepthBands},
             {"words", g.z},
-            {"bytes", g.w ? size_t(g.x + g.y + DepthBands + 1) * g.z * 4 : 0},
+            {"reflectedBands", g.w && data.reflected.x ? WorldBands : 0},
+            {"bytes", g.w ? size_t(rows(data)) * g.z * 4 : 0},
             {"capacity", masks_ ? masks_->capacity : 0}};
 }
 } // namespace ifscape::render::dx12

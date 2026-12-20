@@ -93,5 +93,6 @@ struct PlacementJob {
 };
 static const uint NoOffset = 0xffffffffu;
 static const uint TileSpan = 16u, DepthBands = 64u;
+static const uint WorldBands = 128u;
 static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;
 static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;
