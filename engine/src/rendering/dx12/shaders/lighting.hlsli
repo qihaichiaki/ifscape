@@ -94,16 +94,16 @@ float3 skyProbe(float3 r) {
     float3 env = lerp(frame.ground.rgb * .48, frame.ambient.rgb, smoothstep(-.55, .65, r.y));
     return lerp(env, frame.horizon.rgb, .48 * exp(-abs(r.y) * 4.5));
 }
-float3 environmentLight(float3 p, float3 n, float3 face, float3 v, float3 diffuse, float3 f0, float rough,
+float3 environmentLight(float3 p, float3 n, float3 face, float3 v, float3 dir, float3 diffuse, float3 f0, float rough,
                         out float3 specular, out float3 gain) {
     float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
     float4 field = fieldDiffuse(p, n, face);
     ambient = lerp(ambient, field.rgb, field.a);
     float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
     gain = f * (1.0 - .67 * rough);
-    specular = skyProbe(reflect(-v, n)) * gain;
+    specular = skyProbe(dir) * gain;
     float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
-    return probeLight(p, n, v, f0, diffuse, rough, indirect, field, specular, gain);
+    return probeLight(p, n, v, dir, f0, diffuse, rough, indirect, field, specular, gain);
 }
 float3 cookieFilter(SceneLight light, float3 world, float3 dx, float3 dy) {
     if (light.volume.w <= 0) return 1;

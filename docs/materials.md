@@ -49,6 +49,24 @@ local wet = c.material3D("arch", "slate", {roughness=.25, metallic=.2})
 
 `albedo`、`normal`、`orm`、`emissionMap` 使用 `assets/` 下的 PNG 或 JPEG。`metallic` 和 `roughness` 的因子范围是 0 至 1，`-1` 恢复模型值。
 
+## 清漆、拉丝和折射率
+
+Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md)、[各向异性](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_anisotropy/README.md) 和 [折射率](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_ior/README.md)。GL 和 Web 显示基础材质。以下两种槽覆盖分别适合有透明外漆的红色车身、沿切线打磨的金属。
+
+```json
+{
+  "paint": {"color":"#a62b36", "metallic":0.3, "roughness":0.53, "clearcoat":1, "clearcoatRoughness":0.16},
+  "rim": {"metallic":1, "roughness":0.28, "anisotropy":0.7, "anisotropyRotation":1.5708}
+}
+```
+
+- `clearcoat` 和 `clearcoatRoughness` 取 0 至 1。可分别乘 `clearcoatMap` 的 R、`clearcoatRoughnessMap` 的 G。外漆拥有独立的切线空间法线 `clearcoatNormal` 和强度 `clearcoatNormalScale`。省略法线贴图时外漆平顺，底层纹理仍可起伏。
+- `anisotropy` 取 0 至 1。`anisotropyMap` 的 RG 从 0 至 1 解码为 −1 至 1 的切平面方向，B 乘强度。`anisotropyRotation` 以弧度叠加到模型的角度。以上贴图都按线性数据读取，共用第一套 UV。随模型导出切线，分开镜像接缝。缺少切线时按 UV 估算，退化的方向会失去拉丝效果。
+- `ior` 控制非金属底层的反射，默认 1.5，槽内可设为 1 或更高。清漆层保持 1.5。设定折射率不会令物体透明。
+- Python 的 `BinaryScene` 接受同名字段，贴图传图片字节。使用拉丝或清漆法线时会从已拆缝的网格生成切线。场景和 Lua 里的贴图字段传工程资源路径。
+
+直接光使用各向异性 GGX，预滤环境的拉丝方向参考 [Khronos 的环境光实现](https://github.com/KhronosGroup/glTF-Sample-Renderer/blob/main/source/Renderer/shaders/ibl.glsl)。环境贴图分别计算两层，实时倒影每像素选取一条主反射方向，另一层保留环境结果。`study --pixel X Y` 的 `surface.finish` 给出贴图调制前的系数，`surface.maps` 指向实际贴图。`resources.gpu.stage.layeredDraws` 统计本帧带扩展参数的绘制段。
+
 ## 空间和通道
 
 - `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。

@@ -25,12 +25,9 @@ template <class F> void mediaIn(const World& world, const F& mark) {
         mark(mesh.lodModel, false);
         mark(mesh.instances, false);
         mark(mesh.texture, true);
-        for (const auto& [slot, surface] : mesh.materials) {
-            mark(surface.albedo, true);
-            mark(surface.normal, true);
-            mark(surface.orm, true);
-            mark(surface.emissionMap, true);
-        }
+        for (const auto& [slot, surface] : mesh.materials)
+            for (const auto* file : surface.textures())
+                mark(*file, true);
     }
 }
 } // namespace ifscape::scene

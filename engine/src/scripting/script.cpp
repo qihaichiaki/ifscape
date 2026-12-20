@@ -912,11 +912,12 @@ struct Script::Impl {
             }
             auto s=it==slots.end()?Material3D{}:it->second;
             scene::patch(s,json(3));
-            for (const auto* path:{&s.albedo,&s.orm,&s.normal,&s.emissionMap}) if (!path->empty()) {
-                validPath(*path,"assets/");
-                const auto ext=assetExtension(*path);
-                check(ext==".png" || ext==".jpg" || ext==".jpeg","expected a material image");
-            }
+            for (const auto* path : s.textures())
+                if (!path->empty()) {
+                    validPath(*path, "assets/");
+                    const auto ext = assetExtension(*path);
+                    check(ext == ".png" || ext == ".jpg" || ext == ".jpeg", "expected a material image");
+                }
             slots[slot]=s;
             return result(scene::snapshot(s));
         }

@@ -16,6 +16,8 @@ struct Surface {
     float groundHeightBlend{};
     float metallic = 0, roughness = .85f, cutoff = 0;
     float normalScale = 1, occlusionStrength = 1;
+    float clearcoat = 0, clearcoatRoughness = 0, clearcoatNormalScale = 1;
+    float anisotropy = 0, anisotropyRotation = 0, ior = 1.5f;
     bool doubleSided = false, blend = false, unlit = false;
 };
 
@@ -25,6 +27,7 @@ template <class T> struct SurfaceMaps : Surface {
     T glow{};
     T normal{};
     T occlusion{};
+    T coatWeight{}, coatRoughness{}, coatNormal{}, brush{};
 };
 
 // Views borrow the document for one submission. Only inline data URIs

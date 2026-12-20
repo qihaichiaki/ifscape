@@ -120,7 +120,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
     if (scene.opaque) {
-        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_));
+        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_, scene.layeredOpaque));
         indirect_.execute(0, scene.opaque);
         ++passes_;
     }
@@ -147,7 +147,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
-        coverage_.alpha(tracing_);
+        coverage_.alpha(tracing_, scene.layeredAlpha);
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         ++passes_;
         if (multi && temporal)

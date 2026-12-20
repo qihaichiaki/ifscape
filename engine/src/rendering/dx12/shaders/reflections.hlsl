@@ -32,9 +32,15 @@ Reflection ReflectionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
     MaterialPoint surface = surfaceAt(i,item,front);
     float rough = surface.rough;
     float3 dx = ddx(i.world), dy = ddy(i.world);
-    if (reflectionAmount(item,rough)<=0) discard;
     float3 v = eyeVector(i.world);
     float3 n = surface.n;
+    Finish finish = surface.finish;
+    float3 f0 = lerp(finish.dielectric,surface.base,saturate(item.pbr.x*surface.orm.b));
+    if (topRay(finish,topWeight(finish,v),f0,rough)) {
+        n = finish.coatN;
+        rough = finish.rough;
+    } else n = brushedNormal(finish,n,v,rough);
+    if (reflectionAmount(item,rough)<=0) discard;
     float3 dir = reflect(-v,n);
     float3 start = offsetSurface(i.world,n,dx,dy);
     float depth = frame.ground.w ? lerp(frame.lens.y,frame.lens.x,i.clip.z) : dot(frame.vp[3],float4(i.world,1));
