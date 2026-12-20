@@ -22,7 +22,7 @@ class Stage {
     LightGrid grid_;
     Post post_;
     Ambient ambient_;
-    Reflections reflections_;
+    SpecularPass reflections_, refractions_;
     Effects effects_;
     Water water_;
     Clouds clouds_;

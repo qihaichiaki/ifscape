@@ -18,6 +18,8 @@ struct Surface {
     float normalScale = 1, occlusionStrength = 1;
     float clearcoat = 0, clearcoatRoughness = 0, clearcoatNormalScale = 1;
     float anisotropy = 0, anisotropyRotation = 0, ior = 1.5f;
+    float refraction = 0, thickness = 0, attenuationDistance = 0;
+    Vec3 attenuationColor{1};
     bool doubleSided = false, blend = false, unlit = false;
 };
 
@@ -28,6 +30,7 @@ template <class T> struct SurfaceMaps : Surface {
     T normal{};
     T occlusion{};
     T coatWeight{}, coatRoughness{}, coatNormal{}, brush{};
+    T refractWeight{};
 };
 
 // Views borrow the document for one submission. Only inline data URIs

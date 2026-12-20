@@ -73,6 +73,10 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
         if (item.finish) {
             const auto& f = scene.finishes.at(item.finish - 1);
             row["finish"] = {{"ior", f.brush.w},
+                             {"refraction", f.refraction},
+                             {"thickness", f.thickness},
+                             {"attenuationColor", {f.absorption.x, f.absorption.y, f.absorption.z}},
+                             {"attenuationDistance", f.absorption.w},
                              {"clearcoat", f.coat.x},
                              {"clearcoatRoughness", f.coat.y},
                              {"clearcoatNormalScale", f.coat.z},

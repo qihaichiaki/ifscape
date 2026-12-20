@@ -5,20 +5,22 @@ float reflectionAmount(DrawData item, float rough) {
     float finish = 1 - smoothstep(.68, .95, rough);
     return max(item.properties.w * finish, frame.reflection.x * fade);
 }
-float4 incident(float4 value) {
+float4 incident(float4 value, bool through) {
+    if (through) return float4(value.rgb, 1);
     float confidence = value.a > 0 ? 1 - smoothstep(.78, 1.0, value.a / frame.reflection.y) : 0;
     return float4(value.rgb,1)*confidence;
 }
-float4 reflectionLine(int2 p, bool vertical) {
-    Texture2D<float4> color = ResourceDescriptorHeap[frame.reflected.x];
-    Texture2D<float4> guide = ResourceDescriptorHeap[frame.reflected.y];
-    Texture2D<float4> filtered = ResourceDescriptorHeap[frame.reflected.z];
+float4 incidentLine(int2 p, bool vertical, bool through) {
+    uint3 ids = through ? frame.transmitted.xyz : frame.reflected.xyz;
+    Texture2D<float4> color = ResourceDescriptorHeap[ids.x];
+    Texture2D<float4> guide = ResourceDescriptorHeap[ids.y];
+    Texture2D<float4> filtered = ResourceDescriptorHeap[ids.z];
     float4 receiver = guide[p];
     if (receiver.z <= 0) return 0;
     float depth = receiver.z;
     float rough = receiver.w;
     float4 central = color[p];
-    float4 sum = vertical ? filtered[p] : incident(central);
+    float4 sum = vertical ? filtered[p] : incident(central,through);
     // The projected footprint grows with the length of the reflected
     // path. A rough surface touching the object still has a sharp contact.
     float t = central.a > 0 ? central.a : depth;
@@ -54,7 +56,7 @@ float4 reflectionLine(int2 p, bool vertical) {
         float falloff = exp2(-2.2*r*r - dr*dr - (1-similarity)*20 - residual*80);
         float weight = falloff * saturate(width+.5-abs(k));
         area += weight;
-        sum += (vertical ? filtered[q] : incident(color[q])) * weight;
+        sum += (vertical ? filtered[q] : incident(color[q],through)) * weight;
     }
     return sum / area;
 }

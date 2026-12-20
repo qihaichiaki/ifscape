@@ -72,6 +72,44 @@ class TextureTests(unittest.TestCase):
 
 
 class ImportTests(unittest.TestCase):
+    def test_glass(self):
+        from toolchain.assets.materials import extension_problems, problems
+
+        mesh = SurfaceMesh("panel")
+        mesh.mat = "glass"
+        mesh.box((0, 0, 0), (1, 2, 0.04), "ffffff")
+        mesh.box_uv("glass", 1)
+        image = BytesIO()
+        Image.new("RGB", (8, 8), (255, 127, 0)).save(image, "PNG")
+        slot = dict(ior=1.52, refraction=0.75, thickness=0.04, attenuationColor=[0.96, 1, 0.8], attenuationDistance=2)
+        doc = BinaryScene(mesh, materials={"glass": dict(slot, refractionMap=image.getvalue())}).doc
+        material = doc["materials"][0]
+        extensions = material["extensions"]
+        self.assertEqual(
+            extensions["KHR_materials_volume"],
+            dict(thicknessFactor=0.04, attenuationColor=[0.96, 1, 0.8], attenuationDistance=2),
+        )
+        self.assertEqual(
+            extensions["KHR_materials_transmission"], dict(transmissionFactor=0.75, transmissionTexture=dict(index=0))
+        )
+        self.assertFalse(list(extension_problems(material, 1)))
+        self.assertFalse(list(problems(slot)))
+        self.assertEqual(len(list(extension_problems(material, 0))), 1)
+        for bad in (
+            dict(refraction=1.01),
+            dict(thickness=-0.1),
+            dict(attenuationDistance=True),
+            dict(attenuationColor=[1, 0.1]),
+            dict(attenuationColor=[1, -0.1, 1]),
+        ):
+            self.assertTrue(list(problems(bad)))
+            with self.assertRaises(ValueError):
+                BinaryScene(mesh, materials={"glass": dict(slot, **bad)})
+        extensions["KHR_materials_volume"]["attenuationDistance"] = 0
+        self.assertEqual(len(list(extension_problems(material, 1))), 1)
+        with self.assertRaises(ValueError):
+            BinaryScene(mesh, materials={"glass": dict(slot, unlit=True)})
+
     def test_surface_metadata(self):
         m = Mesh("sail")
         m.mat = "linen"

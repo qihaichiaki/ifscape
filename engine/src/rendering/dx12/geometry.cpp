@@ -68,10 +68,12 @@ Model::Model(Assets& assets, Images& images, const std::string& path) {
                     dst.coatRoughness = images.map(material.coatRoughness);
                     dst.coatNormal = images.map(material.coatNormal);
                     dst.brush = images.map(material.brush);
+                    dst.refractWeight = images.map(material.refractWeight);
 #ifdef IFSCAPE_DEV
                     part.sources = {material.base.key,          material.metalRough.key, material.normal.key,
                                     material.occlusion.key,     material.glow.key,       material.coatWeight.key,
-                                    material.coatRoughness.key, material.coatNormal.key, material.brush.key};
+                                    material.coatRoughness.key, material.coatNormal.key, material.brush.key,
+                                    material.refractWeight.key};
 #endif
                 });
     payload.seal();
