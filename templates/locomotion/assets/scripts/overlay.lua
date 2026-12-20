@@ -1,0 +1,62 @@
+-- Optional. The character, camera and pose code do not depend on this module.
+local overlay = {}
+local labels = {SPACE="空格", SHIFT="Shift", CTRL="Ctrl", TAB="Tab", UP="↑"}
+local function isPad(key) return key:sub(1,4) == "PAD:" end
+
+function overlay.input(c, s, pad)
+    if not pad.connected or c.mouseHeld() or c.wheel ~= 0 then s.pad=false; return end
+    local button = false
+    for _, keys in pairs(c.config.controls) do
+        for _, key in ipairs(keys) do
+            if c.pressed(key) then
+                -- Keyboard wins simultaneous presses, independent of table order.
+                if not isPad(key) then s.pad=false; return end
+                button = true
+            end
+        end
+    end
+    if button or pad.left[1] ~= 0 or pad.left[2] ~= 0 or pad.right[1] ~= 0 or pad.right[2] ~= 0 then
+        s.pad=true
+    end
+end
+
+local function controls(c, usePad)
+    local function binding(action)
+        for _, key in ipairs(c.config.controls[action]) do
+            if isPad(key) == usePad then
+                local short = usePad and key:sub(5) or key
+                return labels[short] or short
+            end
+        end
+        return "·"
+    end
+    local move = usePad and "左摇杆" or binding("forward")..binding("left")..binding("back")..binding("right")
+    local view = usePad and "右摇杆" or "拖动"
+    return table.concat({
+        move.."  移动", binding("walk").."  走", binding("sprint").."  冲刺",
+        binding("jump").."  跳", binding("jab").."  出拳", view.."  镜头",
+        binding("stats").."  数据", binding("help").."  隐藏"
+    }, "     ")
+end
+
+function overlay.draw(c)
+    local s = c.state
+    if s.help then
+        local scale = math.min(c.width/1280,c.height/720)
+        local h, x = c.height, c.width/2
+        c.rect(x-430*scale,h-66*scale,860*scale,42*scale,"#102435",7*scale,0.81)
+        c.text(controls(c, s.pad==true), x,h-55*scale,17*scale,"#f0faff","center")
+    end
+    if not s.stats then return end
+    local floor = s.actor.floorId or ""
+    local foot = s.lastFoot=="ball_l" and "左" or "右"
+    if s.steps==0 then foot="—" end
+    c.rect(24,24,284,134,"#102435",7,0.86)
+    c.text(string.format("%.2f m/s",s.speed),40,36,25,"#8effe6")
+    c.text(string.format("周期行程   %.2f m    上次落脚   %s",s.stride or 0,foot),40,74,15,"#f0faff")
+    c.rect(40,101,252,4,"#587084",2)
+    c.rect(40,101,252*s.phase,4,"#f9af54",2)
+    c.text(string.format("镜头距离   %.2f m    %s",s.view.length or 0,floor=="" and "空中" or floor),40,118,15,"#f0faff")
+end
+
+return overlay

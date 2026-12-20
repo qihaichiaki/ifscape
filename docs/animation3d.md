@@ -2,6 +2,8 @@
 
 让角色从走路过渡到跑步时，先在每段动画标出左、右脚接触地面的时刻。播放器让两段动画分别在自己的落脚点采样，声音和命中逻辑只收到一组事件。这个做法借鉴了 [Unreal 的同步标记](https://dev.epicgames.com/documentation/unreal-engine/animation-sync-groups-in-unreal-engine)。若境由玩法保存一条公共相位，换动作、回放和逐帧研读都能指定从哪里开始。
 
+要先体验完整的角色流程，打开[第三人称运动模板](../templates/locomotion/README.md)。按 Tab 查看实际速度、周期行程和落脚信息。沿台阶跑到条纹墙，再对照[姿势脚本](../templates/locomotion/assets/scripts/pose.lua)检查受阻时的步态、声音和足部修正。
+
 ## 把落脚点对齐
 
 在 `assets/gait.motion.json` 中写入下面的配置。示例使用 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的原地片段。角色根节点由[移动控制器](character3d.md)驱动。相位表示已走过的周期比例，譬如长度为 1.2 秒的动作在 0.3 秒落脚，标记值就是 0.25。
@@ -116,10 +118,10 @@ for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 
 突进、转身和翻滚常由动画师给出运动轨迹。先用 `asset root-motion` 把水平位移和可选的转向从视觉姿势中分离出来。游戏只加载输出 GLB。已有原地动作可直接使用前面的步态配置。
 
-以下命令使用源目录内的 [Quaternius CC0 样本](../tests/fixtures/media/models/quaternius.md)。将输出位置换为目标工程内新的资源路径。
+以下命令使用源目录内的 [Quaternius CC0 样本](../templates/locomotion/art/SOURCE.md)。将输出位置换为目标工程内新的资源路径。
 
 ```powershell
-python ifscape.py asset root-motion tests/fixtures/media/models/quaternius.glb --root root --yaw --out assets/actor.glb
+python ifscape.py asset root-motion templates/locomotion/assets/models/actor.glb --root root --yaw --out assets/actor.glb
 python ifscape.py asset preflight assets/actor.glb
 ```
 
@@ -162,7 +164,7 @@ return {
 
 ## 复现实测
 
-运行 `python -B -m tests animation3d -j 3`。测试用[同一份 CC0 人形模型](../tests/fixtures/media/models/quaternius.md)在 Windows 与 WebGL 2 各跑 213 个固定步，从走路加速至冲刺，同时叠加上身挥剑。比较发出脚步事件时左右脚趾挂点到 y=0 平面的距离。本机的 8 次落脚中，直接混合同一归一化时间的最大距离为 15.35 厘米，通过 `asset gait` 自动对齐后为 1.25 厘米。这个值测量事件与姿势的同步。
+运行 `python -B -m tests animation3d -j 3`。测试用[同一份 CC0 人形模型](../templates/locomotion/art/SOURCE.md)在 Windows 与 WebGL 2 各跑 213 个固定步，从走路加速至冲刺，同时叠加上身挥剑。比较发出脚步事件时左右脚趾挂点到 y=0 平面的距离。本机的 8 次落脚中，直接混合同一归一化时间的最大距离为 15.35 厘米，通过 `asset gait` 自动对齐后为 1.25 厘米。这个值测量事件与姿势的同步。
 
 另用两名角色以相同姿势和时刻慢跑，比较接近地面时脚趾挂点的水平移动。48 个支撑采样间隔累计距离从原速度 5.36 米/秒时的 41.8 厘米降到支撑速度 5.86 米/秒时的 11.4 厘米。这个结果针对该段动作和直线匀速条件，需在实际加减速和转向中另外检查。
 

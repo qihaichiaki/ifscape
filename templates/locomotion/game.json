@@ -1,0 +1,31 @@
+{
+  "id": "locomotion",
+  "title": "第三人称运动",
+  "width": 1280, "height": 720, "seed": 807,
+  "scene": "scenes/main.json",
+  "script": "assets/scripts/main.lua",
+  "player": {"fullscreen": false, "screenshots": true},
+  "config": {
+    "controls": {
+      "left": ["A","LEFT"], "right": ["D","RIGHT"], "forward": ["W","UP"], "back": ["S","DOWN"],
+      "walk": ["CTRL","PAD:LT"], "sprint": ["SHIFT","PAD:RT"],
+      "jump": ["SPACE","PAD:A"], "jab": ["F","PAD:X"],
+      "orbitLeft": ["Q","PAD:LB"], "orbitRight": ["E","PAD:RB"],
+      "center": ["C","PAD:RS"], "reset": ["R","PAD:START"], "help": ["H","PAD:Y"],
+      "stats": ["TAB","PAD:UP"]
+    },
+    "motion": {
+      "height": 1.8, "radius": 0.35, "speed": 8.830779,
+      "accel": 32, "brake": 44, "airAccel": 13, "airBrake": 2.2,
+      "gravity": 24, "jump": 7.2, "cut": 0.48, "buffer": 6, "coyote": 5,
+      "slope": 46, "stepHeight": 0.3, "snap": 0.22, "mask": 1
+    },
+    "view": {
+      "height": 1.30, "pitch": 9.5, "distance": 4.6, "fov": 49, "sprintFov": 4,
+      "turn": 152, "drag": 0.21, "radius": 0.215, "recovery": 0.12, "mask": 1
+    },
+    "footIK": true,
+    "volume": 0.42
+  },
+  "preload": ["assets/sound/step.wav"]
+}

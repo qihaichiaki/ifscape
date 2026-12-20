@@ -19,7 +19,7 @@ sys.path.insert(0, str(TOOLS / "python"))
 import numpy as np
 from PIL import Image
 
-MODEL = ROOT / "tests/fixtures/media/models/quaternius.glb"
+MODEL = ROOT / "templates/locomotion/assets/models/actor.glb"
 
 SCRIPT = """local function observe(c,id,record,phase,untilPhase)
     local point=c.socket(id,phase<0.5 and "ball_l" or "ball_r").position

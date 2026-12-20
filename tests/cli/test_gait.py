@@ -128,3 +128,14 @@ class Gait(unittest.TestCase):
         for name in ("Idle_Loop", "Turn90_L", "missing"):
             with self.subTest(name=name), self.assertRaises(Problem):
                 self.measure(clip=name)
+
+    def test_template_profile_rebuilds_without_the_original_download(self):
+        saved = json.loads((MODEL.parents[1] / "gait.motion.json").read_text(encoding="utf-8"))
+        generated = self.measure("--idle", "Idle_Loop", "--clip", "Jog", "--clip", "Sprint", clip="Walk", source=MODEL)
+        self.assertEqual(generated["profile"]["events"], saved["events"])
+        self.assertEqual(generated["profile"]["sync"], saved["sync"])
+        for clip, actual in zip(saved["clips"], generated["profile"]["clips"], strict=True):
+            self.assertEqual(clip["clip"], actual["clip"])
+            self.assertAlmostEqual(clip["speed"], actual["speed"], places=5)
+            self.assertEqual(clip.get("sync"), actual.get("sync"))
+            self.assertAlmostEqual(clip.get("midStride", 0), actual.get("midStride", 0), places=5)
