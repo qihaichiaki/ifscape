@@ -374,7 +374,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
     state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
 }
 Json Scene::stats() const {
-    Json result = {{"models", models_.size()},
+    Json result = {{"modelCount", models_.size()},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},
                    {"drawCandidates", draws.size()},

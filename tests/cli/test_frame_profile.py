@@ -82,6 +82,38 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(Problem):
                 viewer(view, data)
 
+    def test_memory_peak_growth_and_budget_are_independent(self):
+        data = report()
+        rows = data["frameProfile"]["rows"]
+        rows[0]["memory"] = dict(
+            defaultBytes=100,
+            peakBytes=510,
+            buffers=40,
+            textures=30,
+            targets=20,
+            acceleration=10,
+            upload=20,
+            readback=10,
+            localBudget=300,
+            localUsage=340,
+        )
+        rows[1]["memory"] = dict(
+            rows[0]["memory"], defaultBytes=190, buffers=30, targets=120, localUsage=460, localBudget=540
+        )
+        analyze(data)
+        result = data["benchmark"]["breakdown"]["memory"]
+        self.assertEqual(result["peak"]["sample"], 2)
+        self.assertEqual(result["devicePeakBytes"], 510)
+        self.assertEqual(result["changeBytes"], 90)
+        self.assertEqual(result["growth"]["parts"]["targets"], 100)
+        self.assertEqual(result["growth"]["parts"]["buffers"], -10)
+        self.assertEqual(result["pressure"]["sample"], 1)
+        self.assertEqual(result["pressure"]["overBudgetFrames"], 1)
+        rows.pop(1)
+        data["benchmark"]["frames"] = 1
+        analyze(data)
+        self.assertNotIn("growth", data["benchmark"]["breakdown"]["memory"])
+
     def test_usage_errors_precede_build(self):
         for flags in [
             ["--headless", "--profile"],

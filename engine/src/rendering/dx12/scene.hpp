@@ -59,6 +59,12 @@ struct Scene {
     std::vector<GpuAddress> trim(const Assets::Names&);
     void gather(const Context&, Viewport);
     Json stats() const;
+    Json inventory() const {
+        return {{"modelCount", models_.size()},
+                {"placementStreams", placements_.size()},
+                {"geometryBytes", geometryBytes_},
+                {"visibleDraws", 0}};
+    }
     SceneData state{};
     std::vector<DrawData> draws;
     std::vector<uint64_t> owners;

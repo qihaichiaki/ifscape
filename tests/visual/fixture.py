@@ -20,6 +20,11 @@ MODES = ("glb", "external", "embedded", "ortho", "unshadowed", "pose", "material
 def setup(work: Path):
     game = work / "showroom"
     new_project(str(game), "3d", "showroom", "材质与动画验证")
+    # This fixture compares GLSL across desktop and Web, including
+    # reloading edited shader text. Native DXIL is compiled at build time.
+    manifest = read_object(game / "game.json")
+    manifest.setdefault("player", {})["windowsRenderer"] = "gl43"
+    write_json(game / "game.json", manifest)
     root = game / "assets"
     for stem in ("courier", "tower_maple"):
         file = ROOT / f"tests/fixtures/media/models/{stem}.glb"

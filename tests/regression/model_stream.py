@@ -157,7 +157,7 @@ def run(args):
             samples[0]["gpu"].get("stream"),
             flush=True,
         )
-        require([g["models"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
+        require([g["modelCount"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
         require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
         if mode == "full":
             stream = samples[0]["gpu"]["stream"]
