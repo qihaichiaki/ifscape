@@ -4,7 +4,7 @@ from bisect import bisect_right
 from math import cos, floor, hypot, pi, sin, sqrt
 from random import Random
 
-from . import arrays, surface
+from . import arrays, surface, terrain_brush
 from .collision import UNIT
 from .document import require, valid_value
 from .transforms import mul, pose
@@ -14,7 +14,11 @@ MAX_POINTS = 256
 MAX_SEED = 4294967295
 FIELDS = {
     "target",
+    "targets",
     "surface",
+    "layer",
+    "invertLayer",
+    "minWeight",
     "seed",
     "count",
     "strict",
@@ -205,13 +209,31 @@ def generate(session, spec, ids, keys, rows, cache):
     strokes = strokes_of(spec)
     origin, anchor = anchor_point(session, anchor, ids, keys, cache)
     reserve = separation(session, ids, origin, spec.get("avoid", []), spacing, cache)
-    index, info = surface.load(session, spec, keys, cache)
+    terrain = spec.get("surface") == "terrain"
+    if terrain:
+        index, info = terrain_brush.load(session, spec, keys, cache)
+    else:
+        require(
+            not {"targets", "layer", "invertLayer", "minWeight"} & spec.keys(),
+            "请切换到地形投影，再使用地块或图层设置。",
+            "invalid_surface",
+        )
+        index, info = surface.load(session, spec, keys, cache)
     project = index.projector()
     # Restyling the group never moves the already planted sites.
     sample = sampler(strokes, radius, Random(seed))
     style = Random(seed + MAX_SEED + 1)
+    masked = "layer" in spec
+    if masked:
+        density = Random(seed + 2 * (MAX_SEED + 1))
+        invert = spec.get("invertLayer", False)
+        require(type(invert) is bool, "invertLayer 须为开关。", "invalid_layer")
+        minimum = number(spec, "minWeight", 0, 0, 1)
+        info.update(layer=spec["layer"], invertLayer=invert, minWeight=minimum)
     sites, normals = [], []
     rejected = dict(overlap=0, surface=0, height=0, slope=0, spacing=0)
+    if masked:
+        rejected["layer"] = 0
     attempts = 0
     budget = min(32768, 256 + count * 48) if strokes else 0
     while len(sites) < count and attempts < budget:
@@ -225,7 +247,12 @@ def generate(session, spec, ids, keys, rows, cache):
         if hit is None:
             rejected["surface"] += 1
             continue
-        y, normal, slope = hit
+        if masked:
+            weight = 1 - hit[3] if invert else hit[3]
+            if density.random() >= weight or weight + 1e-12 < minimum:
+                rejected["layer"] += 1
+                continue
+        y, normal, slope = hit[:3]
         if not low <= y <= high:
             rejected["height"] += 1
         elif not shallow <= slope <= steep:

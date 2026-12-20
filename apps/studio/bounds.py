@@ -6,7 +6,7 @@ The live renderer remains authoritative for picking, including LOD.
 from __future__ import annotations
 
 import json
-from math import hypot
+from math import hypot, isqrt
 
 from toolchain.assets.materials import problems
 from toolchain.projects.validate import vector
@@ -128,6 +128,27 @@ def model_info(file):
                 }
             )
         result["box"] = model_box(doc)
+        if (
+            file.suffix.lower() == ".glb"
+            and not file.stem.endswith("_far")
+            and doc.get("asset", {}).get("generator") == "Ifscape terrain"
+            and len(primitives) == 1
+        ):
+            part = primitives[0]
+            extra = doc["materials"][part["material"]]["extras"]["ifscapeGround"]
+            layers = extra.get("layers", [])
+            vertex_count = doc["accessors"][part["attributes"]["POSITION"]]["count"]
+            side = isqrt(vertex_count) - 1
+            if (
+                side in (8, 16, 32, 64, 128)
+                and vertex_count == (side + 1) ** 2
+                and doc["accessors"][part["indices"]]["count"] == 6 * side**2
+                and isinstance(layers, list)
+                and len(layers) <= 4
+                and all(isinstance(v, str) and 1 <= len(v) <= 64 for v in layers)
+                and len(set(layers)) == len(layers)
+            ):
+                result["ground"] = {"side": side, "layers": layers}
     except (ValueError, KeyError, IndexError, OSError, TypeError, AttributeError, RecursionError, OverflowError):
         pass
     return result

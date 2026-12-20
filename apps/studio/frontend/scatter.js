@@ -49,16 +49,17 @@ function coverage(g,strokes,radius,cursor){
 
 function summary(plan,lineCount){
   const p=plan.pattern;
-  if(!lineCount)return ['在俯视图点按或拖动，圈出散布区域。','目标表面有 '+p.surface.faces+' 个可投影三角面。'];
-  const losses={surface:'超出表面',height:'高度',slope:'坡度',spacing:'间距'};
+  const coverage=p.surface.kind==='terrain'?(lineCount?'读取模型 '+p.surface.loaded+' / ':'')+'地块 '+p.surface.tiles+'　·　':'';
+  if(!lineCount)return ['在俯视图点按或拖动，圈出散布区域。',coverage+'目标表面有 '+p.surface.faces+' 个可投影三角面。'];
+  const losses={surface:'超出表面',height:'高度',slope:'坡度',spacing:'间距',layer:'图层'};
   const reasons=Object.entries(p.rejected).filter(([k,n])=>losses[k]&&n).sort((a,b)=>b[1]-a[1])
     .map(([k,n])=>losses[k]+' '+n).join('　');
   const sample=plan.visualCount>plan.visuals.length?'　·　模型抽样 '+plan.visuals.length+' 个节点':'';
   const primary=`落点 ${p.copies} / ${p.requested}　·　${lineCount} 笔　·　${p.nodes} 个节点${sample}`;
-  return [primary,(p.shortfall&&p.strict?'未满目标份数。':'')+(reasons?'已排除　'+reasons:'所有候选点均符合条件。')];
+  return [primary,coverage+(p.shortfall&&p.strict?'未满目标份数。':'')+(reasons?'已排除　'+reasons:'所有候选点均符合条件。')];
 }
 
-function observation(player,scene,doc,camera,plan,picking,excluded){
+function observation(player,scene,doc,camera,plan,picking,excluded,group){
   const hidden=new Set(scene.hidden(excluded)),previews=[],additions=[];
   const {target,model,kind}=plan.pattern.surface;
   const live=player.last.entities;
@@ -73,6 +74,21 @@ function observation(player,scene,doc,camera,plan,picking,excluded){
       hidden.add(target);
       additions.push({id,position:bodyFrame(e).origin,rotation,scale,
         mesh:{model,color:'#91dcca',nodes:plan.pattern.surface.nodes}});
+    }else if(kind==='terrain'){
+      // A large terrain normally needs no entity overrides. Only send
+      // transforms that differ from this paused frame (for example via Lua).
+      const seen=new Set(),same=(a,b)=>b&&a.every((v,i)=>Math.fround(v)===Math.fround(b[i]));
+      for(const tile of group){
+        for(let id=tile;id&&!seen.has(id);id=doc[id].parent){
+          seen.add(id);
+          if(!Object.hasOwn(live,id))throw Error('地块在当前现场缺失，请先停止试玩。');
+          hidden.delete(id);
+          const {position,rotation,scale}=doc[id],row=live[id];
+          if(same(position,row.position)&&same(rotation,row.rotation)&&same(scale,row.scale))continue;
+          if(previews.length===128)throw Error('试玩期间移动的地块过多，请先停止试玩。');
+          previews.push({id,position,rotation,scale});
+        }
+      }
     }else{
       for(let id=target;id;id=doc[id].parent){
         const {position,rotation,scale}=doc[id];
@@ -90,7 +106,13 @@ export function scatter(app,s,errorText,saved){
   const {player}=app,scene=player.observer,ids=saved?.copy.ids||s.selectedIds,doc=s.document.values.entities;
   const spec=saved?.copy.scatter,excluded=saved?[saved.id]:[];
   const items=surfaces(scene,doc,ids);
-  if(saved&&!items.some(row=>row.id===spec.target)){app.toast('配方中的目标表面已不可用。',true);return;}
+  if(saved){
+    const item=items.find(row=>row.id===spec.target);
+    if(!item||spec.surface==='terrain'&&!item.ground){app.toast('配方中的目标表面已不可用。',true);return;}
+    if(spec.layer&&!item.ground?.layers.includes(spec.layer)){
+      app.toast('地形缺少原配方的图层「'+spec.layer+'」，请检查地块来源。',true);return;
+    }
+  }
   if(!items.length){app.toast('请在场景中准备另一块静态表面，可用方块、GLB、glTF 或网格碰撞体。',true);return;}
   const {size}=bounds(scene,doc,ids);
   app.modal('表面散布 · '+ids.length+' 项',`<div class="array-desk brush-desk">
@@ -181,7 +203,7 @@ export function scatter(app,s,errorText,saved){
     const turn=serial,next=document.createElement('canvas');
     next.width=width;next.height=height;
     try{
-      const query=observation(player,scene,doc,camera,plan,picking,excluded);
+      const query=observation(player,scene,doc,camera,plan,picking,excluded,args.copy.scatter.targets||fields.group());
       await player.draw(query,next,undefined,{preview:true});
       if(!valid())return stale();
       if(turn!==serial||pending)return;

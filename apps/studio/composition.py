@@ -40,6 +40,18 @@ def describe():
         },
         "pivot": "ids[-1]",
         "space": "world",
+        "terrainBrush": {
+            "target": "<tile-id>",
+            "surface": "terrain",
+            "layer": "<name>",
+            "minWeight": 0.5,
+            "invertLayer": False,
+            "center": [0, 0],
+            "radius": 8,
+            "seed": 7,
+            "count": 12,
+            "spacing": 1.25,
+        },
         "instanceDraft": {
             "op": "plan",
             "options": {"instances": {"clusterSize": 64}},

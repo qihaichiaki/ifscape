@@ -1,10 +1,11 @@
 """Author, inspect and mount a terrain in the Windows Studio player."""
 
 import argparse
+import json
 from pathlib import Path
 
 from browser import browser, page_for, require, server, shot
-from editing import inspect, press
+from editing import command, drag, inspect, point, press
 from fixtures import build_player
 from apps.studio.tests.terrain_fixture import fixture, MAIN, RECIPE, SMALL
 from toolchain.projects.project import read_object
@@ -89,6 +90,71 @@ def exercise(page, run, game, reports):
     page.locator("#terrainJSON").fill("{")
     require(page.locator("#terrainPlan").is_disabled(), "Malformed JSON accepted")
     press(page, "dismiss")
+    forest(page, run, game, reports, target)
+
+
+def forest(page, run, game, reports, recipe):
+    current = inspect(run)
+    file = game.path / current["editorScene"]
+    before = file.read_bytes()
+    command(page, run, "select", {"id": "marker"})
+    press(page, "scatter")
+    canvas = '#brushView[data-ready="true"]'
+    page.wait_for_selector(canvas)
+    require(page.locator("#brushSurface").input_value() == "terrain", "Missing cross-tile surface")
+    page.locator("#brushLayer").select_option("草坡")
+    page.locator("#brushRadius").fill("12")
+    page.locator("#brushSpacing").fill("1.8")
+    page.locator("#brushCount").fill("240")
+    page.locator("#brushScaleMax").fill("1.35")
+    page.wait_for_function("document.querySelector('#brushRecipe').value.includes('240')")
+    page.wait_for_selector(canvas)
+    drag(page, point(page, 220, 260, "#brushView"), point(page, 1080, 434, "#brushView"))
+    page.wait_for_selector('[data-action="applyBrush"]:enabled')
+    source = json.loads(page.locator("#brushRecipe").input_value())["copy"]
+    result = run.op("plan", {"copy": source, "instances": {}})
+    info = result["pattern"]["surface"]
+    require(info["tiles"] == info["loaded"] == 8 and info["layer"] == "草坡", info)
+    require(len(result["sites"]) == 240 and result["pattern"]["rejected"]["layer"] > 0, result["pattern"])
+    tiles = set()
+    for start in (0, 128):
+        points = result["sites"][start : start + 128]
+        expected = run.op("terrain.plan", {"recipe": recipe, "samples": [[x, z] for x, _, z in points]})
+        for site, sample in zip(points, expected["samples"], strict=True):
+            tiles.add(tuple(sample["tile"]))
+            require(abs(sample["position"][1] - site[1]) < 1e-5 and sample["layers"][0] >= 0.5, (site, sample))
+    require(len(tiles) >= 6, "Stroke lost its extent across tiles")
+    shot(page, reports / "paint.png")
+    page.locator('[data-brush-view="angle"]').click()
+    page.wait_for_selector(canvas)
+    page.locator("#brushMarks").click()
+    shot(page, reports / "orchard.png")
+    page.locator("#brushBake").click()
+    page.wait_for_function("document.querySelector('#brushBake').textContent.includes('确认烘焙')")
+    page.locator("#brushBake").click()
+    page.wait_for_selector("#modal", state="hidden", timeout=40000)
+    planted = inspect(run)
+    key = planted["selection"]
+    require(key == result["instanceDraft"]["id"] and not planted["previewError"], key)
+    gpu = planted["runtime"]["resources"]["gpu"]["stage"]["placements"]
+    require(gpu["count"] == 240 and gpu["gpuBytes"] == 240 * 64 and gpu["draws"] > 0, gpu)
+    require(len(planted["changes"]) == 1 and file.read_bytes() == before, "Bypassed scene save")
+    press(page, "redrawBrush")
+    page.wait_for_selector("#brushBake:enabled")
+    restored = json.loads(page.locator("#brushRecipe").input_value())["copy"]
+    require(restored == source, "Redraw dropped layer or stroke")
+    page.locator("#brushInvert").check()
+    page.wait_for_function("document.querySelector('#brushRecipe').value.includes('\"invertLayer\":true')")
+    page.locator("#brushTiles").select_option("one")
+    page.wait_for_function("document.querySelector('#brushRecipe').value.includes('\"targets\"')")
+    press(page, "dismiss")
+    command(page, run, "select", {"id": ""})
+    page.wait_for_selector("#scenePixels")
+    shot(page, reports / "planted.png")
+    command(page, run, "undo")
+    require(
+        inspect(run)["content"] == current["content"] and file.read_bytes() == before, "Brush did not undo in one step"
+    )
 
 
 def main():
