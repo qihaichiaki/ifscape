@@ -100,6 +100,42 @@ void springTests() {
     collision["colliders"]["ball"]["contactHalfLife"] = -.1;
     rejects([&] { compile(collision); }, "spring3D rejects negative contact half-lives");
 
+    // A static wall and a round post, independent of the translated actor.
+    const auto ribbonTip = compile(Json::parse(R"({
+        "schema":"ifscape.spring/1","substeps":3,
+        "groups":[{"chains":[["l","l-mid"]],"limit":45,"radius":0.01,"gravity":0}]
+    })"));
+    const auto tipWorld = [&] { return Vec3(moved * rig.evaluate(mesh).matrices[1][3]); };
+    const Vec3 rest = Vec3(moved * bind.matrices[1][3]);
+    const Vec3 normal(std::sin(glm::radians(35.f)), 0, std::cos(glm::radians(35.f)));
+    SpringObstacle3D wall{rest - .042f * normal, {.24f, .17f, .1f}, 35};
+    tick.obstacles = {&wall, 1};
+    for (int i = 0; i < 60; ++i)
+        report = advanceSprings(rig, mesh, moved, ribbonTip, tick);
+    check(std::abs(glm::dot(tipWorld() - wall.center, normal) - .06f) < .00001f &&
+              glm::length(glm::cross(Vec3(0, 1, 0), tipWorld() - rest - .018f * normal)) < .00001f &&
+              report.rmsSpeed < .001f,
+          "spring3D rests on the rotated face with tip clearance");
+    moved[3].x -= .016f;
+    advanceSprings(rig, mesh, moved, ribbonTip, tick);
+    check(glm::dot(tipWorld() - wall.center, normal) >= .05999f, "spring3D obstacle stays in world space");
+    moved[3].x += .016f;
+    tick.reset = true;
+    wall = SpringObstacle3D::cylinder(rest + Vec3(.06f, 0, 0), .08f, .2f);
+    advanceSprings(rig, mesh, moved, ribbonTip, tick);
+    check(std::abs(tipWorld().x - rest.x + .03f) < .00001f, "spring3D cylinder radial contact");
+    wall = SpringObstacle3D::cylinder(rest - Vec3(0, .1f, 0), .16f, .2f);
+    advanceSprings(rig, mesh, moved, ribbonTip, tick);
+    check(std::abs(tipWorld().y - rest.y - .01f) < .00001f &&
+              std::abs(glm::distance(tipWorld(), rest + Vec3(0, .18f, 0)) - .18f) < .00001f,
+          "spring3D head-on cap contact retains length");
+    wall.size.y = 0;
+    rejects([&] { advanceSprings(rig, mesh, moved, ribbonTip, tick); }, "spring3D rejects flat obstacles");
+    std::vector<SpringObstacle3D> many(SpringTick3D::maxObstacles + 1);
+    tick.obstacles = many;
+    rejects([&] { advanceSprings(rig, mesh, moved, ribbonTip, tick); }, "spring3D rejects oversized obstacle sets");
+    tick = {};
+
     const auto layers = Json::parse(R"({
         "schema":"ifscape.spring/1", "iterations":5,
         "groups":[

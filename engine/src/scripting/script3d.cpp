@@ -581,18 +581,36 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
 }
 
 Json Animations::spring(Context& c, const std::string& id, const std::string& path, const Json& options) {
-    fields(options, {"seconds", "wind", "reset"});
+    fields(options, {"seconds", "wind", "reset", "obstacles"});
     SpringTick3D tick;
     tick.seconds = c.frozen ? 0.f : number(options, "seconds", tick.seconds);
     tick.reset = options.value("reset", false);
     if (options.contains("wind"))
         tick.wind = point(options.at("wind"));
+    std::array<SpringObstacle3D, SpringTick3D::maxObstacles> obstacles;
+    if (options.contains("obstacles")) {
+        const auto& values = options.at("obstacles");
+        if ((!values.is_array() && !(values.is_object() && values.empty())) || values.size() > obstacles.size())
+            throw std::invalid_argument("spring3D expects a list of up to 8 obstacles");
+        size_t count = 0;
+        for (const auto& item : values) {
+            if (item.contains("size")) {
+                fields(item, {"center", "size", "yaw"});
+                obstacles[count++] = {point(item.at("center")), point(item.at("size")), number(item, "yaw", 0)};
+            } else {
+                fields(item, {"center", "radius", "height"});
+                obstacles[count++] = SpringObstacle3D::cylinder(point(item.at("center")), number(item.at("radius")),
+                                                                 number(item.at("height")));
+            }
+        }
+        tick.obstacles = {obstacles.data(), count};
+    }
     auto& mesh = c.world.get(id).mesh;
     if (!mesh)
         throw std::invalid_argument(id + ": spring3D requires a mesh");
     const auto r = load(c, *mesh, path, springs_).step(c, id, tick);
     return {{"joints", r.joints}, {"maxOffset", r.maxOffset}, {"contacts", r.contacts}, {"reset", r.reset},
-            {"rmsSpeed", r.rmsSpeed}, {"separations", r.separations}};
+            {"rmsSpeed", r.rmsSpeed}, {"separations", r.separations}, {"obstacles", r.obstacles}};
 }
 
 template <typename T>

@@ -1,5 +1,6 @@
 #include "spring.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -29,6 +30,67 @@ struct Capsule {
     Vec3 a, ab;
     float inv, radius, stiffness;
 };
+
+// Signed point distance and separating normal in obstacle space. At an edge,
+// a particle with non-zero radius should round the corner instead of snapping
+// between axis-aligned faces.
+struct Obstacle {
+    Vec3 center, half;
+    float sn, cs;
+    bool round;
+
+    float distance(Vec3 q, Vec3& normal) const {
+        if (round) {
+            const auto l = std::sqrt(q.x * q.x + q.z * q.z);
+            const auto side = l - half.x, cap = std::abs(q.y) - half.y;
+            const Vec3 radial = l > 1.e-6f ? Vec3(q.x, 0, q.z) / l : Vec3(1, 0, 0);
+            const Vec3 up(0, q.y >= 0 ? 1 : -1, 0);
+            if (side > 0 && cap > 0) {
+                const float d = std::sqrt(side * side + cap * cap);
+                normal = (side * radial + cap * up) / d;
+                return d;
+            }
+            normal = side > cap ? radial : up;
+            return std::max(side, cap);
+        }
+        const Vec3 v = q - glm::clamp(q, -half, half);
+        const auto d2 = length2(v);
+        if (d2 > eps2) {
+            const auto d = std::sqrt(d2);
+            normal = v / d;
+            return d;
+        }
+        const Vec3 planes = glm::abs(q) - half;
+        int i = planes.x >= planes.z ? 0 : 2;
+        if (planes.y > planes[i])
+            i = 1;
+        normal = Vec3(0);
+        normal[i] = q[i] >= 0 ? 1 : -1;
+        return planes[i];
+    }
+
+    float contact(Vec3 p, float radius, Vec3& normal) const {
+        const Vec3 d = p - center;
+        if (std::abs(d.y) > half.y + radius)
+            return 0;
+        const Vec3 q(d.x * cs - d.z * sn, d.y, d.x * sn + d.z * cs);
+        if (std::abs(q.x) > half.x + radius || std::abs(q.z) > half.z + radius)
+            return 0;
+        Vec3 n;
+        const float depth = radius - distance(q, n);
+        normal = {n.x * cs + n.z * sn, n.y, n.z * cs - n.x * sn};
+        return depth;
+    }
+};
+
+Obstacle prepare(const SpringObstacle3D& shape) {
+    if (!std::isfinite(length2(shape.center)) || !std::isfinite(shape.yaw) ||
+        !glm::all(glm::greaterThan(shape.size, Vec3(0))) || !glm::all(glm::lessThanEqual(shape.size, Vec3(1.e6f))) ||
+        (shape.round && shape.size.x != shape.size.z))
+        throw std::invalid_argument("spring3D expected a finite obstacle with positive dimensions up to 1e6 m");
+    const float yaw = glm::radians(shape.yaw);
+    return {shape.center, .5f * shape.size, std::sin(yaw), std::cos(yaw), shape.round};
+}
 
 // Two overlapping travelling waves approximate the unsteady part of the
 // airflow over a garment. Use one continuous field for neighbouring panels.
@@ -86,8 +148,22 @@ Vec3 direction(Vec3 candidate, Vec3 axis, const SpringProfile::Group& g) {
     const auto t = length2(tangent);
     return t < eps2 ? axis : g.limitCos * axis + (g.limitSin / std::sqrt(t)) * tangent;
 }
+// Project onto the circle where the obstacle's tangent plane intersects
+// the sphere of reachable tips. Pushing along the normal and normalising
+// afterwards would leave a strand aimed at the surface buried indefinitely.
+Vec3 slide(Vec3 d, Vec3 axis, Vec3 n, float depth) {
+    const auto before = glm::dot(d, n);
+    const auto after = std::clamp(before + depth, -1.f, 1.f);
+    auto tangent = d - before * n;
+    if (length2(tangent) < eps2)
+        tangent = axis - glm::dot(axis, n) * n;
+    if (length2(tangent) < eps2)
+        tangent = glm::cross(n, std::abs(n.x) < .8f ? Vec3(1, 0, 0) : Vec3(0, 1, 0));
+    return n * after + tangent * std::sqrt((1 - after * after) / length2(tangent));
+}
+
 void project(Particle& p, const SpringProfile::Group& group, const std::vector<Capsule>& capsules,
-             float radius, size_t& contacts) {
+             std::span<const Obstacle> obstacles, float radius, SpringReport3D& report) {
     const auto axis = p.axis;
     auto d = direction(p.tip - p.pivot, axis, group);
     p.tip = p.pivot + p.length * d;
@@ -98,9 +174,18 @@ void project(Particle& p, const SpringProfile::Group& group, const std::vector<C
         const float r = c.radius + radius, distance2 = length2(separation);
         if (distance2 >= r * r)
             continue;
-        ++contacts;
+        ++report.contacts;
         const Vec3 normal = distance2 > eps2 ? separation / std::sqrt(distance2) : axis;
         d = direction(glm::mix(p.tip, nearest + r * normal, c.stiffness) - p.pivot, axis, group);
+        p.tip = p.pivot + p.length * d;
+    }
+    for (const auto& obstacle : obstacles) {
+        Vec3 normal;
+        const float depth = obstacle.contact(p.tip, radius, normal);
+        if (depth <= 0)
+            continue;
+        ++report.obstacles;
+        d = direction(slide(d, axis, normal, depth / p.length), axis, group);
         p.tip = p.pivot + p.length * d;
     }
     // The cone excludes antipodes, so shortest-arc transport is continuous.
@@ -112,6 +197,11 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                               const std::shared_ptr<const SpringProfile>& profile, const SpringTick3D& tick) {
     if (!(tick.seconds >= 0 && tick.seconds <= .1f && length2(tick.wind) <= 1.e6f))
         throw std::invalid_argument("spring3D expected 0..0.1 seconds and wind within 1000 m/s");
+    std::array<Obstacle, SpringTick3D::maxObstacles> storage;
+    if (tick.obstacles.size() > storage.size())
+        throw std::invalid_argument("spring3D expected at most 8 obstacles");
+    std::span<Obstacle> obstacles(storage.data(), tick.obstacles.size());
+    std::transform(tick.obstacles.begin(), tick.obstacles.end(), obstacles.begin(), prepare);
     if (tick.seconds == 0 && !tick.reset)
         return Spring3D::inspect(mesh);
 
@@ -196,6 +286,10 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     }
     for (int step = 1; h > 0 && step <= spec.substeps; ++step) {
         const auto t = float(step) / float(spec.substeps);
+        // The particles use actor-relative coordinates. Keep scenery still
+        // even as the actor accelerates, turns or rides a platform.
+        for (size_t i = 0; i < obstacles.size(); ++i)
+            obstacles[i].center = (tick.obstacles[i].center - origin) + (1 - t) * delta;
         for (size_t i = 0; i < colliders.size(); ++i) {
             const auto& end = next->colliders[i];
             const auto& begin = prior ? prior->colliders[i] : end;
@@ -242,10 +336,10 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             bend(a, particles[*link.parent], particles[i], strength);
         }
 
-        size_t contacts = 0;
         for (int iteration = 0; iteration < spec.iterations; ++iteration) {
-            contacts = 0;
+            report.contacts = 0;
             report.separations = 0;
+            report.obstacles = 0;
             for (const auto& stitch : spec.stitches) {
                 auto& a = particles[stitch.a];
                 auto& b = particles[stitch.b];
@@ -270,10 +364,9 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                     const auto& parent = particles[*link.parent];
                     p.pivot = parent.pivot + parent.swing * (p.source - parent.source);
                 }
-                project(p, g, colliders, link.radius * scale, contacts);
+                project(p, g, colliders, obstacles, link.radius * scale, report);
             }
         }
-        report.contacts = contacts;
         for (size_t i = 0; i < n; ++i) {
             auto& joint = next->joints[i];
             const auto& p = particles[i];

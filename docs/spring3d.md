@@ -64,6 +64,22 @@ local endPoint = c.socket("actor", "End").position
 
 `c.spring3D("actor", false)` 清除该角色的结果，立即恢复纯动画。只停止调用会保留最后的修正。读挂点、生成阴影和切换镜头都不会推进模拟。C++ 可复用 [Spring3D](../engine/include/ifscape/spring3d.hpp) 的只读配置，调用 `step`、`inspect` 和 `reset`。每个实体保存各自的运动状态。
 
+## 让衣料搭在场景物体上
+
+步进时可传入 `obstacles`，最多 8 个近处的静态障碍。游戏按角色位置和最长飘带的活动范围筛选。盒适合有朝向的长凳或栏杆，竖直圆柱适合花盆和桩。所有尺寸均为世界米，与角色缩放无关。两种形状的 `center` 均为世界中心。盒的 `size` 是全长，`yaw` 默认 0，正角将 +Z 转向 +X，单位度。圆柱用 `radius` 和全高 `height`。各维度必须为正，全长最多一百万米。
+
+```lua
+local stats = c.spring3D("actor", "assets/braid.json", {
+    wind = {0.6, 0, 0.2},
+    obstacles = {
+        {center={1, .4, 2}, size={2.4, .8, .25}, yaw=35},
+        {center={2, .45, 1}, radius=.32, height=.9}
+    }
+})
+```
+
+每个子步把障碍换算到当时的角色原点。末端球接触边角时沿最近点的法线滑动，并在保持骨长的球面上解接触位置。`stats.obstacles` 为最后一次投影里需要修正的末端和障碍配对数。接触刚好满足间距时可为零。物体不会受到反作用力。游戏需自行选择和更新障碍，例如专门制作的坐下动作可暂时排除正在使用的椅子。
+
 ## 配置与调校
 
 - `groups` 有 1 到 64 组，可给每组一个便于诊断的 `name`。全配置最多 2048 个驱动段，同一骨骼只能被驱动一次。Lua 按路径和模型缓存配置，驱动段与其他动画配置的键共享 8192 的总预算，合计最多 256 个配置。
@@ -116,6 +132,6 @@ local endPoint = c.socket("actor", "End").position
 
 先关风，观察站立、急停、反向和跳跃。让主动画给衣摆留下足够行程，再检查 [姿态轨迹](pose_trace.md) 中的末端位置和 `maxOffset`。挂件向上拉扯时，应先检查末端轴和碰撞体，再增加刚度。用相同回放对照修改前后的恢复时间和最坏姿态。
 
-碰撞使用动画姿态上的球或胶囊，只对骨段末端采样，没有网格自碰撞或场景刚体接触。夹在多个碰撞体之间、穿过狭缝或角度限制过紧时，仍可能局部穿插。长度与偏转角优先。高风险的姿态可以用专门动作、纠正骨骼和更合适的绑定来改善。
+碰撞使用动画姿态上的球或胶囊、游戏提供的场景障碍，只对骨段末端采样。没有逐三角面自碰撞或连续扫掠。薄板、高速转身、窄缝和偏角过紧时仍可能局部穿插，长度与偏转角优先。高风险的姿态可用专门动作、纠正骨骼和更合适的绑定来改善。
 
 设计参考 [VRM SpringBone 的节点链与碰撞体](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_springBone-1.0/README.md)、[Fast Simulation of Inextensible Hair and Fur 的逐段长度投影](https://matthias-research.github.io/pages/publications/FTLHairFur.pdf) 和 [Small Steps in Physics Simulation 的子步比较](https://matthias-research.github.io/pages/publications/smallsteps.pdf)。若境独立实现了面向动画目标的隐式阻尼、曲率校正、横向缝合和定向层间分离。需要按模型和子步数调校参数。
