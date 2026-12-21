@@ -119,8 +119,9 @@ void Device::select(bool automatic) {
 }
 void Device::signature() {
     // Root CBV b0, twenty inline words b1, eight structured SRVs, four
-    // UAVs and t8 for layered materials. Textures are indexed via SM 6.6.
-    std::array<D3D12_ROOT_PARAMETER, 15> params{};
+    // UAVs, t8 for layered materials and t9 for water. The refraction
+    // shader needs both the surface data and the preceding pose at t7.
+    std::array<D3D12_ROOT_PARAMETER, 16> params{};
     for (auto& p : params)
         p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -134,6 +135,8 @@ void Device::signature() {
     }
     params[14].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     params[14].Descriptor = {8, 0};
+    params[15].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[15].Descriptor = {9, 0};
     std::array<D3D12_STATIC_SAMPLER_DESC, 4> samplers{};
     for (unsigned i = 0; i < samplers.size(); ++i) {
         auto& s = samplers[i];

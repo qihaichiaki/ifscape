@@ -3,13 +3,18 @@ ConstantBuffer<SceneData> frame : register(b0);
 StructuredBuffer<DrawData> draws : register(t0);
 StructuredBuffer<FinishData> finishes : register(t8);
 
+// Velocity.z stores previous eye depth. 0 is the sky and -1 invalidates
+// history. Refracted geometry uses the remaining negative range so the
+// resolve can distinguish its disocclusions from thin opaque silhouettes.
+float previousDepth(float z) { return z < -1 ? -1-z : z; }
+float refractedDepth(float z) { return max(-65504,-1-z); }
 float4 screenMotion(float4 clip, float4 oldClip, float current) {
     if (oldClip.w <= .00001) return float4(0, 0, -1, current);
     float3 ndc = oldClip.xyz / oldClip.w;
     float2 old = (ndc.xy * float2(.5, -.5) + .5) * frame.screen.xy;
     float2 now = clip.xy - frame.raster.xy - frame.raster.zw;
     float before = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, ndc.z) : oldClip.w;
-    return clamp(float4(old - now, before, current), -65504, 65504);
+    return clamp(float4(old - now, before > 0 ? before : -1, current), -65504, 65504);
 }
 
 // Monotone, eye-relative partition with infinite outer cells. A light

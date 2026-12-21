@@ -29,8 +29,14 @@ float3 clipBox(float3 lo, float3 hi, float3 color) {
     return center + delta / max(1, max(d.x, max(d.y, d.z)));
 }
 float4 nearer(float4 a, float4 b) {
+    b.z = previousDepth(b.z);
     b.w = abs(b.w);
     return b.w > 0 && (a.w == 0 || b.w < a.w) ? b : a;
+}
+// When an occluder moves away the background can have zero velocity.
+// The four-tap coverage test alone admits history from that foreground.
+float revealed(float z,float oldDepth) {
+    return smoothstep(max(.006,.003*z),max(.018,.009*z),z-oldDepth);
 }
 float2 coord(float2 p, float2 scale) {
 #ifdef IFSCAPE_UPSCALE
@@ -107,6 +113,8 @@ float4 TemporalPS(ScreenVertex input, out uint2 signal : SV_Target1) : SV_Target
     int2 p = int2(input.pos.xy);
     int2 low = int2(frame.raster.xy), high = low + int2(frame.screen.xy) - 1;
     float4 center = motion[p];
+    bool refracted = center.z < -1;
+    center.z = previousDepth(center.z);
     bool fractional = center.w < 0;
     center.w = abs(center.w);
     float3 fresh = color[p].rgb;
@@ -155,7 +163,8 @@ float4 TemporalPS(ScreenVertex input, out uint2 signal : SV_Target1) : SV_Target
     // Reconstruct uses several neighbours. At moving silhouettes a single
     // matching tap is insufficient evidence for *relaxing* rejection.
     float worst = max(max(dz.x, dz.y), max(dz.z, dz.w));
-    bool sameSurface = speed < .01 ? abs(history[int2(old)].a - v.z) <= tolerance : worst <= tolerance;
+    float oldDepth=history[int2(old)].a;
+    bool sameSurface = speed < .01 ? abs(oldDepth - v.z) <= tolerance : worst <= tolerance;
     float stable = 0;
     if (sameSurface) stable = oscillation(int2(old), speed, float2(lo.x, hi.x), low, high, signal);
     mean /= 9;
@@ -176,5 +185,6 @@ float4 TemporalPS(ScreenVertex input, out uint2 signal : SV_Target1) : SV_Target
     confidence = lerp(confidence, 1, stable);
     trust = lerp(trust, .95, stable);
     float blend = min(1 - rcp(age), trust) * confidence;
+    if (refracted) blend *= 1 - revealed(v.z,oldDepth);
     return float4(decode(lerp(current, bounded, blend)), v.w);
 }

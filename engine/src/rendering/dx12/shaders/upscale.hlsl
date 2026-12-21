@@ -17,6 +17,8 @@ float4 UpscalePS(ScreenVertex i, out uint2 signal : SV_Target1) : SV_Target0 {
     int2 high = int2(frame.screen.xy)-1;
     int2 p = clamp(int2(floor(site)),0,high);
     float4 center = motion[p];
+    bool refracted = center.z < -1;
+    center.z = previousDepth(center.z);
     bool fractional = center.w < 0;
     center.w = abs(center.w);
     // Sky is evaluated without jitter at each raster pixel. Never drag
@@ -143,6 +145,7 @@ float4 UpscalePS(ScreenVertex i, out uint2 signal : SV_Target1) : SV_Target0 {
         }
         if (distanceToOld>.085*v.z) trust=0;
         float historyMass = min(confidenceLimit,priorStats.x/16.)*trust;
+        if (refracted) historyMass *= 1-revealed(v.z,history[int2(old)].a);
         float contrast = abs(current.x-clipped.x);
         historyMass *= 1 - smoothstep(.28,.87,contrast)*motionFactor;
         float unstable = max(smoothstep(.75,3,speed),1-smoothstep(0,.45,historyMass));

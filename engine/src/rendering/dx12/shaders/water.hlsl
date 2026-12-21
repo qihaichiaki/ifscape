@@ -1,3 +1,4 @@
+#define IFSCAPE_MOTION 1
 #include "objects.hlsli"
 #include "vertex.hlsli"
 #include "lighting.hlsli"
@@ -21,7 +22,7 @@ struct WaterFrame {
     float4 rings[12];
     float4 heights[3];
 };
-StructuredBuffer<WaterFrame> sea : register(t7);
+StructuredBuffer<WaterFrame> sea : register(t9);
 struct SeaPoint {
     float4 clip : SV_Position;
     centroid float3 world : TEXCOORD0;
@@ -179,7 +180,27 @@ float3 waterSun(SeaPoint i, float z) {
     if (accum.y<.01) return visibility(i.world,frame.sunDir.xyz,frame.traceSettings.y);
     return accum.x/accum.y;
 }
-float3 oceanColor(SeaPoint i,float depth,bool traced) {
+// A ray sees the stable placement index directly. Evaluate the previous
+// triangle at the same barycentrics. Project *both* points with the prior
+// camera, so the motion of the water already includes the camera exactly once.
+float2 submergedMotion(PathContact hit,float3 world) {
+    if (hit.id>=frame.counts.w) return 0;
+    MotionData m=prior[hit.id];
+    if (!m.surface.z || !m.surface.w) return 0;
+    DrawData item=draws[hit.id];
+    if (item.flags.w && !(hit.instance & WindTrace)) m.surface.x=0;
+    uint index=hit.instance & ~WindTrace;
+    ByteAddressBuffer geometry=ResourceDescriptorHeap[NonUniformResourceIndex(item.geometry.x)];
+    uint3 ids=geometry.Load3(item.geometry.z+hit.primitive*12);
+    float4 before=priorVertex(item,m,ids.x,index)*(1-hit.bary.x-hit.bary.y)
+                 +priorVertex(item,m,ids.y,index)*hit.bary.x
+                 +priorVertex(item,m,ids.z,index)*hit.bary.y;
+    float4 now=mul(frame.previousVP,float4(world,1));
+    if (min(now.w,before.w)<.001) return 0;
+    return (before.xy/before.w-now.xy/now.w)*float2(.5,-.5)*frame.screen.xy;
+}
+float3 oceanColor(SeaPoint i,float depth,bool traced,bool moving,out float3 objectMotion) {
+    objectMotion=0;
     float4 tide=sea[0].tide;
     float clarity=sea[0].deep.w;
     float foamWidth=sea[0].shallow.w;
@@ -213,7 +234,19 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float width=spread*(frame.ground.w ? 1 : depth);
     float cone=frame.ground.w ? 0 : spread;
     float4 bed=0;
-    if (traced) bed=traceScene(world,refracted,width,cone,reach);
+    if (traced) {
+        PathContact hit;
+        bed=followLight(lightPath(world,refracted,width,cone),reach,false,hit);
+        // Near the horizon or in deep water the reflected environment
+        // dominates. Keep its motion on the surface.
+        if (moving && bed.w>0 && bed.w<clarity && nv>.25) {
+            float transfer=smoothstep(.25,.58,nv)*(1-smoothstep(.33,1,bed.w/clarity));
+            objectMotion.xy=transfer*submergedMotion(hit,world+refracted*bed.w);
+            // Use the apparent depth (small-angle refraction) in the
+            // temporal history only. The hardware depth stays on the water.
+            objectMotion.z=transfer*bed.w*.75019;
+        }
+    }
     float thickness=bed.a>0 ? bed.a : max(6*clarity,2*foamWidth);
     float depthRatio=thickness/clarity;
     float shallow=exp(-depthRatio);
@@ -293,15 +326,26 @@ struct WaterOutput {
 WaterOutput movingWater(SeaPoint i,bool traced) {
     float z=eyeZ(i);
     WaterOutput output;
-    output.color=float4(oceanColor(i,z,traced),1);
+    float3 objectMotion;
+    output.color=float4(oceanColor(i,z,traced,true,objectMotion),1);
     output.motion=screenMotion(i.clip,i.old,z);
+    if (output.motion.z>0 && objectMotion.z>0) {
+        output.motion=clamp(output.motion+objectMotion.xyzz,-65504,65504);
+        output.motion.z=refractedDepth(output.motion.z);
+    }
     return output;
 }
 [earlydepthstencil]
-float4 SeaPS(SeaPoint i) : SV_Target { return float4(oceanColor(i,eyeZ(i),true),1); }
+float4 SeaPS(SeaPoint i) : SV_Target {
+    float3 ignored;
+    return float4(oceanColor(i,eyeZ(i),true,false,ignored),1);
+}
 [earlydepthstencil]
 WaterOutput SeaMotionPS(SeaPoint i) { return movingWater(i,true); }
 [earlydepthstencil]
-float4 SeaSkyPS(SeaPoint i) : SV_Target { return float4(oceanColor(i,eyeZ(i),false),1); }
+float4 SeaSkyPS(SeaPoint i) : SV_Target {
+    float3 ignored;
+    return float4(oceanColor(i,eyeZ(i),false,false,ignored),1);
+}
 [earlydepthstencil]
 WaterOutput SeaSkyMotionPS(SeaPoint i) { return movingWater(i,false); }

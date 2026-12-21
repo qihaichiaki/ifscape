@@ -34,6 +34,12 @@ void Temporal::track(Scene& scene, Snapshot& next, const Snapshot& last) {
         if (old == last.items.end())
             continue;
         prior = old->second;
+        // A refracted ray can skip the previous vertex fetch on rigid,
+        // stationary geometry, including the bed below a shallow surface.
+        prior.surface.w = prior.object != item.object || prior.skin.x != NoOffset || prior.morph.w || prior.surface.x ||
+                                  item.properties.y || prior.surface.y != item.detail.z
+                              ? 1.f
+                              : 0.f;
         ++tracked_;
         if (prior.object != item.object)
             ++moving_;

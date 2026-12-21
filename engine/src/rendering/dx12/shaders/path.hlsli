@@ -71,7 +71,12 @@ void crossInterface(inout LightPath path, float3 p, float3 face, float3 normal,
     path.skip = error / max(.04,abs(dot(path.dir,face)));
 }
 #ifndef IFSCAPE_EMIT
-float4 followLight(LightPath path, float limit, bool through) {
+struct PathContact {
+    uint id, instance, primitive;
+    float2 bary;
+};
+float4 followLight(LightPath path, float limit, bool through, out PathContact contact) {
+    contact = (PathContact)0;
     float3 result = 0;
     float first = 0, total = 0;
     [loop]
@@ -102,6 +107,12 @@ float4 followLight(LightPath path, float limit, bool through) {
         path.width += path.spread*t;
         uint id = query.CommittedInstanceID();
         uint instance = query.CommittedInstanceContributionToHitGroupIndex() + query.CommittedGeometryIndex();
+        if (!step) {
+            contact.id = id;
+            contact.instance = instance;
+            contact.primitive = query.CommittedPrimitiveIndex();
+            contact.bary = query.CommittedTriangleBarycentrics();
+        }
         bool front = query.CommittedTriangleFrontFace();
         HitSurface hit = readHit(id,instance,query.CommittedPrimitiveIndex(),query.CommittedTriangleBarycentrics(),
                                  -path.dir,path.origin + path.dir*t,path.width);
@@ -130,5 +141,9 @@ float4 followLight(LightPath path, float limit, bool through) {
 #else
     return float4(clamp(result,0,128),through ? total : first);
 #endif
+}
+float4 followLight(LightPath path, float limit, bool through) {
+    PathContact unused;
+    return followLight(path,limit,through,unused);
 }
 #endif

@@ -1,6 +1,5 @@
-#include "scene.hlsli"
+#include "objects.hlsli"
 #include "fullscreen.hlsli"
-ConstantBuffer<SceneData> frame : register(b0);
 cbuffer Exposure : register(b1) {
     uint colorId;
     uint velocityId;
@@ -20,7 +19,7 @@ float3 field(int2 pixel) {
     int2 low=int2(frame.raster.xy);
     int2 source=clamp(int2((pixel+.5)*frame.display.zw),0,int2(frame.screen.xy)-1);
     float4 m=motion[low+source];
-    float2 d=m.z>0 ? m.xy/frame.display.zw : 0;
+    float2 d=previousDepth(m.z)>0 ? m.xy/frame.display.zw : 0;
     if(m.w==0 && !frame.ground.w) {
         float2 ndc=(pixel+.5)/frame.display.xy*float2(2,-2)+float2(-1,1);
         float4 a=mul(frame.inverseVP,float4(ndc,1,1));

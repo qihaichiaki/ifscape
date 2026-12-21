@@ -23,6 +23,21 @@ SCRIPT = """
 return {
   update=function(c)
     local f=c.frame
+    if c.held("U") then
+        -- Both the water and its bed are still. Only the submerged gold
+        -- slats move. The blue bed must reappear between them on each tick.
+        if f==1 then
+            c.camera3D({eye={0,7,.08},target={0,0,0}})
+            c.environment({temporalAA=not c.held("N"),samples=2})
+            c.ocean({height=0,waveHeight=0,reflection=0,clarity=2,foamWidth=0})
+            c.set("wall",{position={0,-.45,0},scale={12,.1,8},color="#174d66"})
+        end
+        for i=0,67 do
+            c.set("bar"..i,{position={-3.32+i*.073+f*.044,-.105,0},
+                  scale={.035,.085,1.91},rotation={0,17,0},color="#ffcc22"})
+        end
+        return
+    end
     if c.held("R") then
         if f==1 then c.environment({renderScale=.667}) end
         if f==52 then c.environment({renderScale=.5}) end
@@ -283,6 +298,11 @@ def main():
         run("glass", glass)
         run("glass4", glass4)
         run("glassHistory", glass4, 12)
+        water = [dict(op="key", key="U", down=True), advance(16), capture(16)]
+        for f in range(17, 22):
+            water.extend([advance(1), capture(f)])
+        run("submerged", water, 12)
+        run("submergedRaw", [dict(op="key", key="N", down=True), *water])
     game = project.game.copy()
     game.update(width=448 * 4, height=288 * 4)
     write_json(binary / "data/game.json", game)
@@ -315,6 +335,16 @@ def main():
     temporal = pan_errors("full")
     summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
     if args.renderer == "d3d12":
+        # The raw reference is aliased, but it never carries colour from
+        # a previous position. A blank water-only image must also fail.
+        wet = np.s_[76:212, 60:380]
+        diff = []
+        for f in range(16, 22):
+            ref = image("submergedRaw", f)[wet]
+            require(np.std(ref[..., 0]) > 60, "missing refracted stripes")
+            diff.append(np.abs(image("submerged", f)[wet] - ref))
+        summary["submergedMeanError"] = float(np.mean(diff))
+        require(summary["submergedMeanError"] < 17, "stale history through water")
         scaledStill = error(image("upscale", 24))
         scaledPan = pan_errors("upscale")
         summary.update(upscaledStill=scaledStill, upscaledMoving=scaledPan)

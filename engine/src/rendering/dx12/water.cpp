@@ -160,7 +160,7 @@ int Water::draw(Device& d, const Context& c, const Scene& source, bool traced, V
     const auto start = d.put(std::span<const WaterFrame>(sheets.data(), poolCount_ + 1));
     const auto drawSheets = [&] {
         for (uint i = 0; i <= poolCount_; ++i) {
-            cmd->SetGraphicsRootShaderResourceView(9, start + i * sizeof(WaterFrame));
+            cmd->SetGraphicsRootShaderResourceView(15, start + i * sizeof(WaterFrame));
             cmd->DrawIndexedInstanced(i ? poolCount : count, 1, 0, 0, 0);
         }
     };

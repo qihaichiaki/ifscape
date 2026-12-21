@@ -146,8 +146,7 @@ float3 sway(float3 p, DrawData item, float v, float4x4 object) {
     return windOffset(p, item.properties.y, v, frame.eyeTime.w, frame.fogWind.zw, object, item.flags.w!=0, false);
 }
 #ifdef IFSCAPE_MOTION
-float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
-    MotionData m = prior[drawId];
+float4 priorVertex(DrawData item, MotionData m, uint vertexId, uint index) {
     if (m.surface.z == 0) return float4(0, 0, 0, -1);
     item.morph = m.morph;
     item.detail.z = m.surface.y;
@@ -156,12 +155,16 @@ float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
     float4x4 old = m.object;
     if (item.flags.w) {
         float4 tint;
-        uint index = instances[item.range.y + instanceId].x;
         old = mul(mul(old, placement(item, index, tint)), item.node);
     } else if (m.skin.x != NoOffset) old = mul(old, skinMatrix(item, v));
     float3 world = mul(old, float4(v.position, 1)).xyz;
     world = windOffset(world, m.surface.x, v.uv.y, frame.previousWind.z, frame.previousWind.xy, old, item.flags.w!=0, true);
     return mul(frame.previousVP, float4(world, 1));
+}
+float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
+    uint index = 0;
+    if (item.flags.w) index = instances[item.range.y + instanceId].x;
+    return priorVertex(item, prior[drawId], vertexId, index);
 }
 float4 velocity(Vertex v, float current) {
     return screenMotion(v.clip, v.oldClip, current);

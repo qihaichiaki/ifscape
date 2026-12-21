@@ -57,7 +57,7 @@ struct SceneData {
 
 struct MotionData {
     float4x4 object;
-    float4 surface;       // sway, ground morph, valid, reserved
+    float4 surface;       // sway, ground morph, valid, may move
     uint4 morph;
     uint4 skin;
 };
