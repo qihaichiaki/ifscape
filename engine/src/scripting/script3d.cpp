@@ -1,10 +1,12 @@
 #include "script3d.hpp"
+#include "core/timing.hpp"
 #include "animation/graph_status.hpp"
 #include "animation/motion_status.hpp"
 #include <type_traits>
 #include "scene/components.hpp"
 #include "scene/surface_status.hpp"
 #include <ifscape/character3d.hpp>
+#include <ifscape/buoyancy3d.hpp>
 #include <ifscape/footing3d.hpp>
 #include <ifscape/contact_fit3d.hpp>
 #include <ifscape/reaction3d.hpp>
@@ -112,6 +114,55 @@ Json surface(const ShapeHit3D& hit) {
     return result;
 }
 } // namespace
+
+Json buoyancy(const Context& c, const Json& hull, const Json& options) {
+    fields(hull, {"size", "mass", "draft", "stability", "radius", "limit", "damping"});
+    fields(options, {"center", "yaw", "from", "loads", "nextStep"});
+    const auto pair = [](const Json& values) -> Vec2 {
+        if (!values.is_array() || values.size() != 2)
+            throw std::invalid_argument("buoyancy expects a pair of numbers");
+        return {number(values[0]), number(values[1])};
+    };
+    Hull3D h;
+    if (hull.contains("size"))
+        h.size = pair(hull.at("size"));
+    if (hull.contains("stability"))
+        h.stability = pair(hull.at("stability"));
+    if (hull.contains("damping"))
+        h.damping = point(hull.at("damping"));
+    h.mass = number(hull, "mass", h.mass);
+    h.draft = number(hull, "draft", h.draft);
+    h.radius = number(hull, "radius", h.radius);
+    h.limit = number(hull, "limit", h.limit);
+    const auto center = pair(options.at("center"));
+    const auto yaw = number(options, "yaw", 0);
+    Buoyancy3D state;
+    if (options.contains("from")) {
+        const auto& from = options.at("from");
+        fields(from, {"pose", "rate", "rotation", "pool"});
+        state.pose = point(from.at("pose"));
+        state.rate = point(from.at("rate"));
+        state.pool = static_cast<unsigned>(integer(from, "pool", 0, Ocean::maxPools));
+        state.ready = true;
+    }
+    std::array<DeckLoad3D, 16> loads;
+    size_t n = 0;
+    if (options.contains("loads")) {
+        const auto& items = options.at("loads");
+        if (!items.is_array() || items.size() > loads.size())
+            throw std::invalid_argument("buoyancy expects a list of up to 16 loads");
+        for (const auto& item : items) {
+            fields(item, {"at", "mass", "impulse"});
+            loads[n++] = {pair(item.at("at")), number(item, "mass", 0), number(item, "impulse", 0)};
+        }
+    }
+    const double sampleTime = c.worldTime + (options.value("nextStep", false) ? FixedClock::period : 0);
+    if (!c.world.ocean)
+        return nullptr;
+    state.step(*c.world.ocean, sampleTime, center, yaw, h, std::span(loads).first(n));
+    return {{"pose", vec(state.pose)}, {"rate", vec(state.rate)}, {"pool", state.pool},
+            {"rotation", vec(state.rotation(yaw))}};
+}
 
 Json camera(Context& c, const Json& patch, const Json& pointer) {
     auto& camera = c.world.camera3d;

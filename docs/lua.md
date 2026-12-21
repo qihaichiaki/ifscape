@@ -63,6 +63,8 @@ c.state.onPlatform = moved.floorId == floor.id
 
 在 3D 场景的 `afterPhysics` 中，`c.cameraRay` 根据鼠标生成世界射线，`c.raycast` 查询 50 米内的实体碰撞。纯渲染网格没有碰撞体。`c.waterAt` 给出水面高度、速度、法向量和水池编号，没有海面时返回空值。用 [`c.windAt`、`c.brush3D`、`c.plantPoint3D` 和 `c.ripple3D`](native-gpu.md#风与植被接触) 查询阵风与花朵的位置，让植物和水面回应运动。
 
+承载角色的浮动平台可在 `update` 中用 [`c.buoyancy3D`](buoyancy3d.md) 计算受力后的姿态，在 `afterPhysics` 中读取随动量、采集下一步使用的载荷。
+
 按下位置可能与最新光标位置不同。需要处理快速拖动或一次模拟步中的多次按下时，见[点击与 3D 拾取](pointer.md)。
 
 ```lua

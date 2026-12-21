@@ -286,6 +286,8 @@ if grounded then c.brush3D(feet, velocity, .84, .42) end
 
 场景顶层添加 `ocean`。在 [Lua 的 afterPhysics](lua.md) 用 `c.waterAt(x,z)` 查询本帧水位、速度和法向。船只可传入第三个参数作为采样半径，减小短波影响。
 
+有质量和甲板载荷的物体可用 [`c.buoyancy3D`](buoyancy3d.md) 在物理步之前算出升沉、纵倾与横摇。平台、足底和画面可以跟随同一姿态。
+
 ```json
 {
   "ocean": {

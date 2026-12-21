@@ -11,6 +11,7 @@
 #endif
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
+#include <ifscape/buoyancy3d.hpp>
 #include <ifscape/footing3d.hpp>
 #include <ifscape/reaction3d.hpp>
 #include <ifscape/ragdoll3d.hpp>
@@ -643,6 +644,11 @@ return {
     assert(c.ocean({height=1.25,waveHeight=0}).height==1.25)
     local water=c.waterAt(30,-15,2)
     assert(water.height==1.25 and water.normal[2]==1 and water.verticalSpeed==0)
+    local boat=c.buoyancy3D({mass=250,draft=.25},{center={30,-15},yaw=90})
+    assert(boat.pool==0 and boat.pose[2]==1.25 and boat.rate[2]==0)
+    boat=c.buoyancy3D({mass=250,draft=.25},{center={30,-15},yaw=90,from=boat,nextStep=true,
+        loads={{at={30,-15.6},mass=50,impulse=100}}})
+    assert(boat.rate[2]<-.39 and boat.pose[2]<1.25 and boat.pose[3]<0 and #boat.rotation==3)
     assert(c.ocean({pools={{center={1,2,3},radii={1,2},waveHeight=0}}}).pools[1].center[2]==2)
     assert(c.waterAt(1,3).pool==1 and c.waterAt(1,3).height==2 and c.waterAt(3,3).pool==0)
     assert(c.ripple3D(1,3,.015,1.6))
@@ -655,6 +661,7 @@ return {
     local bud = c.plantPoint3D({1.2,0,3},{1.2,.8,3},.04)
     assert(bud[1]>1.3 and bud[2]<.8)
     assert(c.ocean(false)==nil and c.waterAt(0,0)==nil)
+    assert(c.buoyancy3D({},{center={1,0}})==nil)
     assert(not c.ripple3D(1,3))
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
     local p=c.probe3D("actor",{map="assets/sunset.ibl",size={12,4,6},priority=2})
@@ -764,6 +771,10 @@ return {
                            "c.environment({atmosphere={anisotropy=1}})",
                            "c.environment({atmosphere={aerosols=3}})",
                            "c.footing3D('actor',{})",
+                           "c.buoyancy3D({width=3},{center={0,0}})",
+                           "c.buoyancy3D({},{center={0,0,0}})",
+                           "c.buoyancy3D({},{center={0,0},loads={{at={0,0},moment=2}}})",
+                           "c.buoyancy3D({},{center={0,0},from={pose={1,2,3}}})",
                            "c.footContact3D('actor',{ankle='boot'},{mask=0})",
                            "c.footContact3D('actor',{ankle='boot'},{below=-1})",
                            "c.footContact3D('actor',{ankle='boot'},{slope=90})",
@@ -1040,6 +1051,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "dynamics3d.hpp"
 #include "joints3d.hpp"
 #include "character3d.hpp"
+#include "buoyancy3d.hpp"
 #include "footing3d.hpp"
 #include "navigation3d.hpp"
 #include "cluster.hpp"
@@ -2313,6 +2325,7 @@ int main() {
         joint3DTests();
         motionContactTests();
         character3DTests();
+        buoyancy3DTests();
         footing3DTests();
         navigation3DTests();
         clusterTests();

@@ -1169,6 +1169,8 @@ struct Script::Impl {
             c.world.ocean->ripple({scalar(1), scalar(2)}, c.worldTime, scalar(3, .018f), scalar(4, 1.4f));
             return boolean(true);
         }
+        if (op == "buoyancy3D")
+            return nullable(script3d::buoyancy(c, json(1), json(2)));
         if (op=="waterAt") {
             if (!c.world.ocean) return nullable(nullptr);
             const auto s=c.world.ocean->sample({scalar(1),scalar(2)},c.worldTime,scalar(3,0));
@@ -1554,7 +1556,7 @@ struct Script::Impl {
                   "motionWarp3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
-                  "windAt",        "brush3D",       "plantPoint3D", "ripple3D",
+                  "windAt",        "brush3D",       "plantPoint3D", "ripple3D",     "buoyancy3D",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "prepareAudio",  "headphones",   "bus",          "reverb",       "soundOcclusion",

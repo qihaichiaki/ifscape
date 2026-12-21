@@ -73,6 +73,7 @@ add_library(ifscape_core STATIC
   src/physics/cloth/hull_source.cpp
   src/physics/cloth/proxy.cpp
   src/physics/cloth/surface.cpp
+  src/physics/buoyancy3d.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
   src/physics/dynamics3d.cpp
