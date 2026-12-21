@@ -218,7 +218,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         throw std::invalid_argument("expected 1..16 foot definitions");
     fields(options,
            {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed", "softness",
-            "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne"});
+            "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne", "treadAxis"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -241,6 +241,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
             throw std::invalid_argument("expected footing {x,z}");
         return {number(a[0]), number(a[1])};
     };
+    if (options.contains("treadAxis"))
+        t.treadAxis = xz(options.at("treadAxis"));
     std::array<Foot3D,16> legs;
     size_t n=0;
     for (const auto& data:feet) {
@@ -266,9 +268,11 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (!locks.is_object() || locks.size() > 16)
             throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
         for (const auto& [ankle, lock] : locks.items()) {
-            fields(lock, {"position", "shift", "heel", "swing"});
+            fields(lock, {"position", "shift", "heel", "swing", "lift"});
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
             fit.locks.back().swing = lock.value("swing", false);
+            if (lock.contains("lift"))
+                fit.locks.back().lift = number(lock.at("lift"));
             if (lock.contains("heel"))
                 fit.locks.back().heel = xz(lock.at("heel"));
         }
@@ -289,6 +293,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
             record["heel"] = {lock.heel->x, lock.heel->y};
         if (lock.swing)
             record["swing"] = true;
+        if (lock.lift)
+            record["lift"] = *lock.lift;
     }
     return result;
 }

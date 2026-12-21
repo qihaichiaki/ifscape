@@ -211,6 +211,40 @@ void footing3DTests() {
     f.stride.reset();
     solve(f,next);
     check(fit.constraints.empty(),"no predicted stride leaves distant obstacles alone");
+    {
+        FootingTuning3D tuning;
+        tuning.treadAxis = {0, -1};
+        Footing3D stopped;
+        auto shoe = boot;
+        shoe.plant = 1;
+        const auto standing = [&](const Footing3D::Ground& floor) {
+            stopped.solve(Mat4(1), std::span(&shoe, 1), floor, tuning);
+            return stopped.locks.at(0).shift;
+        };
+        const auto lip = [](Vec2 p) -> std::optional<float> { return p.y > .18f ? .16f : 0.f; };
+        for (int i = 0; i < 5; ++i)
+            standing(lip);
+        const auto inset = stopped.locks.at(0).shift;
+        check(inset.y < -.035f && inset.y > -.048f && inset.x == 0,
+              "braking supports the full boot on a single tread");
+        check(glm::distance(standing(lip), inset) < .0001f, "a resting heel keeps the same tread");
+        stopped = {};
+        check(standing([](Vec2 p) -> std::optional<float> { return .38f * p.y; }) == Vec2(0),
+              "a continuous ramp has no tread correction");
+        stopped = {};
+        check(standing([](Vec2 p) -> std::optional<float> {
+                  return p.y < -.14f || p.y > .30f ? .28f : (p.y < .11f ? 0.f : .15f);
+              }) == Vec2(0),
+              "leave narrow neighbouring treads alone if neither accommodates the shoe");
+        stopped = {};
+        standing([](Vec2) -> std::optional<float> { return .16f; });
+        standing(flat);
+        check(stopped.constraints.back().target.y > shoe.joint.y + .11f,
+              "a lost stair edge does not slam the heel into the lower tread");
+        for (int i = 0; i < 8; ++i)
+            standing(flat);
+        check(stopped.constraints.empty(), "an interrupted swing settles fully");
+    }
 
     FootingTuning3D moving;
     moving.velocity = {0, 0, 3};
@@ -221,6 +255,10 @@ void footing3DTests() {
     const auto forecast = target();
     check(forecast.y > swing.joint.y + .06f && forecast.z == swing.joint.z,
           "velocity predicts an imminent riser without retargeting the horizontal stride");
+    fit.solve(Mat4(1), std::span(&swing, 1), [](Vec2 p) -> std::optional<float> {
+        return p.y > .47f ? .30f : (p.y > .295f ? .15f : 0.f);
+    }, moving);
+    check(near(target(), forecast), "another step in the same sweep cannot obscure the first riser");
     swing.plant = 1;
     fit.solve(Mat4(1), std::span(&swing, 1), next, moving);
     check(fit.constraints.empty(), "the next riser cannot lift a planted foot early");

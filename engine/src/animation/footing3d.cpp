@@ -21,6 +21,8 @@ bool finite(auto v) { return std::isfinite(glm::dot(v,v)); }
 void validate(const FootingTuning3D& t) {
     if (!finite(t.velocity))
         throw std::invalid_argument("footing velocity must be finite");
+    if (!finite(t.treadAxis))
+        throw std::invalid_argument("footing tread axis must be finite");
     if (!(t.minStance >= 0 && std::isfinite(t.minStance)))
         throw std::invalid_argument("footing minStance must be finite and non-negative");
     if (!(t.nearPlant >= 0 && t.nearPlant <= 1))
@@ -82,13 +84,18 @@ struct Surface {
     // before a riser arrives and let it down after clearing a ledge.
     float clearance(Vec2 start, Vec2 direction, float reach, float height, bool discrete = false) const {
         const auto edge=sample(start+direction*reach,true);
-        if (!edge || *edge<height+.035f || *edge>height+tuning.maxLift) return height;
+        if (!edge || *edge < height + .035f)
+            return height;
+        // At speed the probe can span two or more treads. Bracket the
+        // first rise instead of jumping between two edges as the end of
+        // the ray moves across the more distant one.
+        const float threshold = std::min(.035f, .5f * (*edge - height));
         float lo = 0, hi = 1, bottom = height, top = *edge;
         for (int i=0;i<5;++i) {
             const float mid=.5f*(lo+hi);
             const auto y=sample(start+direction*(mid*reach),true);
             if (!y) return height;
-            if (*y > .5f * (*edge + height)) {
+            if (*y > height + threshold) {
                 hi = mid;
                 top = *y;
             } else {
@@ -109,7 +116,10 @@ struct Surface {
             if (top - bottom < .035f)
                 return height;
         }
-        return glm::mix(*edge,height,glm::smoothstep(0.f,1.f,hi));
+        const float target = top - bottom >= .035f ? top : *edge;
+        if (target > height + tuning.maxLift)
+            return height;
+        return glm::mix(target, height, glm::smoothstep(0.f, 1.f, hi));
     }
 
     // With only a velocity, inspect the immediate sweep of the shoe.
@@ -172,6 +182,7 @@ struct Fit {
     bool planted = false, tracking = false;
     Vec3 shift{0}, base{0};
     Vec2 previous{0};
+    std::optional<float> lift{};
     Vec3 pivot{0}, aim{0}, pitch{0};
     float requested = 0, minimum = 0, influence = 0, radius = 0;
     // World lift to clear the actual floor and two upper limits from
@@ -215,7 +226,7 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     const float heel = prior != locks.end() && !prior->swing && prior->heel && !t.airborne ? proximity(f.heel.y) : 0;
     const float weight = std::max(ball, heel);
     fit.planted = weight > 0;
-    fit.tracking = !fit.planted && !t.airborne && f.stride && f.stride->swing > 0;
+    fit.tracking = !fit.planted && !t.airborne && (f.stride ? f.stride->swing > 0 : t.treadAxis != Vec2(0));
     if (prior == locks.end())
         return;
     const auto base = flat(fit.shift);
@@ -233,6 +244,7 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // the previous airborne ball position on the first frame of support.
     const auto desired = prior->swing ? base : glm::mix(base, target, weight);
     fit.previous = prior->shift;
+    fit.lift = prior->lift;
     const auto shift = approach(fit.previous, desired, t);
     if (!fit.planted && glm::length(shift - base) > epsilon) {
         fit.tracking = fit.tracking || prior->swing;
@@ -338,6 +350,63 @@ std::optional<float> heelSupport(const Surface& surface, const FootPose3D& f, co
     return required;
 }
 
+// With no known stride (braking, turning or standing), project the actual
+// heel, ball and tip onto the axis across the steps. Find the shortest
+// correction to put all six support points on one tread.
+void settle(Fit& fit, const Surface& surface, const FootPose3D& f) {
+    const auto& t = surface.tuning;
+    const float length = glm::length(t.treadAxis);
+    if (length < epsilon || f.stride || t.airborne || t.maxShift <= 0 || t.lockSpeed <= 0)
+        return;
+    const float speed = glm::length(flat(t.velocity));
+    if (speed > 1.75f && f.plant <= .12f)
+        return;
+    const auto dir = t.treadAxis / length;
+    const auto center = flat(f.ball + fit.shift);
+    const float width = std::abs(glm::dot(flat(f.side), dir));
+    const float heel = glm::dot(flat(f.heel - f.ball), dir);
+    const float tip = glm::dot(flat(f.tip - f.ball), dir);
+    const float lo = std::min({heel - .65f * width, -width, tip - .46f * width}) - .015f;
+    const float hi = std::max({heel + .65f * width, width, tip + .46f * width}) + .015f;
+    const auto sample = [&](float d) { return surface.sample(center + dir * d); };
+    const auto a = sample(lo), b = sample(hi);
+    if (!a || !b || std::abs(*a - *b) < .035f || std::abs(*a - *b) > t.maxLift)
+        return;
+    float left = lo, right = hi;
+    for (int k = 0; k < 6; ++k) {
+        const float mid = .5f * (left + right);
+        const auto y = sample(mid);
+        if (!y)
+            return;
+        if (std::abs(*y - *a) < .004f)
+            left = mid;
+        else if (std::abs(*y - *b) < .004f)
+            right = mid;
+        else
+            return;
+    }
+    const auto aShift = flat(fit.shift) + dir * (left - hi);
+    const auto bShift = flat(fit.shift) + dir * (right - lo);
+    // The nearer tread can lie beyond full extension of the leg even
+    // after lowering the hips. Prefer the reachable side of that edge.
+    const float span = glm::distance(f.hip, f.knee) + glm::distance(f.knee, f.joint);
+    const float sole = std::min({f.heel.y, f.ball.y, f.tip.y});
+    const auto cost = [&](Vec2 correction, float height) {
+        const auto v = f.joint + level(correction) - f.hip + up * (height - sole + t.maxDrop);
+        const float unreachable = std::max(0.f, glm::length(v) - span + .015f);
+        const float excess = std::max(0.f, glm::length(correction) - t.maxShift);
+        return glm::length(correction - flat(fit.shift)) + 3 * unreachable + 4 * excess;
+    };
+    const auto farA = sample(lo + left - hi), farB = sample(hi + right - lo);
+    const bool fitsA = farA && std::abs(*farA - *a) < .004f;
+    const bool fitsB = farB && std::abs(*farB - *b) < .004f;
+    if (!fitsA && !fitsB)
+        return;
+    const auto goal = !fitsB || (fitsA && cost(aShift, *a) < cost(bShift, *b)) ? aShift : bShift;
+    const auto adjustment = limited(goal - flat(fit.shift), .033f);
+    fit.shift = level(approach(fit.previous, flat(fit.shift) + adjustment, t));
+}
+
 Fit anchoring(const Surface& surface, const FootPose3D& f, const Mat4& model, std::span<const FootLock3D> locks) {
     if (f.ankle.empty() || !finite(f.hip) || !finite(f.knee) || !finite(f.joint) ||
         !finite(f.heel) || !finite(f.ball) || !finite(f.tip) || !finite(f.side))
@@ -350,6 +419,7 @@ Fit anchoring(const Surface& surface, const FootPose3D& f, const Mat4& model, st
         fit.shift = surface.horizontal(f);
     fit.base = fit.shift;
     plant(fit, f, surface, locks);
+    settle(fit, surface, f);
     if (t.minStance > 0 && fit.planted)
         stance(fit, f, model, t.minStance);
     if (!(f.align >= 0 && f.align <= 1) ||
@@ -625,6 +695,8 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         throw std::invalid_argument("expected up to 16 foot locks");
     for (size_t i = 0; i < state.locks.size(); ++i) {
         const auto& lock = state.locks[i];
+        if (lock.lift && !std::isfinite(*lock.lift))
+            throw std::invalid_argument("invalid vertical foot correction");
         if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift) || (lock.heel && !finite(*lock.heel)))
             throw std::invalid_argument("invalid foot lock");
         for (size_t j = 0; j < i; ++j)
@@ -682,10 +754,20 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         const float margin = std::min(fit.swingLift(f) + drop, fit.reserveLift);
         const float desired =
             std::min(fit.requested + drop, std::max({fit.preferredLift, fit.contactLift + drop, margin}));
-        const float y = std::min(t.maxLift, std::max(fit.minimum, desired));
+        float y = std::min(t.maxLift, std::max(fit.minimum, desired));
+        const bool steps = !t.airborne && t.treadAxis != Vec2(0);
+        if (steps && fit.lift && !f.stride) {
+            // A turn or stop can lose the upper edge in one frame. Ease
+            // only a falling correction, never the actual contact height.
+            const float last = *fit.lift + drop;
+            const float delta = std::clamp(.55f * (last - y), .016f, .038f);
+            y = std::max(y, std::min({last - delta, t.maxLift, fit.reserveLift}));
+        }
         if (fit.planted || fit.tracking) {
             state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
             state.locks.back().swing = fit.tracking;
+            if (steps)
+                state.locks.back().lift = y - drop;
             // A slope, a tread edge or insufficient leg length can lift
             // the fitted heel clear even with a low authored position.
             if (fit.planted && t.nearPlant > 0 && !t.airborne && y - drop - fit.heelPenetration < releaseHeight)
