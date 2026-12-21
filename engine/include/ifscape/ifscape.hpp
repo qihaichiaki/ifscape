@@ -523,6 +523,9 @@ struct FoliageTrail {
     size_t count{};
     void brush(Vec3 feet, Vec3 velocity, double time, float radius=.84f, float push=.42f);
     size_t sample(double time, std::array<Vec4,capacity*2>& output) const;
+    // One instanced point after contact and sway. Supply the world-space
+    // placement origin, resting point and sway after the material's pin mask.
+    Vec3 point(const Environment&, Vec3 root, Vec3 rest, double time, float sway) const;
 };
 
 struct CollisionMesh3D;

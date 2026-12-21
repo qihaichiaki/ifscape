@@ -67,6 +67,44 @@ size_t FoliageTrail::sample(double time, std::array<Vec4, capacity * 2>& output)
     }
     return used;
 }
+// Match bendPlant and windOffset in dx12/shaders/vertex.hlsli. Gameplay
+// can reach a moving blossom without retaining the full placement stream.
+Vec3 FoliageTrail::point(const Environment& env, Vec3 root, Vec3 p, double time, float sway) const {
+    require(finiteVector(root) && finiteVector(p) && std::isfinite(time) && std::isfinite(sway) && sway >= 0,
+            "invalid plant point query");
+    const Vec3 flow = env.windAt({p.x, p.z}, time);
+    const Vec2 wind{flow.x, flow.z};
+    const float h = p.y - root.y;
+    if (h > 0 && count) {
+        std::array<Vec4, capacity * 2> rows;
+        const size_t n = sample(time, rows);
+        Vec2 sum(0);
+        float total = 0, bend = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto at = rows[2 * i], contact = rows[2 * i + 1];
+            const Vec2 d{root.x - at.x, root.z - at.z};
+            const float r = glm::length(d), dy = std::abs(root.y - at.y);
+            if (r >= at.w || dy > .88f)
+                continue;
+            const float k = (1 - glm::smoothstep(std::min(.04f, .1f * at.w), at.w, r)) *
+                            (1 - glm::smoothstep(.18f, .88f, dy));
+            const Vec2 out = d + Vec2(contact);
+            const float strength = k * contact.z, w = strength * strength;
+            sum += out * glm::inversesqrt(.009f + glm::dot(out, out)) * strength * w;
+            total += w;
+            bend = std::max(bend, std::abs(strength));
+        }
+        const float tip = glm::smoothstep(0.f, .57f, h);
+        const Vec2 push = sum / std::max(.000001f, total) * tip;
+        p += Vec3(push.x, -bend * tip * (.17f + .22f * tip), push.y);
+    }
+    const float big = glm::dot(Vec2(p.x, p.z), Vec2(.31f, .19f)) + float(time) * 1.62f;
+    const float small = glm::dot(p, Vec3(1.12f, 1.45f, .82f)) + float(time) * 4.42f;
+    const Vec2 offset = wind * sway * (.55f * std::sin(big) + .21f * std::sin(small) +
+                                      .17f * std::cos(big * 1.97f) + .45f * env.windGust);
+    const float lift = glm::length(wind) * sway * (.19f * std::cos(small) + .11f * std::sin(small * 2.18f));
+    return p + Vec3(offset.x, lift, offset.y);
+}
 unsigned Ocean::poolAt(Vec2 xz) const {
     float top = height;
     unsigned index = 0;

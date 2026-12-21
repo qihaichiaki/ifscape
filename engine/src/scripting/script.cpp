@@ -1153,6 +1153,9 @@ struct Script::Impl {
         }
         if (op == "windAt")
             return result(vector(c.world.environment.windAt({scalar(1), scalar(2)}, c.worldTime)));
+        if (op == "plantPoint3D")
+            return result(vector(c.world.foliage.point(c.world.environment, position(1), position(2), c.worldTime,
+                                                       scalar(3))));
         if (op == "brush3D") {
             check(!drawing, "foliage contacts are unavailable in draw");
             c.world.foliage.brush(position(1), position(2), c.worldTime, scalar(3, .84f), scalar(4, .42f));
@@ -1550,7 +1553,7 @@ struct Script::Impl {
                   "motionWarp3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
-                  "windAt",        "brush3D",       "ripple3D",
+                  "windAt",        "brush3D",       "plantPoint3D", "ripple3D",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "prepareAudio",  "headphones",   "bus",          "reverb",       "soundOcclusion",

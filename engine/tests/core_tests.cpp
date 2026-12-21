@@ -373,6 +373,17 @@ void motionTests() {
     check(trail.sample(1.66,samples)==1 && samples[1].z>.3f &&
           trail.sample(1.97,samples)==1 && samples[1].z<0, "one resting contact then a soft rebound");
     rejects([&]{trail.brush({}, {}, 0, 0);},"empty brush");
+    Environment calm;
+    calm.wind={0,0};
+    const Vec3 stem{2.25f,0,1}, bud{2.25f,.72f,1};
+    const Vec3 bent=trail.point(calm,stem,bud,1.66,.07f);
+    check(bent.x>bud.x+.25f && bent.y<bud.y-.1f && bent.z==bud.z &&
+          trail.point(calm,stem,stem,1.66,0)==stem,"a planted stem bends above its root");
+    check(trail.point(calm,stem,bud,1.97,.07f).x<bud.x &&
+          trail.point(calm,stem,bud,3,.07f)==bud,"plant target follows rebound then rests");
+    calm.wind={1,0};
+    check(trail.point(calm,stem,bud,3,.07f)!=bud,"local plant point follows the wind");
+    rejects([&]{trail.point(calm,stem,bud,3,-1);},"negative plant sway");
     const auto line=Path3D::fromJson({{0,1,1},{0,1,-2},{0,1,-3},{0,1,-80}});
     check(std::abs(line.length()-81)<1.e-6 && std::abs(line.knot(2)-4)<1.e-6,"arc length of uneven knots");
     check(glm::length(line.at(34).point({2,3,4})-Vec3(2,4,-29))<1.e-5f,"local offsets and inversion");
@@ -640,6 +651,8 @@ return {
     c.environment({windGust=1})
     assert(c.windAt(2,0)[1]~=c.windAt(0,0)[1])
     c.brush3D({1,0,3},{2,0,0},.9,.3)
+    local bud = c.plantPoint3D({1.2,0,3},{1.2,.8,3},.04)
+    assert(bud[1]>1.3 and bud[2]<.8)
     assert(c.ocean(false)==nil and c.waterAt(0,0)==nil)
     assert(not c.ripple3D(1,3))
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
