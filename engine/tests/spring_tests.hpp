@@ -146,6 +146,16 @@ void springTests() {
     sparse["groups"][1]["chains"].push_back(Json::parse(R"(["l-mid","l-tip"])"));
     rejects([&] { compile(sparse); }, "spring3D may not skip another driver");
 
+    auto filter = layers;
+    filter["groups"][0]["velocityHalfLife"] = 1.0 / 60;
+    const auto cushioned = compile(filter);
+    advanceSprings(rig, mesh, identity, cushioned, tick);
+    advanceSprings(rig, mesh, shifted, cushioned, tick);
+    const auto& joints = mesh.springs->joints;
+    check(std::abs(joints.front().targetVelocity.x - 1.5f) < .001f &&
+              std::abs(joints.back().targetVelocity.x - 3.f) < .001f,
+          "spring3D per-group velocity filtering softens one-frame impulses");
+
     auto overlap = layers;
     overlap["groups"][0].update(Json::parse(R"({"bend":0,"flutter":0})"));
     const auto inner = compile(overlap);
@@ -169,7 +179,7 @@ void springTests() {
     moved[0][0] = 2;
     rejects([&] { advanceSprings(rig, mesh, moved, profile, tick); }, "nonuniform spring3D actors rejected");
     for (const auto patch : {R"({"closed":true})", R"({"taper":5})", R"({"collide":["missing"]})",
-                              R"({"flutter":-1})", R"({"bend":1.5})", R"({"rootRadius":-1})",
+                              R"({"flutter":-1})", R"({"bend":1.5})", R"({"rootRadius":-1})", R"({"velocityHalfLife":-1})",
                               R"({"chains":[["l","r-mid"]]})", R"({"chains":[["l","l-mid"],["l","l-mid"]]})"}) {
         auto invalid = source;
         invalid["groups"][1].update(Json::parse(patch));

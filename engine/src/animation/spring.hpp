@@ -11,7 +11,8 @@ struct SpringProfile {
         float radius{};
     };
     struct Group {
-        float omega{}, damping{}, inertia{}, drag{}, gravity{}, wind{}, flutter{}, bend{}, limitCos{}, limitSin{};
+        float omega{}, damping{}, inertia{}, velocityHalfLife{}, drag{}, gravity{}, wind{}, flutter{}, bend{};
+        float limitCos{}, limitSin{};
         std::vector<size_t> colliders;
     };
     struct Link {

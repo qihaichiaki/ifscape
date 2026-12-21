@@ -77,7 +77,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
     if (!list.is_array() || list.empty() || list.size() > 64)
         throw std::invalid_argument("spring3D expected 1..64 groups");
     for (const auto& item : list) {
-        fields(item, {"name", "frequency", "damping", "inertia", "drag", "gravity", "windScale", "radius",
+        fields(item, {"name", "frequency", "damping", "inertia", "velocityHalfLife", "drag", "gravity", "windScale", "radius",
                       "limit", "collide", "stitch", "closed", "chains", "taper", "rootRadius", "bend", "flutter"});
         const auto name = item.value("name", std::string("spring3D"));
         const auto index = groups.size();
@@ -85,6 +85,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         group.omega = 2.f * std::numbers::pi_v<float> * number(item, "frequency", 3, .1f, 60);
         group.damping = number(item, "damping", .72f, 0, 4);
         group.inertia = number(item, "inertia", .5f, 0, 1);
+        group.velocityHalfLife = number(item, "velocityHalfLife", 0, 0, .5f);
         group.drag = number(item, "drag", 1.5f, 0, 50);
         group.gravity = number(item, "gravity", .15f, -4, 4);
         group.wind = number(item, "windScale", 1, 0, 10);
@@ -160,20 +161,6 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         }
     }
 
-    // Exporters often insert many unweighted helpers between two skin
-    // joints. A single longer link may span them, but it may not skip an
-    // independently simulated driver. Validate after seeing every chain.
-    for (const auto& link : pending) {
-        if (!link.child)
-            continue;
-        int parent = rig.nodes[*link.child].parent;
-        while (parent >= 0 && !drivers[parent])
-            parent = rig.nodes[parent].parent;
-        if (parent != int(link.node))
-            throw std::invalid_argument("spring3D expected the nearest driven ancestor of #" +
-                                        std::to_string(*link.child));
-    }
-
     // Solve parent before child, even when a stitched row or an accessory
     // attached to another chain was declared before its parent group.
     std::vector<size_t> sorted(pending.size());
@@ -192,6 +179,17 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
     }
     if (links.size() != pending.size())
         throw std::invalid_argument(path + ": spring3D missing joint hierarchy");
+    // An exported chain can span unweighted helpers, but it cannot skip
+    // another driver. Check the nearest driven ancestor in the same pass
+    // order used by the solver, independent of profile declaration order.
+    for (size_t i = 0; i < links.size(); ++i) {
+        if (const auto child = links[i].child) {
+            const int parent = rig.nodes[*child].parent;
+            if (parent < 0 || nearest[parent] != i)
+                throw std::invalid_argument("spring3D expected the nearest driven ancestor of #" +
+                                            std::to_string(*child));
+        }
+    }
     for (auto& s : stitches) {
         s.a = sorted[s.a];
         s.b = sorted[s.b];

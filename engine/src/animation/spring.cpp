@@ -169,6 +169,11 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         if (prior) {
             const auto& old = prior->joints[i];
             joint.targetVelocity = rate(joint.target - old.target + delta, tick.seconds, 40);
+            // Character controllers and foot locks can change velocity in
+            // one tick. Filter the drive only; never lag collision geometry.
+            if (g.velocityHalfLife > 0)
+                joint.targetVelocity = glm::mix(joint.targetVelocity, old.targetVelocity,
+                                                std::exp2(-tick.seconds / g.velocityHalfLife));
             joint.velocity = capped(old.velocity - g.inertia * link.response *
                                     (joint.targetVelocity - old.targetVelocity), 20);
             joint.offset = old.offset;
