@@ -12,26 +12,26 @@ struct Mask {
     static constexpr Branch Unknown = 0, Outside = 1, Inside = 2, Excluded = 3;
     std::vector<Branch>& branches;
     size_t root;
-    Mask(const Rig& rig, const Hierarchy& tree, const AnimationLayer3D& layer, const std::string& file,
+    Mask(const Rig& rig, const Hierarchy& tree, const std::string& start, const std::vector<std::string>& exclude,
+         const std::string& file,
          std::vector<Branch>& scratch)
         : branches(scratch), root(rig.nodes.size()) {
         branches.assign(root, Unknown);
-        layer.validate();
-        if (!layer.root.empty()) {
-            root = rig.resolve(layer.root, file);
+        if (!start.empty()) {
+            root = rig.resolve(start, file);
             branches.at(root)=Inside;
         }
-        for (const auto& name:layer.exclude) {
+        for (const auto& name:exclude) {
             auto& branch = branches.at(rig.resolve(name, file));
             if (branch!=Unknown) throw std::invalid_argument(file+": duplicated animation branch "+name);
             branch=Excluded;
         }
         for (const auto i:tree.order) {
             const auto parent=rig.nodes[i].parent;
-            const auto inherited=parent<0?(layer.root.empty()?Inside:Outside):branches[parent];
+            const auto inherited=parent<0?(start.empty()?Inside:Outside):branches[parent];
             if (branches[i]==Unknown) branches[i]=inherited;
             else if (branches[i]==Excluded && inherited==Outside)
-                throw std::invalid_argument(file+": excluded node is outside animation root "+layer.root);
+                throw std::invalid_argument(file+": excluded node is outside animation root "+start);
         }
     }
 };

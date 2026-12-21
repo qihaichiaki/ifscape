@@ -1,5 +1,6 @@
 #pragma once
 #include "animation/rig.hpp"
+#include <functional>
 #include <unordered_map>
 
 namespace ifscape::render {
@@ -18,6 +19,7 @@ class Presentation {
         animation::Pose result;
         uint64_t tick{};
         bool pair{};
+        void store(const animation::Pose&);
     };
     struct Sample {
         Camera3D camera;
@@ -26,6 +28,8 @@ class Presentation {
     } before_, now_;
     std::unordered_map<uint64_t, Body> bodies_;
     std::map<std::pair<uint64_t, bool>, Actor> actors_;
+    animation::PoseWorkspace catchupWorkspace_;
+    animation::Pose catchupPose_;
     const Context* context_{};
     size_t remaining_{};
     float weight_{1};
@@ -36,6 +40,8 @@ class Presentation {
     float delay{}; // fractions of a simulation tick
     bool active() const { return context_ != nullptr; }
     void reset();
+    using LoadedRig = std::function<const animation::Rig*(const std::string&)>;
+    void retainPrevious(const Context&, const LoadedRig&);
     void begin(const Context&, float fraction);
     Mat4 object(uint64_t instance, const Mat4& current);
     const animation::Pose& pose(uint64_t instance, bool distant, const animation::Rig&, const animation::Pose&);

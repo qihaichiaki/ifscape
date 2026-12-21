@@ -49,6 +49,8 @@ struct Graphics {
     virtual void trim(const Assets::Names&) {}
     virtual void prefetch(const std::vector<MediaHint>&, size_t) {}
     virtual bool supportsSubframes() const { return false; }
+    // CPU presentation history only. Never submit a draw or advance gameplay.
+    virtual void retainPrevious(const Context&) {}
     virtual void draw(const Context& ctx, int width, int height, bool finish, FrameSample* sample = nullptr,
                       bool continuous = false, float fraction = -1) = 0;
     virtual Bytes capture() const = 0;

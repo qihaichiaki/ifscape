@@ -67,6 +67,7 @@ struct FootLock3D {
     bool swing = false; // carry the previous stride inset without anchoring a foot in mid-air
     std::optional<float> lift{}; // ankle correction relative to the incoming animation on stairs
     Vec2 shiftVelocity{0}; // world XZ correction rate carried into toe-off
+    std::optional<Vec2> tip{}; // world XZ of the last supported toe for rolling pivots
 };
 
 // Bend a straight +Z stride along an osculating circle in the ground
@@ -92,6 +93,7 @@ struct FootingTuning3D {
     Vec2 treadAxis{0};      // direction across flat tread edges for unplanned steps (XZ, zero disables)
     float releaseTime = 0;  // seconds to remove 90% of a stationary XZ correction after toe-off
     std::optional<FootArc3D> arc{}; // applied to the stride before planting, only on the ground
+    float toeRoll = 0; // share of near-floor support transferred from the ball to a loaded toe
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root

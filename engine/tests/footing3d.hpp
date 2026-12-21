@@ -537,6 +537,27 @@ void footing3DTests() {
     settle([](Vec2 p) -> std::optional<float> { return p.y < 0 ? 0.f : .06f; });
     check(fit.locks.size() == 1 && !fit.locks.front().heel,
           "an upper tread lifting the shoe prevents a lock over the lower tread");
+    band.toeRoll = 1;
+    settle(flat);
+    f = boot;
+    f.heel.y = .06f;
+    f.ball.y = .022f;
+    f.ball.x += .010f;
+    f.tip.x += .004f;
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(near(target(), f.joint - Vec3(.004f, 0, 0)) && fit.locks.size() == 1 && fit.locks.front().tip &&
+              glm::distance(*fit.locks.front().tip, Vec2(0, boot.tip.z)) < .00001f,
+          "lifting the heel transfers a loaded forefoot onto the tip through yaw");
+    f.clearance = .05f;
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(fit.locks.empty(), "toe roll respects swing clearance");
+    settle([](Vec2 p) -> std::optional<float> { return p.y > .17f ? std::nullopt : std::optional{0.f}; });
+    check(fit.locks.size() == 1 && !fit.locks.front().tip, "a toe over empty space cannot take over a stance");
+    settle([](Vec2 p) -> std::optional<float> { return p.y > .17f ? -.08f : 0.f; });
+    check(fit.locks.size() == 1 && !fit.locks.front().tip, "a toe dangling above a lower tread is not grounded");
+    band.toeRoll = NAN;
+    rejects([&] { settle(flat); }, "invalid toe roll");
+    band.toeRoll = 0;
     fit = {};
     band.nearPlant = 1.1f;
     check(rejected([&] { fit.solve(Mat4(1), std::span(&f, 1), flat, band); }), "reject an out-of-range nearPlant");
@@ -579,10 +600,12 @@ void footing3DTests() {
     {
         Footing3D planted;
         planted.locks.push_back({"ankle", {3.25f, 1.5f}, {.06f, -.04f}, Vec2(3.25f, 1.3f)});
+        planted.locks.front().tip = Vec2(3.25f, 1.6f);
         planted.carry({3, 0, 1}, {.2f, .1f, -.3f}, 90);
         auto& lock = planted.locks.front();
         check(glm::distance(lock.position, Vec2(3.7f, .45f)) < .00001f &&
                   glm::distance(*lock.heel, Vec2(3.5f, .45f)) < .00001f &&
+                  glm::distance(*lock.tip, Vec2(3.8f, .45f)) < .00001f &&
                   glm::distance(lock.shift, Vec2(-.04f, -.06f)) < .00001f,
               "support rotates a planted position around previous feet and rotates its correction as a vector");
         planted.carry({3.2f, .1f, .7f}, {-.2f, -.1f, .3f}, -90);
@@ -591,6 +614,10 @@ void footing3DTests() {
                   glm::distance(lock.shift, Vec2(.06f, -.04f)) < .00001f,
               "reverse platform transport restores foot locks");
         planted.carry({}, {1, 2, 3});
+        check(glm::distance(*lock.tip, Vec2(4.25f, 4.6f)) < .00001f, "translate the toe anchor with the support");
+        lock.tip->y = INFINITY;
+        rejects([&] { planted.solve(Mat4(1), std::span(&f, 1), flat); }, "invalid toe lock");
+        lock.tip.reset();
         check(glm::distance(*lock.heel, Vec2(4.25f, 4.3f)) < .00001f, "translate both plantar anchors");
         check(glm::distance(lock.position, Vec2(4.25f, 4.5f)) < .00001f, "vertical travel does not move planar locks");
         rejects([&] { planted.carry({}, {}, INFINITY); }, "invalid support turn is rejected");
@@ -689,6 +716,33 @@ void footing3DTests() {
     };
     curve(2);
     curve(-2);
+    // A high heel is behind its contact. Placing the ball right on
+    // the inner track would force the ankle across it a few frames
+    // later. Reconstruct the entire swept circle from the first solve.
+    for (float side : {-1.f, 1.f}) {
+        auto shoe = boot;
+        shoe.hip.x = .09f * side;
+        shoe.knee.x = .065f * side;
+        shoe.joint.x = shoe.ball.x = shoe.heel.x = shoe.tip.x = .04f * side;
+        shoe.plant = 1;
+        FootingTuning3D steering;
+        steering.arc = FootArc3D{side * 2, side * 8, 42};
+        steering.minStance = .08f;
+        steering.nearPlant = 1;
+        fit = {};
+        fit.solve(Mat4(1), std::span(&shoe, 1), flat, steering);
+        const auto a = glm::radians(steering.arc->heading);
+        const Vec2 centre{side * .5f * std::cos(a), -side * .5f * std::sin(a)};
+        const auto p = fit.constraints.at(1).target;
+        const float closest = centre.x * side - glm::length(Vec2(p.x, p.z) - centre);
+        check(std::abs(closest - .04f) < .00002f, "reserve inside ankle clearance before supporting a bend");
+        const auto planted = fit.locks.at(0);
+        steering.arc->heading -= side * 3;
+        fit.solve(Mat4(1), std::span(&shoe, 1), flat, steering);
+        check(glm::distance(fit.locks.at(0).position, planted.position) < .00002f &&
+                  glm::distance(fit.locks.at(0).heel.value(), planted.heel.value()) < .00002f,
+              "a loaded heel and ball keep their world heading through a small steering correction");
+    }
     rays = 0;
     fit = {};
     fit.solve(Mat4(1), std::span(&f, 1), slope, turn);

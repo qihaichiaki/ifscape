@@ -105,7 +105,12 @@ local fit = c.footing3D("actor", feet, {
 - `maxYaw` 限制每只鞋相对原动作的偏航，范围 0 到 90°，默认 24°。`maxOffset` 限制弯道修正产生的水平踝位移，默认 0.18 米。支撑锁定另受 `maxShift` 限制。每只需要转动的脚额外占用一条 `rotate` 约束，排在坡面倾斜和伸腿之前。
 - 在固定步长内扣除平台带动量，平滑输入的曲率。停下、急转或改用特定落点时逐渐退回零。腾空时求解器自动停用弧线。不要把原地转身的角度除以极小的行程。参见[运动模板的移动采样](../templates/locomotion/assets/scripts/drive.lua)和[足部姿势](../templates/locomotion/assets/scripts/pose.lua)。
 
-更多关于足部轨迹和曲线行走的讨论见 Rune Skovbo Johansen 的 [Automated Semi-Procedural Animation for Character Locomotion](https://runevision.com/thesis/rune_skovbo_johansen_thesis.pdf)。
+高跟鞋或长靴转弯时要留意两种滑动。
+
+- 启用 `minStance` 后，求解器会提前给内脚留出踝关节向内扫过的空间。令 R 为转弯半径、β 为朝向滞后角、x 为脚踝向弯心一侧的偏移、h 为前掌到踝的纵向距离。足底顺着切线时，脚踝最靠近中线的距离是 `R cos(β) − hypot(R − x, h)`。用这个距离反推落脚点，减少支撑中途被迫侧移的情况。朝向滞后至多按一条腿长的行程估计。原动作的交叉步、偏航上限或腿长不足都可能使这项预测不完全成立。
+- 同时开启 `nearPlant` 并传回 `locks` 时，承重脚在弯道上还能用上一帧的鞋跟与前掌保持鞋底朝向。作用随 `plant`、曲率和鞋底高度变化。抬跟后允许以前掌为轴转动，修正角度受鞋宽和 `maxYaw` 限制。若把 `arc` 或 `nearPlant` 突然切到零，仍可能出现鞋跟跳动。调试时应分别跟踪前掌和鞋跟的世界位置。
+
+关于足部支撑与轨迹可参阅 Johansen 的 [Automated Semi-Procedural Animation for Character Locomotion](https://runevision.com/thesis/rune_skovbo_johansen_thesis.pdf)、Kovar 等的 [Footskate Cleanup](https://research.cs.wisc.edu/graphics/Gallery/kovar.vol/Cleanup/) 和 Unreal 的[锁脚设置](https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/AnimationWarpingRuntime/FFootPlacementPlantSettings)。
 
 ## 锁住支撑脚的落点
 
@@ -114,6 +119,8 @@ local fit = c.footing3D("actor", feet, {
 使用[动作匹配](motion_matching3d.md)的 `support` 时，快速切换可能让已触地脚掌的支撑置信度提前衰减。可以在 `FootingTuning3D` 或 Lua 选项中开启 `nearPlant`。按姿势前掌相对角色参考地板的高度设定最低锁定权重。高度不超过 4 毫米时取 `nearPlant`。新落脚须进入 8 毫米以内才开始接手，已经接地的鞋允许滚动到 32 毫米，范围内平滑过渡。取该权重与脚本的 `plant` 中较大者。只有探测到有效地面时才生效，判断权重无需额外射线。该选项适合以米为单位且校准足底测点的角色。跳跃、攀爬或主动滑步时停用。
 
 后撤时常先抬脚尖，鞋跟还压着地。开启 `nearPlant` 后，如果上一帧已锁住、鞋跟探测命中过地面且贴合后离地不足 32 毫米，锁定可从前掌逐渐转到鞋跟。鞋跟也按距参考地板 4 到 32 毫米的范围计算权重。前掌的权重优先，鞋跟只接手前掌已释放的部分，明确指定 `plant=1` 时仍以脚掌为准。脚后跟刚进入探测范围不会自动锁住，避免正向落地时提前拉膝。`clearance` 同时限制前掌和鞋跟的推断权重。鞋底测点失准、一步跨过窄棱或 `lockSpeed` 不足仍可能滑动。
+
+向前蹬地时可同时开启 `nearPlant` 和 `toeRoll`。上一帧鞋尖贴近地面且本帧仍在承重时，前掌相对鞋尖抬高，水平支点逐渐从前掌移向鞋尖。转移量由前掌到鞋尖的倾角、鞋尖高度和 `toeRoll` 一起决定。这样转身时仍可抬跟，受力鞋尖也不会随前掌绕圈。原动作刻意以前掌为轴旋转时可关闭。鞋尖悬在台阶外、纠正后离地达到 32 毫米或进入摆动期，均不再记录该支点。
 
 加速、换步和抬脚时，可设 `releaseTime=0.14`。锁点在承重时记录水平修正速度 `shiftVelocity`，离地时用临界阻尼逐渐消除修正，保留原始摆腿轨迹。`releaseTime` 为从静止开始、消除 90% 修正所用的秒数，取值 0 到 1。默认 0 只用 `lockSpeed` 限速。启用后仍遵守 `lockSpeed` 和 `maxShift` 限制，旋转平台也会带动修正速度。支撑期过短或速度很快时，检查较大余量是否拖到下一次落脚。
 
@@ -134,7 +141,7 @@ s.drop, s.locks = fit.placed and fit.drop or nil, fit.locks
 
 [第三人称运动模板](../templates/locomotion/assets/scripts/pose.lua) 使用[同步步态](animation3d.md)的公共相位。左脚从 0 开始支撑，右脚从 0.5 开始。用 `asset gait` 检查模型的实际接触时长并转换为公共周期的比例。模板角色走路约为 0.40，慢跑约为 0.13。脚掌一旦开始抬起就应松开。混合时检查姿势，直接平均两段的时长可能把摆动中的脚也锁住。
 
-Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。开启 `nearPlant` 时还可包含 `heel`（上一帧修正后的鞋跟世界 XZ）。请原样传回整个 `locks`，以便升降台和转台带动两处落点。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。默认情况下，锁定只在地面探测命中时保留。起跳时设 `airborne=true`，继续传入上一帧的 `locks`。求解器停止贴地和锁脚，在没有地面的空中也会按 `lockSpeed` 释放已有水平修正。它还能让低垂的鞋尖避开台阶。`locks` 消失后可暂停求解，接近落地时恢复。
+Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。开启 `nearPlant` 时还可包含 `heel`（上一帧修正后的鞋跟世界 XZ），开启 `toeRoll` 时也可包含 `tip`（鞋尖世界 XZ）。请原样传回整个 `locks`，以便升降台和转台带动所有支点。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。默认情况下，锁定只在地面探测命中时保留。起跳时设 `airborne=true`，继续传入上一帧的 `locks`。求解器停止贴地和锁脚，在没有地面的空中也会按 `lockSpeed` 释放已有水平修正。它还能让低垂的鞋尖避开台阶。`locks` 消失后可暂停求解，接近落地时恢复。
 
 平移或旋转平台可用 `support` 传递上一帧脚底位置与本步随动量。锁点跟随平台绕旧脚点转动后平移，水平修正向量只旋转。角色主动迈出的位移不应加到锁点上。C++ 在 `step` 或 `solve` 前调用 `fit.carry(previousFeet, actor.carried, actor.carriedYaw)` 即可。支撑面倾斜和竖向运动仍由落地探测处理。
 
@@ -226,6 +233,7 @@ void fitFeet(Context& c, Entity& visual, Footing3D& fit, std::span<const Foot3D>
 | `maxShift` | .22 | 步幅预测与支撑脚锁定的最大水平修正，置零关闭位移 |
 | `lockSpeed` | 1.2 | 支撑脚和摆动步幅修正每秒允许变化的世界距离，置零关闭跨帧锁定 |
 | `nearPlant` | 0 | 前掌靠近参考地板时的最低锁定权重，鞋跟承重时延续已有锁定，范围 0 到 1 |
+| `toeRoll` | 0 | 配合 `nearPlant` 在前掌抬起时把水平支点移向鞋尖，范围 0 到 1 |
 | `minStance` | 0 | 限制落脚锁定向内收紧的目标踝间横距，单位为世界距离，0 关闭 |
 | `treadAxis` | `[0,0]` | 无步幅预测时跨台阶边沿的世界 XZ 轴。需要真实踏面几何 |
 | `velocity` | `[0,0,0]` | 相对当前支撑物的世界速度，按秒计。未指定 `stride` 的脚按水平速度预估临近棱边 |

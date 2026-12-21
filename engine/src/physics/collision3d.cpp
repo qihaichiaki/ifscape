@@ -411,6 +411,33 @@ bool earlier(const ShapeHit3D& a,const ShapeHit3D& b) {
 }
 } // namespace
 
+bool capsuleEdge(Vec3 a, Vec3 b, float radius, Vec3 x, Vec3 y, SurfaceContact& contact) {
+    const auto gap = roundGap(a, b, x, y, 0);
+    if (gap.separation >= radius)
+        return false;
+    const D span = D(y) - D(x);
+    const auto t = float(std::clamp(glm::dot(gap.point - D(x), span) / std::max(1.e-24, length2(span)), 0., 1.));
+    contact = {{1 - t, t, 0}, -Vec3(gap.normal), radius - float(gap.separation)};
+    return true;
+}
+
+bool capsuleSurface(Vec3 a, Vec3 b, float radius, Vec3 x, Vec3 y, Vec3 z, SurfaceContact& contact) {
+    const D u = D(y) - D(x), v = D(z) - D(x);
+    const auto n = glm::cross(u, v);
+    const double det = length2(n);
+    if (det <= 1.e-24)
+        return false;
+    const auto gap = triangleGap(a, b, Triangle(x, y, z));
+    if (gap.separation >= radius)
+        return false;
+    const auto q = gap.point - D(x);
+    const auto s = glm::dot(glm::cross(q, v), n) / det;
+    const auto t = glm::dot(glm::cross(u, q), n) / det;
+    const auto w = glm::max(D(1 - s - t, s, t), D(0));
+    contact = {Vec3(w / (w.x + w.y + w.z)), -Vec3(gap.normal), radius - float(gap.separation)};
+    return true;
+}
+
 struct ParticleContacts::Item {
     const Physics::Space::Item* object;
     const std::string* name;

@@ -590,6 +590,10 @@ void Runtime::present(bool finish, FrameSample* sample, bool continuous, float f
     renderMs_=elapsed(startTime);
     ++draws_;
 }
+void Runtime::retainPrevious() {
+    if (active() && live_->smooth3D && live_->graphics)
+        live_->graphics->retainPrevious(context());
+}
 void Runtime::realtime(double seconds) {
     if (!active()) return;
     double dtReal=seconds;
@@ -605,7 +609,8 @@ void Runtime::realtime(double seconds) {
         else message(errors_,report.at("errors").front().get<std::string>());
     }
     try {
-        if (!paused_ && live_->scriptFault.empty()) clock_.advance(dtReal,[this]{ tick(); });
+        if (!paused_ && live_->scriptFault.empty())
+            clock_.advance(dtReal,[this]{ tick(); },[this]{ retainPrevious(); });
         if (!active()) return;
         const bool smooth = live_->smooth3D && !paused_ && live_->scriptFault.empty();
         present(false, nullptr, true, smooth ? float(clock_.fraction()) : -1.f);
@@ -620,7 +625,7 @@ void Runtime::realtime(double seconds) {
         sampleFrames_=0; sampleSeconds_=0;
     }
 #else
-    clock_.advance(dtReal,[this]{ tick(); });
+    clock_.advance(dtReal,[this]{ tick(); },[this]{ retainPrevious(); });
     if (active()) present(false, nullptr, true, live_->smooth3D ? float(clock_.fraction()) : -1.f);
 #endif
 }

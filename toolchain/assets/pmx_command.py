@@ -15,7 +15,7 @@ from toolchain.workspace.workspace import guard
 def register(actions):
     cli = actions.add_parser("pmx", allow_abbrev=False, help="Inspect PMX or convert selected surfaces to GLB")
     cli.add_argument("source", type=Path, help="PMX 2.0 / 2.1 source")
-    cli.add_argument("--details", action="store_true", help="List material, texture, bone, morph and rigid body indices")
+    cli.add_argument("--details", action="store_true", help="List materials, textures, bones, morphs, bodies and joints")
     cli.add_argument("--profile", type=Path, help="ifscape.pmx/1 JSON with explicit meshes and material selections")
     cli.add_argument("--out", type=Path, help="Separate .glb file, requires --profile")
     cli.add_argument("--replace", metavar="SHA256", help="Only replace a GLB matching the previous digest")
@@ -39,11 +39,21 @@ def inventory(model, details):
                            "diffuse": m.diffuse, "doubleSided": bool(m.flags & 1)}
                           for i, m in enumerate(model.materials)],
             "textures": [{"index": i, "file": t} for i, t in enumerate(model.textures)],
-            "bones": [{"index": i, "name": b.name, "parent": b.parent} for i, b in enumerate(model.skeleton)],
+            "bones": [{"index": i, "name": b.name, "parent": b.parent, "inherit": b.inherit,
+                       "factor": b.factor, "rotation": bool(b.flags & 0x100), "translation": bool(b.flags & 0x200)}
+                      for i, b in enumerate(model.skeleton)],
             "morphs": [{"index": i, "name": m.name, "kind": m.kind, "offsets": len(m.offsets)}
                        for i, m in enumerate(model.morphs)],
-            "rigidBodies": [{"index": i, "name": r.name, "bone": r.bone, "shape": r.shape, "mode": r.mode}
+            "rigidBodies": [{"index": i, "name": r.name, "bone": r.bone, "shape": r.shape, "mode": r.mode,
+                             "size": r.size, "position": r.position, "rotation": r.rotation, "group": r.group,
+                             "collisionMask": r.collision_mask, "mass": r.mass, "moveDamping": r.move_damping,
+                             "spinDamping": r.spin_damping, "restitution": r.restitution, "friction": r.friction}
                              for i, r in enumerate(model.rigid_bodies)],
+            "joints": [{"index": i, "name": j.name, "kind": j.kind, "a": j.a, "b": j.b, "position": j.position,
+                        "rotation": j.rotation, "minTranslation": j.min_translation, "maxTranslation": j.max_translation,
+                        "minRotation": j.min_rotation, "maxRotation": j.max_rotation, "freeAxes": j.free_axes(),
+                        "translationSpring": j.translation_spring, "rotationSpring": j.rotation_spring}
+                       for i, j in enumerate(model.joints)],
         }
     return info
 

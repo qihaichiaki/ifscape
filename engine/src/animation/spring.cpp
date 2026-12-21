@@ -1,4 +1,4 @@
-#include "spring.hpp"
+#include "spring_fabric.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,6 +7,8 @@
 
 namespace ifscape::animation {
 namespace {
+using springs::Capsule;
+using springs::Particle;
 constexpr float eps2 = 1.e-12f;
 float length2(Vec3 d) { return glm::dot(d, d); }
 Vec3 capped(Vec3 v, float speed) {
@@ -20,16 +22,6 @@ Vec3 rate(Vec3 displacement, float seconds, float limit) {
     // without changing the integration time or advancing a paused actor.
     return capped(displacement / std::max(1.e-8f, seconds), limit);
 }
-struct Particle {
-    Vec3 source, target;          // interpolated animated segment
-    Vec3 pivot, tip, acceleration, axis;
-    float length;
-    glm::quat swing;              // absolute swing from authored world orientation
-};
-struct Capsule {
-    Vec3 a, ab;
-    float inv, radius, stiffness;
-};
 
 // Signed point distance and separating normal in obstacle space. At an edge,
 // a particle with non-zero radius should round the corner instead of snapping
@@ -103,18 +95,123 @@ Vec3 flutter(Vec3 air, Vec3 p, float phase) {
     return Vec3(air.z * side, std::sqrt(air.x * air.x + air.z * air.z) * up, -air.x * side);
 }
 
-// Keep a fraction of the animated gap along the animated separation axis.
-// An unsigned distance constraint would preserve an already inverted layer.
-bool separate(Particle& a, Particle& b, float fraction) {
-    const Vec3 gap = b.target - a.target;
-    const float n = length2(gap);
-    const float shortfall = fraction * n - glm::dot(b.tip - a.tip, gap);
-    if (shortfall <= 0 || n < eps2)
-        return false;
-    const auto correction = gap * (.5f * shortfall / n);
-    a.tip -= correction;
-    b.tip += correction;
-    return true;
+// The thickness of an asymmetric pair of sewn grids is the projection
+// of the rest gap onto the normal, not the length of the diagonal. Use
+// the previous surface for the current substep's unilateral constraints.
+struct SurfaceFrame {
+    Vec3 rest, live;
+};
+struct Barrier {
+    Vec3 normal;
+    float gap, alpha, lambda;
+    bool project(Particle& a, Particle& b, float share) {
+        const float depth = gap - glm::dot(b.tip - a.tip, normal);
+        if (depth <= 0 && lambda == 0)
+            return false;
+        const float change = std::max(-lambda, (depth - alpha * lambda) / (1 + alpha));
+        lambda += change;
+        const Vec3 correction = normal * change;
+        a.tip -= share * correction;
+        b.tip += (1 - share) * correction;
+        return lambda > 0;
+    }
+};
+void layers(const SpringProfile& spec, const std::vector<Particle>& points, std::span<SurfaceFrame> frames,
+            std::span<Barrier> barriers, float h) {
+    for (const auto i : spec.layerNormals) {
+        const auto& link = spec.links[i];
+        const auto& p = points[i];
+        const auto& l = points[link.left.value_or(i)];
+        const auto& r = points[link.right.value_or(i)];
+        const auto& root = points[link.root];
+        const Vec3 rest = glm::cross(r.target - l.target, p.target - root.source);
+        const Vec3 live = glm::cross(r.previous - l.previous, p.previous - root.previousSource);
+        auto& frame = frames[i];
+        frame.rest = length2(rest) > eps2 ? glm::normalize(rest) : Vec3(0);
+        const Vec3 smooth = live + .7f * rest;
+        frame.live = length2(smooth) > eps2 ? glm::normalize(smooth) : frame.rest;
+    }
+    const float inv = 1 / std::max(1.e-16f, h * h);
+    for (size_t i = 0; i < spec.separations.size(); ++i) {
+        const auto& pair = spec.separations[i];
+        const Vec3 delta = points[pair.b].target - points[pair.a].target;
+        Vec3 normal;
+        float gap;
+        if (pair.slide && length2(frames[pair.a].rest) > 0) {
+            const auto& frame = frames[pair.a];
+            gap = glm::dot(delta, frame.rest);
+            normal = gap < 0 ? -frame.live : frame.live;
+            gap = std::abs(gap);
+        } else {
+            gap = glm::length(delta);
+            normal = gap > 1.e-6f ? delta / gap : Vec3(0);
+        }
+        barriers[i] = {normal, pair.fraction * gap, pair.compliance * inv, 0};
+    }
+}
+
+// Each edge accumulates a multiplier over the projection iterations of a
+// single substep. Angle-preserving bone lengths remain exact at the end.
+struct Seam {
+    float length{}, alpha{}, lambda{};
+    void project(Particle& a, Particle& b, const SpringProfile::Stitch& s) {
+        const Vec3 span = b.tip - (s.anchored ? a.source : a.tip);
+        const auto d = glm::length(span);
+        if (d < 1.e-6f)
+            return;
+        const float change = s.stiffness * (d - length - alpha * lambda) / ((s.anchored ? 1 : 2) + alpha);
+        lambda += change;
+        const Vec3 correction = (change / d) * span;
+        if (!s.anchored)
+            a.tip += correction;
+        b.tip -= correction;
+    }
+};
+
+// Use the deformed sheet tangent, including open boundaries. The sign of
+// the normal cancels in the pressure law. Integrate quadratic normal drag
+// analytically so a fast reversal cannot overshoot the local air velocity.
+void pressure(const SpringProfile& spec, const SpringPose& state, std::vector<Particle>& particles, float h) {
+    for (size_t i = 0; i < particles.size(); ++i) {
+        const auto& link = spec.links[i];
+        const float coefficient = spec.groups[link.group].pressure;
+        if (coefficient == 0)
+            continue;
+        auto& p = particles[i];
+        const Vec3 crosswise = particles[link.right.value_or(i)].previous - particles[link.left.value_or(i)].previous;
+        const Vec3 down = link.parent && spec.links[*link.parent].child == link.node
+                              ? p.previous - particles[*link.parent].previous : p.target - p.source;
+        const Vec3 area = glm::cross(crosswise, down);
+        if (length2(area) <= eps2)
+            continue;
+        const Vec3 normal = glm::normalize(area);
+        const float speed = glm::dot(p.air - state.joints[i].velocity, normal);
+        const float drag = coefficient * link.response * std::abs(speed) * h;
+        p.tip += (h * speed * drag / (1 + drag)) * normal;
+    }
+}
+
+
+// Dissipate short waves travelling between neighbours without damping
+// a whole panel translating together. Velocities are animation-relative.
+void diffuse(const SpringProfile& spec, SpringPose& state, const std::vector<float>& blend) {
+    auto pair = [&](size_t i, size_t j) {
+        const float amount = blend[spec.links[i].group];
+        if (amount == 0)
+            return;
+        auto& a = state.joints[i].velocity;
+        auto& b = state.joints[j].velocity;
+        const Vec3 impulse = amount * (b - a);
+        a += impulse;
+        b -= impulse;
+    };
+    for (size_t i = 0; i < spec.links.size(); ++i) {
+        const auto& link = spec.links[i];
+        if (link.parent && spec.links[*link.parent].group == link.group && spec.links[*link.parent].child == link.node)
+            pair(i, *link.parent);
+        if (link.right)
+            pair(i, *link.right);
+    }
 }
 
 // Preserve the animated curvature. Interpolate displacement at the middle
@@ -136,17 +233,33 @@ void bend(Particle* a, Particle& b, Particle& c, float stiffness) {
 
 // A cone in animated space, not relative to gravity. It remains meaningful
 // when an authored curl points up, or a skirt is already raised by a knee.
-Vec3 direction(Vec3 candidate, Vec3 axis, const SpringProfile::Group& g) {
+Vec3 direction(Vec3 candidate, Vec3 axis, const SpringProfile::Group& g, float h = 0, float oldW = 1) {
     const auto n = length2(candidate);
     if (n < eps2)
         return axis;
     const Vec3 d = candidate / std::sqrt(n);
     const float cosine = glm::dot(d, axis);
-    if (cosine >= g.limitCos)
+    const bool buffer = h > 0 && g.stopOmega > 0 && cosine < g.stopCos;
+    if (!buffer && cosine >= g.limitCos)
         return d;
     const Vec3 tangent = d - axis * cosine;
     const auto t = length2(tangent);
-    return t < eps2 ? axis : g.limitCos * axis + (g.limitSin / std::sqrt(t)) * tangent;
+    if (t < eps2)
+        return axis;
+    if (buffer) {
+        // Implicit spring on angular overtravel. Only the part of a step
+        // outside the free cone contributes damping. The stop cannot pull
+        // a returning joint outwards or damp motion around the rim.
+        const float q = std::acos(std::clamp(cosine, -1.f, 1.f)) - g.stopAngle;
+        const float old = std::max(0.f, 2 * std::acos(std::min(1.f, std::abs(oldW))) - g.stopAngle);
+        const float w = h * g.stopOmega;
+        const float c = 2 * g.stopDamping * w;
+        const float next = g.stopAngle + std::min(q, (q + c * old) / (1 + c + w * w));
+        const float x = std::cos(next);
+        if (x >= g.limitCos)
+            return x * axis + (std::sin(next) / std::sqrt(t)) * tangent;
+    }
+    return g.limitCos * axis + (g.limitSin / std::sqrt(t)) * tangent;
 }
 // Project onto the circle where the obstacle's tangent plane intersects
 // the sphere of reachable tips. Pushing along the normal and normalising
@@ -163,20 +276,18 @@ Vec3 slide(Vec3 d, Vec3 axis, Vec3 n, float depth) {
 }
 
 void project(Particle& p, const SpringProfile::Group& group, const std::vector<Capsule>& capsules,
-             std::span<const Obstacle> obstacles, float radius, SpringReport3D& report) {
+             std::span<const Obstacle> obstacles, float radius, SpringReport3D& report, float h) {
     const auto axis = p.axis;
-    auto d = direction(p.tip - p.pivot, axis, group);
+    auto d = direction(p.tip - p.pivot, axis, group, h, p.swing.w);
     p.tip = p.pivot + p.length * d;
     for (auto index : group.colliders) {
         const auto& c = capsules[index];
-        const Vec3 nearest = c.a + c.ab * std::clamp(glm::dot(c.ab, p.tip - c.a) * c.inv, 0.f, 1.f);
-        const Vec3 separation = p.tip - nearest;
-        const float r = c.radius + radius, distance2 = length2(separation);
-        if (distance2 >= r * r)
+        const auto correction = c.contact(p.tip, radius, axis);
+        if (correction == Vec3(0))
             continue;
         ++report.contacts;
-        const Vec3 normal = distance2 > eps2 ? separation / std::sqrt(distance2) : axis;
-        d = direction(glm::mix(p.tip, nearest + r * normal, c.stiffness) - p.pivot, axis, group);
+        p.record(correction, c.travel(p.tip), c.friction);
+        d = direction(p.tip + correction - p.pivot, axis, group);
         p.tip = p.pivot + p.length * d;
     }
     for (const auto& obstacle : obstacles) {
@@ -202,7 +313,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         throw std::invalid_argument("spring3D expected at most 8 obstacles");
     std::span<Obstacle> obstacles(storage.data(), tick.obstacles.size());
     std::transform(tick.obstacles.begin(), tick.obstacles.end(), obstacles.begin(), prepare);
-    if (tick.seconds == 0 && !tick.reset)
+    if (!tick.reset && (tick.seconds == 0 ||
+        (profile->soft && tick.seconds <= 1.e-6f && mesh.springs && mesh.springs->profile == profile)))
         return Spring3D::inspect(mesh);
 
     const Vec3 origin(actor[3]);
@@ -229,7 +341,7 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     const auto& spec = *profile;
     const size_t n = spec.links.size();
     const SpringPose* prior = mesh.springs.get();
-    if (prior && (prior->profile != profile || tick.reset ||
+    if (prior && (prior->profile != profile || tick.reset || (spec.soft && !prior->soft) ||
                   length2(origin - prior->origin) > spec.teleport * spec.teleport))
         prior = nullptr;
     const Vec3 delta = prior ? origin - prior->origin : Vec3(0);
@@ -242,12 +354,26 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     auto& report = next->report;
     report.joints = n;
     report.reset = !prior;
+    // Feed the displaced bones to both animated capsules and cloth roots.
+    if (!spec.mounts.empty())
+        advanceMounts(source, *next, prior, rotation, scale, tick.seconds);
+    if (spec.soft || !spec.reactions.empty())
+        next->toModel = glm::transpose(unit) / scale;
+    if (!spec.reactions.empty()) {
+        springs::react(*next, source, prior, tick.seconds);
+    }
 
     std::vector<Particle> particles(n);
+    next->skin.reserve(spec.samples.influences.size());
+    for (const auto& binding : spec.samples.influences)
+        next->skin.push_back(point(binding.node, binding.offset));
+    std::vector<Vec3> skin(next->skin.size());
+    std::vector<float> impulses(spec.samples.contacts.size());
     std::vector<Capsule> colliders(spec.capsules.size());
     next->colliders.reserve(colliders.size());
     for (const auto& c : spec.capsules)
-        next->colliders.push_back({point(c.first, c.a), point(c.last, c.b)});
+        next->colliders.push_back({point(c.first, c.a), point(c.last, c.b),
+                                   c.inside ? point(*c.inside, c.insideOffset) : Vec3(0)});
     for (size_t i = 0; i < n; ++i) {
         const auto& link = spec.links[i];
         const auto& g = spec.groups[link.group];
@@ -256,6 +382,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         joint.target = link.child ? point(*link.child) : point(link.node, link.tip);
         if (length2(joint.target - joint.pivot) <= eps2)
             throw std::invalid_argument("spring3D zero-length segment at #" + std::to_string(link.node));
+        if (g.soft)
+            continue;
         if (prior) {
             const auto& old = prior->joints[i];
             joint.targetVelocity = rate(joint.target - old.target + delta, tick.seconds, 40);
@@ -274,30 +402,50 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         if (g.flutter > 0)
             air += g.flutter * flutter(air, joint.target, phase);
         particles[i].acceleration = link.response * (Vec3(0, -9.81f * g.gravity, 0) + g.drag * air);
+        particles[i].swing = prior ? prior->joints[i].swing : glm::quat(1, 0, 0, 0);
+        particles[i].air = air;
     }
+#ifdef _WIN32
+    if (spec.soft && tick.seconds > 1.e-6f) {
+        springs::Scenery collide;
+        if (!obstacles.empty()) {
+            for (auto& obstacle : obstacles)
+                obstacle.center -= origin;
+            collide = [&](Vec3 p, float radius) {
+                for (const auto& obstacle : obstacles) {
+                    Vec3 normal;
+                    const float depth = obstacle.contact(p, radius, normal);
+                    if (depth > 0)
+                        p += normal * depth;
+                }
+                return p;
+            };
+        }
+        springs::advanceFabric(source, *next, prior, tick, axes, scale, particles, collide);
+    }
+#endif
+    const auto fabricContacts = report.separations, fabricObstacles = report.obstacles;
+    const auto fabricSkin = report.skinContacts;
+    const auto surfaceMask = (spec.soft ? 0 : spec.surfaceMask) | spec.samples.mask;
     const float h = tick.seconds / float(spec.substeps);
-    for (size_t i = 0; i < colliders.size(); ++i) {
-        const auto& shape = spec.capsules[i];
-        colliders[i].radius = shape.radius * scale;
-        // Give soft contacts (e.g. fingertips brushing hair) a short
-        // response time. Distribute closure across all solver iterations.
-        colliders[i].stiffness = shape.contactHalfLife > 0
-            ? 1 - std::exp2(-h / (shape.contactHalfLife * float(spec.iterations))) : 1;
-    }
+    std::vector<Seam> seams(spec.stitches.size());
+    std::vector<Barrier> barriers(spec.separations.size());
+    std::vector<SurfaceFrame> frames(spec.layerNormals.empty() ? 0 : n);
+    std::vector<springs::Push> pushes(spec.soft || spec.panels.empty() ? 0 : n);
+    springs::ContactGrid grid;
+    std::vector<springs::Load> loads(spec.supported.empty() ? 0 : n);
+    std::vector<float> diffusion;
+    diffusion.reserve(spec.groups.size());
+    for (const auto& g : spec.groups)
+        diffusion.push_back(.5f * (1 - std::exp(-g.viscosity * h)));
+    springs::prepareContacts(colliders, *next, prior, scale, h, spec.iterations);
     for (int step = 1; h > 0 && step <= spec.substeps; ++step) {
         const auto t = float(step) / float(spec.substeps);
         // The particles use actor-relative coordinates. Keep scenery still
         // even as the actor accelerates, turns or rides a platform.
         for (size_t i = 0; i < obstacles.size(); ++i)
             obstacles[i].center = (tick.obstacles[i].center - origin) + (1 - t) * delta;
-        for (size_t i = 0; i < colliders.size(); ++i) {
-            const auto& end = next->colliders[i];
-            const auto& begin = prior ? prior->colliders[i] : end;
-            auto& c = colliders[i];
-            c.a = glm::mix(begin.a, end.a, t);
-            c.ab = glm::mix(begin.b, end.b, t) - c.a;
-            c.inv = 1 / std::max(length2(c.ab), eps2);
-        }
+        springs::sampleContacts(colliders, *next, prior, t, 1.f / float(spec.substeps));
         for (size_t i = 0; i < n; ++i) {
             const auto& g = spec.groups[spec.links[i].group];
             const auto& joint = next->joints[i];
@@ -313,46 +461,82 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             if (!(p.length > 1.e-6f && p.length < 1.e6f))
                 throw std::invalid_argument("spring3D cannot orient a collapsed bone");
             p.axis = (p.target - p.source) / p.length;
+            if (g.soft) {
+                p.tip = p.target + glm::mix(old.offset, joint.offset, t);
+                p.previous = p.tip - ((joint.target + joint.offset) - (old.target + old.offset)) /
+                                        float(spec.substeps);
+                p.previousSource = p.source - (joint.pivot - old.pivot) / float(spec.substeps);
+                continue;
+            }
             const float k = g.omega * g.omega;
             const Vec3 velocity = (joint.velocity + h * (p.acceleration - k * joint.offset)) /
                                   (1 + h * (2 * g.damping * g.omega + g.drag + h * k));
+            p.previous = p.target + joint.offset - (joint.target - old.target) / float(spec.substeps);
+            p.previousSource = p.source - (joint.pivot - old.pivot) / float(spec.substeps);
             p.tip = p.target + joint.offset + h * velocity;
+            p.push = p.motion = Vec3(0);
+            p.influence = p.friction = 0;
         }
-
-        // One bending pass per substep. Do not couple a dangling accessory
-        // to an unrelated segment or a driver on a different branch.
-        for (size_t i = 0; i < n; ++i) {
-            const auto& link = spec.links[i];
-            const float strength = spec.groups[link.group].bend;
-            if (strength == 0 || !link.parent)
-                continue;
-            const auto& parent = spec.links[*link.parent];
-            if (parent.group != link.group || parent.child != link.node)
-                continue;
-            Particle* a = nullptr;
-            if (parent.parent && spec.links[*parent.parent].child == parent.node &&
-                spec.links[*parent.parent].group == link.group)
-                a = &particles[*parent.parent];
-            bend(a, particles[*link.parent], particles[i], strength);
+        for (size_t i = 0; i < spec.stitches.size(); ++i) {
+            const auto& s = spec.stitches[i];
+            const auto& a = particles[s.a];
+            seams[i] = {glm::distance(s.anchored ? a.source : a.target, particles[s.b].target),
+                        s.compliance / std::max(1.e-16f, h * h), 0};
         }
+        layers(spec, particles, frames, barriers, h);
+        std::fill(impulses.begin(), impulses.end(), 0);
+        for (size_t i = 0; i < skin.size(); ++i)
+            skin[i] = prior ? glm::mix(prior->skin[i], next->skin[i], t) : next->skin[i];
+        pressure(spec, *next, particles, h);
+        if (surfaceMask)
+            grid.build(colliders, surfaceMask);
+        if (spec.lead > 0 && !spec.soft)
+            springs::anticipate(spec, particles, colliders, scale, h);
+        if (!loads.empty())
+            springs::support(spec, particles, colliders, loads, scale);
+        if (prior && spec.sweepMask)
+            springs::sweep(spec, particles, colliders, scale, h, report);
 
         for (int iteration = 0; iteration < spec.iterations; ++iteration) {
             report.contacts = 0;
-            report.separations = 0;
-            report.obstacles = 0;
-            for (const auto& stitch : spec.stitches) {
-                auto& a = particles[stitch.a];
-                auto& b = particles[stitch.b];
-                const Vec3 span = b.tip - a.tip;
-                const auto d = glm::length(span);
-                if (d < 1.e-6f)
-                    continue;
-                const Vec3 correction = .5f * stitch.stiffness * (1 - glm::length(b.target - a.target) / d) * span;
-                a.tip += correction;
-                b.tip -= correction;
+            report.separations = fabricContacts;
+            report.obstacles = fabricObstacles;
+            for (size_t i = 0; i < spec.stitches.size(); ++i) {
+                const auto& s = spec.stitches[i];
+                seams[i].project(particles[s.a], particles[s.b], s);
             }
-            for (const auto& pair : spec.separations)
-                report.separations += separate(particles[pair.a], particles[pair.b], pair.fraction);
+            springs::edges(spec, particles, colliders, scale, report);
+            if (!pushes.empty())
+                springs::surfaces(spec, particles, colliders, grid, pushes, scale, report);
+            for (size_t i = 0; i < spec.separations.size(); ++i) {
+                const auto& pair = spec.separations[i];
+                report.separations += barriers[i].project(particles[pair.a], particles[pair.b], pair.share);
+            }
+            // Distribute contact-induced curvature before closing the links.
+            for (size_t i = 0; i < n; ++i) {
+                const auto& link = spec.links[i];
+                const float strength = link.bend;
+                if (spec.groups[link.group].soft)
+                    continue;
+                if (i == link.root && spec.groups[link.group].fabric) {
+                    auto& p = particles[i];
+                    p.tip += strength * (p.target - p.tip);
+                    continue;
+                }
+                if (strength == 0 || !link.parent)
+                    continue;
+                const auto& parent = spec.links[*link.parent];
+                if (parent.group != link.group || parent.child != link.node)
+                    continue;
+                Particle* a = nullptr;
+                if (parent.parent && spec.links[*parent.parent].child == parent.node &&
+                    spec.links[*parent.parent].group == link.group)
+                    a = &particles[*parent.parent];
+                bend(a, particles[*link.parent], particles[i], strength);
+            }
+            if (!skin.empty())
+                report.skinContacts = fabricSkin + springs::skinContacts(spec, spec.samples, particles, skin,
+                                                                         impulses, h, grid, colliders, scale);
             // Parent first, exact bone length at every pass. A descendant
             // separated by static helper nodes inherits its parent's swing.
             for (size_t i = 0; i < n; ++i) {
@@ -360,22 +544,38 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                 const auto& g = spec.groups[link.group];
                 auto& p = particles[i];
                 p.pivot = p.source;
+                if (g.soft) {
+                    if (link.parent)
+                        p.pivot = particles[*link.parent].tip;
+                    const Vec3 span = p.tip - p.pivot;
+                    const auto d = length2(span) > eps2 ? glm::normalize(span) : p.axis;
+                    const auto cosine = glm::dot(p.axis, d);
+                    p.swing = cosine > -.99999f
+                        ? glm::normalize(glm::quat(1.f + cosine, glm::cross(p.axis, d)))
+                        : glm::quat(1, 0, 0, 0);
+                    continue;
+                }
                 if (link.parent) {
                     const auto& parent = particles[*link.parent];
                     p.pivot = parent.pivot + parent.swing * (p.source - parent.source);
                 }
-                project(p, g, colliders, obstacles, link.radius * scale, report);
+                // Elastic resistance acts once per substep. Further contact
+                // iterations still enforce the absolute anatomical limit.
+                project(p, g, colliders, obstacles, link.radius * scale, report, iteration == 0 ? h : 0);
             }
         }
         for (size_t i = 0; i < n; ++i) {
             auto& joint = next->joints[i];
             const auto& p = particles[i];
             const Vec3 offset = p.tip - p.target;
+            const bool soft = spec.groups[spec.links[i].group].soft;
             // A new or teleported actor may start inside several of its
             // colliders. Let the garment settle onto the body without
             // launching the tips at the depenetration speed.
-            joint.velocity = prior ? rate(offset - joint.offset, h, 20) : Vec3(0);
-            joint.offset = offset;
+            if (!soft) {
+                joint.velocity = prior ? rate(offset - joint.offset - p.recovery(), h, 20) : Vec3(0);
+                joint.offset = offset;
+            }
             if (step == spec.substeps) {
                 joint.swing = glm::normalize(glm::conjugate(rotation) * p.swing * rotation);
                 report.maxOffset = std::max(report.maxOffset, glm::length(offset));
@@ -383,8 +583,9 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                     report.rmsSpeed += length2(rate(offset - prior->joints[i].offset, tick.seconds, 20));
             }
         }
+        diffuse(spec, *next, diffusion);
     }
-    report.rmsSpeed = std::sqrt(report.rmsSpeed / float(n));
+    report.rmsSpeed = std::sqrt(report.rmsSpeed / float(n + report.mounts));
     mesh.springs = std::move(next);
     return report;
 }
@@ -394,13 +595,17 @@ void applySprings(const Mesh& mesh, Pose& pose) {
     const auto& spec = *state.profile;
     if (spec.model != mesh.model)
         return;
+    applyMounts(state, pose);
+    springs::applyReactions(state, pose);
     // Build one rigid correction per driver. Descendants without their own
     // driver reuse the nearest correction. No second traversal per chain.
     std::vector<Mat4> motion(spec.links.size());
     for (size_t i = 0; i < spec.links.size(); ++i) {
         const auto& link = spec.links[i];
         const auto pivot = pose.matrices.at(link.node)[3];
-        const Vec3 moved(link.parent ? motion[*link.parent] * pivot : pivot);
+        Vec3 moved(link.parent ? motion[*link.parent] * pivot : pivot);
+        if (link.parent && spec.groups[link.group].soft)
+            moved = Vec3(pivot) + state.toModel * state.joints[*link.parent].offset;
         auto& m = motion[i];
         m = glm::mat4_cast(state.joints[i].swing);
         m[3] = Vec4(moved - glm::mat3(m) * Vec3(pivot), 1);

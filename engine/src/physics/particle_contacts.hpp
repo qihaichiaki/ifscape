@@ -3,6 +3,16 @@
 #include <span>
 
 namespace ifscape {
+// Narrow query on a deforming triangle. The normal points from the capsule
+// toward the surface. Weights locate the witness on the three corners.
+struct SurfaceContact {
+    Vec3 weights, normal;
+    float depth;
+};
+bool capsuleSurface(Vec3 a, Vec3 b, float radius, Vec3 x, Vec3 y, Vec3 z, SurfaceContact& contact);
+// Two corner weights, including clamped endpoints. Radius is the combined thickness.
+bool capsuleEdge(Vec3 a, Vec3 b, float radius, Vec3 x, Vec3 y, SurfaceContact& contact);
+
 // Narrow sphere queries for a batch of nearby particles. The cache is
 // valid within one synchronized physics pose, never across game hooks.
 class ParticleContacts {

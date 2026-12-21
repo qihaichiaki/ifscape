@@ -707,11 +707,10 @@ bool PacedReplay::frame(double elapsed) {
         const auto before=tick_;
         const auto begin=Clock::now();
         clock_.advance(elapsed,[&] {
-            if (tick_>=last_) return;
             const auto next=tick_+1;
             consume(next);
             if (tick_!=next) throw std::invalid_argument("pace ends beyond replay");
-        });
+        },[this]{ runtime_.retainPrevious(); },last_-tick_);
         if (tick_==before) ++duplications_;
         else skipped_+=size_t(tick_-before-1);
         const auto draw=Clock::now();

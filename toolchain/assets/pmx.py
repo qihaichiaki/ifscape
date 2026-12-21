@@ -65,7 +65,7 @@ class Rigid:
     english: str
     bone: int
     group: int
-    exclude: int
+    collision_mask: int
     shape: int
     size: tuple
     position: tuple
@@ -76,6 +76,12 @@ class Rigid:
     restitution: float
     friction: float
     mode: int
+
+    def collides_with(self, other: "Rigid") -> bool:
+        """PMX stores the two Bullet allow masks, despite the editor's exclusion checkboxes."""
+        if not (0 <= self.group < 16 and 0 <= other.group < 16):
+            raise ValueError("Expected PMX collision groups 0..15")
+        return bool(self.collision_mask & (1 << other.group) and other.collision_mask & (1 << self.group))
 
 
 @dataclass
@@ -93,6 +99,23 @@ class Joint:
     max_rotation: tuple
     translation_spring: tuple
     rotation_spring: tuple
+
+    def free_axes(self):
+        """Free linear XYZ, then angular XYZ. Equal endpoints are locked."""
+        return tuple(a > b for a, b in zip((*self.min_translation, *self.min_rotation),
+                                           (*self.max_translation, *self.max_rotation)))
+
+
+@dataclass
+class Panel:
+    """Selected rectangular bone grid with one joint index per aligned edge."""
+    chains: list[list[int]]
+    longitudinal: list[list[int]]
+    transverse: list[list[int]]
+    closed: bool
+
+    def spring_chains(self):
+        return [[f"#{node}" for node in column] for column in self.chains]
 
 
 @dataclass
@@ -117,6 +140,50 @@ class Model:
     morphs: list[Morph]
     rigid_bodies: list[Rigid]
     joints: list[Joint]
+
+    def panel(self, roots, ends) -> Panel:
+        """Trace ordered tip-to-root selections, retaining the PMX joint graph.
+
+        Authored rows can share a parent with ornaments and other garments.
+        The explicit endpoints disambiguate these branches. Do not infer a
+        seam between open edges or silently skip absent or parallel joints.
+        """
+        roots, ends = list(roots), list(ends)
+        if len(roots) < 2 or len(roots) != len(ends):
+            raise ValueError("Expected corresponding PMX panel roots and ends")
+        used, chains = set(), []
+        for start, node in zip(roots, ends):
+            column = []
+            while True:
+                if not 0 <= node < len(self.skeleton) or node in used:
+                    raise ValueError("Invalid, overlapping or disconnected PMX panel chain")
+                used.add(node)
+                column.append(node)
+                if node == start:
+                    break
+                node = self.skeleton[node].parent
+            if len(column) < 2 or (chains and len(column) != len(chains[0])):
+                raise ValueError("PMX panel chains need equal nonzero segment counts")
+            chains.append(list(reversed(column)))
+        edges = {}
+        for k, joint in enumerate(self.joints):
+            if joint.kind or not all(0 <= i < len(self.rigid_bodies) for i in (joint.a, joint.b)):
+                continue
+            a, b = (self.rigid_bodies[i].bone for i in (joint.a, joint.b))
+            if a != b and (a in used or b in used):
+                edges.setdefault(tuple(sorted((a, b))), []).append(k)
+
+        def edge(a, b):
+            indices = edges.get(tuple(sorted((a, b))), [])
+            if len(indices) != 1:
+                raise ValueError(f"Expected one PMX panel joint between bones {a} and {b}, got {len(indices)}")
+            return indices[0]
+
+        down = [[edge(self.skeleton[node].parent, node) for node in column[:-1]] for column in chains]
+        rows = list(zip(*(c[:-1] for c in chains)))
+        closed = len(chains) > 2 and any(tuple(sorted((r[0], r[-1]))) in edges for r in rows)
+        across = [[edge(row[i-1], row[i]) for i in range(0 if closed else 1, len(row))] for row in rows]
+        return Panel(chains, down, across, closed)
 
 
 class _Reader:

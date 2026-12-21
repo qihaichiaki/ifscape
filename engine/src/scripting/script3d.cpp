@@ -1,4 +1,5 @@
 #include "script3d.hpp"
+#include <ifscape/inertia3d.hpp>
 #include "core/timing.hpp"
 #include "animation/graph_status.hpp"
 #include "animation/motion_status.hpp"
@@ -286,7 +287,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     fields(options,
            {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed", "softness",
             "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne", "treadAxis",
-            "releaseTime", "arc"});
+            "releaseTime", "arc", "toeRoll"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -309,6 +310,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         arc.maxOffset = number(path, "maxOffset", arc.maxOffset);
     }
     t.nearPlant = number(options, "nearPlant", t.nearPlant);
+    t.toeRoll = number(options, "toeRoll", t.toeRoll);
     t.minStance = number(options, "minStance", t.minStance);
     if (options.contains("velocity"))
         t.velocity = point(options.at("velocity"));
@@ -346,7 +348,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (!locks.is_object() || locks.size() > 16)
             throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
         for (const auto& [ankle, lock] : locks.items()) {
-            fields(lock, {"position", "shift", "heel", "swing", "lift", "shiftVelocity"});
+            fields(lock, {"position", "shift", "heel", "tip", "swing", "lift", "shiftVelocity"});
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
             fit.locks.back().swing = lock.value("swing", false);
             if (lock.contains("shiftVelocity"))
@@ -355,6 +357,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
                 fit.locks.back().lift = number(lock.at("lift"));
             if (lock.contains("heel"))
                 fit.locks.back().heel = xz(lock.at("heel"));
+            if (lock.contains("tip"))
+                fit.locks.back().tip = xz(lock.at("tip"));
         }
     }
     if (options.contains("support")) {
@@ -371,6 +375,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         record = {{"position", {lock.position.x, lock.position.y}}, {"shift", {lock.shift.x, lock.shift.y}}};
         if (lock.heel)
             record["heel"] = {lock.heel->x, lock.heel->y};
+        if (lock.tip)
+            record["tip"] = {lock.tip->x, lock.tip->y};
         if (lock.swing)
             record["swing"] = true;
         if (lock.shiftVelocity != Vec2(0))
@@ -632,6 +638,23 @@ void Animations::syncLayers(Context& c, const std::string& id, int slot, const s
     load(c, *mesh, path, players_).syncLayers(*mesh, size_t(slot - 1), branch);
 }
 
+void inertia(Context& c, const std::string& id, const Json& options) {
+    fields(options, {"seconds", "halfLife", "reset", "weight", "root", "exclude", "modelSpaceRotation"});
+    Inertia3D tick;
+    tick.seconds = c.frozen ? 0.f : number(options, "seconds", tick.seconds);
+    tick.halfLife = number(options, "halfLife", tick.halfLife);
+    tick.weight = number(options, "weight", tick.weight);
+    tick.reset = options.value("reset", false);
+    tick.root = options.value("root", std::string{});
+    tick.modelSpaceRotation = options.value("modelSpaceRotation", false);
+    if (options.contains("exclude")) {
+        const auto& values = options.at("exclude");
+        if (!values.is_object() || !values.empty())
+            tick.exclude = values.get<std::vector<std::string>>();
+    }
+    tick.step(c, id);
+}
+
 Json Animations::spring(Context& c, const std::string& id, const std::string& path, const Json& options) {
     fields(options, {"seconds", "wind", "reset", "obstacles"});
     SpringTick3D tick;
@@ -662,6 +685,14 @@ Json Animations::spring(Context& c, const std::string& id, const std::string& pa
         throw std::invalid_argument(id + ": spring3D requires a mesh");
     const auto r = load(c, *mesh, path, springs_).step(c, id, tick);
     return {{"joints", r.joints}, {"maxOffset", r.maxOffset}, {"contacts", r.contacts}, {"reset", r.reset},
+            {"mounts", r.mounts}, {"maxShift", r.maxShift}, {"maxAngle", r.maxAngle},
+            {"surfaceContacts", r.surfaceContacts},
+            {"sweepContacts", r.sweepContacts},
+            {"skinContacts", r.skinContacts},
+            {"softVertices", r.softVertices},
+            {"softSubsteps", r.softSubsteps},
+            {"softContacts", r.softContacts},
+            {"maxDeflection", r.maxDeflection},
             {"rmsSpeed", r.rmsSpeed}, {"separations", r.separations}, {"obstacles", r.obstacles}};
 }
 

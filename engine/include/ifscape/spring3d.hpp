@@ -35,6 +35,13 @@ struct SpringReport3D {
     float rmsSpeed{};     // RMS speed relative to the animated tips across this tick, m/s
     size_t separations{}; // active ordered layer constraints on the last projection
     size_t obstacles{};   // tip/scenery contacts on the last projection
+    size_t mounts{};      // independent compliant attachments
+    float maxShift{}, maxAngle{}; // peak pivot travel in world metres and rotation in degrees
+    size_t surfaceContacts{}; // active cloth vertex and interior contacts on the last pass
+    size_t sweepContacts{};   // swept particle contacts resolved across substeps
+    size_t skinContacts{};    // active weighted surface pairs and samples on the last pass
+    size_t softVertices{}, softSubsteps{}, softContacts{}; // last soft body manifold
+    float maxDeflection{};    // largest collision-induced hinge angle in degrees
 };
 
 // An immutable profile may drive multiple actors. Each Mesh holds its own

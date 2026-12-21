@@ -162,6 +162,7 @@ struct Rig : NodeLayout {
     Pose bindPose;
     LocalPose sample(const std::string& model, const std::string& name, float time, bool loop) const;
     LocalPose basePose(const Mesh& mesh, bool lod = false) const;
+    void layerPose(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, const Hierarchy& tree) const;
     Pose evaluate(const Mesh& mesh, bool lod = false) const;
     void evaluate(const Mesh& mesh, bool lod, Pose& out, PoseWorkspace& work, PoseOutput output) const;
     void skin(Pose& pose) const;
@@ -198,6 +199,7 @@ private:
       std::vector<PoseConstraint3D> constraints;
       std::vector<MorphWeight3D> morphs;
       std::shared_ptr<const SpringPose> springs;
+      std::shared_ptr<const InertiaPose> inertia;
       std::shared_ptr<const PoseTransition> transition;
       std::shared_ptr<const MotionCorrection> correction;
       Pose pose;

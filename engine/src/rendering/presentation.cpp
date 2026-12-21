@@ -118,8 +118,50 @@ void Presentation::reset() {
     context_ = nullptr;
     bodies_.clear();
     actors_.clear();
+    catchupWorkspace_ = {};
+    catchupPose_ = {};
     delay = 0;
     weight_ = 1;
+}
+void Presentation::retainPrevious(const Context& c, const LoadedRig& loaded) {
+    // One more tick is still due. A longer gap must reset at the next draw.
+    if (context_ != &c || c.frame <= now_.tick || c.frame - now_.tick >= 3)
+        return;
+    if (c.frozen || c.worldTime < now_.time || cameraHistory::cut(now_.camera, c.world.camera3d)) {
+        reset();
+        return;
+    }
+    // Replace only the source endpoint. Leave the last displayed camera,
+    // temporal history and GPU state untouched until the actual draw.
+    const auto last = now_.tick;
+    now_ = {c.world.camera3d, c.worldTime, c.frame};
+    for (const auto& [id, e] : c.world.entities()) {
+        if (!e.visible)
+            continue;
+        const auto found = bodies_.find(e.instance);
+        if (found == bodies_.end() || found->second.tick != last)
+            continue;
+        auto& body = found->second;
+        const auto matrix = e.parent.empty() ? e.matrix() : c.world.matrix(id);
+        if (glm::distance(Vec3(body.current[3]), Vec3(matrix[3])) > 1.5f)
+            continue;
+        body.current = matrix;
+        body.tick = c.frame;
+        if (!e.mesh || e.mesh->deformation || e.mesh->color.a <= 0)
+            continue;
+        // Re-evaluate only the already tracked levels of an unchanged rig.
+        // This reads the solved spring state and never advances the solver.
+        for (auto it = actors_.lower_bound({e.instance, false});
+             it != actors_.end() && it->first.first == e.instance; ++it) {
+            auto& actor = it->second;
+            const bool lod = it->first.second;
+            if (!actor.rig || actor.tick != last || loaded(lod ? e.mesh->lodModel : e.mesh->model) != actor.rig)
+                continue;
+            actor.rig->evaluate(*e.mesh, lod, catchupPose_, catchupWorkspace_, animation::PoseOutput::Skin);
+            actor.store(catchupPose_);
+            actor.tick = c.frame;
+        }
+    }
 }
 void Presentation::begin(const Context& c, float fraction) {
     camera = c.world.camera3d;
@@ -142,8 +184,8 @@ void Presentation::begin(const Context& c, float fraction) {
         before_ = now_;
         now_ = input;
     }
-    // A delayed display may miss one or two fixed steps. Do not slow it
-    // by an entire display frame: always sample at most one tick behind.
+    // Real-time catch-up retains the penultimate solution. Callers that
+    // provide sparse samples still stay at most one tick behind.
     const auto span = float(now_.tick - before_.tick);
     delay = span > 0 ? 1.f - std::min(fraction, 1.f) : 0.f;
     weight_ = span > 0 ? 1.f - delay / span : 1.f;
@@ -165,6 +207,25 @@ Mat4 Presentation::object(uint64_t id, const Mat4& current) {
     }
     return body.pair ? blendTransform(body.previous, current, weight_) : current;
 }
+void Presentation::Actor::store(const animation::Pose& current) {
+    toWeights = current.morphs;
+    to.resize(current.matrices.size());
+    // Recover local transforms AFTER IK and secondary motion. Blending
+    // absolute joint positions would shorten chains during a fast turn.
+    for (size_t i = 0; i < rig->nodes.size(); ++i) {
+        const int parent = rig->nodes[i].parent;
+        if (parent < 0)
+            to[i] = current.matrices[i];
+        else {
+            const auto& basis = current.matrices[parent];
+            if (std::abs(glm::determinant(glm::mat3(basis))) < 1e-10f) {
+                rig = nullptr;
+                return;
+            }
+            to[i] = glm::affineInverse(basis) * current.matrices[i];
+        }
+    }
+}
 const animation::Pose& Presentation::pose(uint64_t id, bool distant, const animation::Rig& rig,
                                           const animation::Pose& current) {
     const size_t cost = current.matrices.size() + current.morphs.size();
@@ -178,23 +239,9 @@ const animation::Pose& Presentation::pose(uint64_t id, bool distant, const anima
         actor.tick = now_.tick;
         actor.from.swap(actor.to);
         actor.fromWeights.swap(actor.toWeights);
-        actor.toWeights = current.morphs;
-        actor.to.resize(current.matrices.size());
-        // Recover local transforms AFTER IK and secondary motion. Blending
-        // absolute joint positions would shorten chains during a fast turn.
-        for (size_t i = 0; i < rig.nodes.size(); ++i) {
-            const int parent = rig.nodes[i].parent;
-            if (parent < 0)
-                actor.to[i] = current.matrices[i];
-            else {
-                const auto& basis = current.matrices[parent];
-                if (std::abs(glm::determinant(glm::mat3(basis))) < 1e-10f) {
-                    actor.rig = nullptr;
-                    return current;
-                }
-                actor.to[i] = glm::affineInverse(basis) * current.matrices[i];
-            }
-        }
+        actor.store(current);
+        if (!actor.rig)
+            return current;
     }
     if (!actor.pair || weight_ >= 1)
         return current;

@@ -23,6 +23,7 @@
 #include "physics/cloth/solver.hpp"
 #include "physics/particle_contacts.hpp"
 #include "animation/rig.hpp"
+#include "animation/inertia3d.hpp"
 #include "animation/spring.hpp"
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
@@ -542,6 +543,7 @@ void motionTests() {
 #include "clip_library.hpp"
 #include "pose_tests.hpp"
 #include "spring_tests.hpp"
+#include "garment_tests.hpp"
 #include "animation_graph_tests.hpp"
 #include "model_nodes.hpp"
 #include "morph_tests.hpp"
@@ -555,6 +557,7 @@ void socketTests() {
     layerTests();
     constraintTests();
     springTests();
+    garmentTests();
     morphTests();
     clothTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
@@ -1279,6 +1282,63 @@ void presentationTests(Audio& audio) {
     view.begin(c,-1);
     check(!view.active() && view.object(1,farAway)==farAway,"offline capture stays exact by default");
 }
+void catchupPresentationTests(Audio& audio) {
+    animation::Rig rig;
+    rig.nodes.resize(1);
+    rig.hierarchy.build(rig.nodes);
+    rig.skins.push_back({{0},{Mat4(1)}});
+    rig.morphDefaults={0};
+    animation::ClipLibrary::Entries clips;
+    auto& clip=clips["land"];
+    clip.duration=1;
+    using Track=animation::Track;
+    clip.tracks.push_back({Track::Translation,Track::Linear,0,{0,1},{{0,1,0,0},{0,0,0,0}}});
+    clip.morphs.push_back({0,0,1,Track::Linear,{0,1},{0,1}});
+    rig.library=std::make_shared<animation::ClipLibrary>(std::move(clips));
+    for (int count:{1,2,3,4}) {
+        Context c(audio);
+        auto& shoe=c.world.create("shoe");
+        auto& mesh=shoe.mesh.emplace();
+        mesh.model="shoe.glb";
+        mesh.animation="land";
+        mesh.loop=false;
+        render::Presentation view;
+        view.begin(c,1);
+        view.object(shoe.instance,shoe.matrix());
+        view.pose(shoe.instance,false,rig,rig.evaluate(mesh));
+        FixedClock clock;
+        int reads=0;
+        clock.advance((count+.25)*FixedClock::period,[&] {
+            ++c.frame;
+            c.worldTime=c.frame*FixedClock::period;
+            // Contact lasts exactly one tick. Both displayed endpoints
+            // would otherwise show the shoe above the ground.
+            mesh.time=c.frame+1==uint64_t(count) ? 1.f : 0.f;
+            shoe.position.x=c.world.camera3d.eye.x=c.world.camera3d.target.x=mesh.time;
+        },[&] {
+            view.retainPrevious(c,[&](const std::string& name) {
+                ++reads;
+                return name==mesh.model ? &rig : nullptr;
+            });
+        });
+        const bool caught=count==2 || count==3;
+        check(reads==int(caught) && c.frame==uint64_t(count) && mesh.time==0,"sample only short catch-ups");
+        const auto solved=rig.evaluate(mesh);
+        for (float fraction:{float(clock.fraction()),.75f}) {
+            view.begin(c,fraction);
+            const auto root=view.object(shoe.instance,shoe.matrix());
+            const auto& shown=view.pose(shoe.instance,false,rig,solved);
+            const float contact=caught ? 1-fraction : 0.f;
+            check(root[3].x==contact && view.camera.eye.x==contact &&
+                  shown.palettes[0][0][3].y==1-contact && shown.morphs[0]==contact &&
+                  view.delay==(count>3 ? 0.f : 1-fraction),"camera, root and skin share the last two fixed ticks");
+        }
+    }
+    FixedClock clock;
+    int ticks=0,saved=0;
+    clock.advance(5*FixedClock::period,[&]{ ++ticks; },[&]{ saved=ticks; },2);
+    check(ticks==2 && saved==1 && !clock.dropped(),"paced replay samples before its actual final tick");
+}
 void pointerViewTests() {
     const auto root = pathFromUtf8(TEST_OUTPUT) / "pointer";
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"pointer","width":640,"height":360,
@@ -1356,6 +1416,7 @@ void runtimeTests() {
     Runtime app({base},GraphicsFactory{},true);
     app.start("scenes/demo.json",91);
     presentationTests(app.context().audio);
+    catchupPresentationTests(app.context().audio);
     const auto duplicate=Json::parse(R"({"steps":[{"op":"advance","frames":3},
         {"op":"capture","name":"Menu"},{"op":"capture","name":"menu"}]})");
     const auto denied=app.control(duplicate,base);

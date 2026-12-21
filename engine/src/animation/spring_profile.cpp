@@ -1,7 +1,10 @@
 #include "spring.hpp"
+#include "spring_fabric.hpp"
+#include "spring_read.hpp"
 #include <ifscape/animation3d.hpp>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <set>
 #include <stdexcept>
@@ -9,27 +12,7 @@
 namespace ifscape {
 namespace animation {
 namespace {
-void fields(const Json& data, std::initializer_list<std::string_view> keys) {
-    if (!data.is_object())
-        throw std::invalid_argument("spring3D expected an object");
-    for (const auto& [key, value] : data.items())
-        if (std::find(keys.begin(), keys.end(), key) == keys.end())
-            throw std::invalid_argument("unknown spring3D field: " + key);
-}
-float number(const Json& data, const char* key, float fallback, float min, float max) {
-    const auto i = data.find(key);
-    if (i == data.end())
-        return fallback;
-    if (!i->is_number() || !(i->get<float>() >= min && i->get<float>() <= max))
-        throw std::invalid_argument(std::string("spring3D out of range: ") + key);
-    return i->get<float>();
-}
-int count(const Json& data, const char* key, int fallback) {
-    const auto n = number(data, key, float(fallback), 1, 8);
-    if (std::floor(n) != n)
-        throw std::invalid_argument(std::string("spring3D expected integer: ") + key);
-    return int(n);
-}
+using namespace spring_read;
 Vec3 point(const Json& value) {
     if (!value.is_array() || value.size() != 3)
         throw std::invalid_argument("spring3D expected a local [x,y,z]");
@@ -41,10 +24,256 @@ Vec3 point(const Json& value) {
     }
     return p;
 }
+Vec3 axes(const Json& item, const char* key, Vec3 fallback, float lo, float hi) {
+    const auto it = item.find(key);
+    if (it == item.end())
+        return fallback;
+    const auto v = it->is_number() ? Vec3(it->get<float>()) : point(*it);
+    if (!glm::all(glm::greaterThanEqual(v, Vec3(lo))) || !glm::all(glm::lessThanEqual(v, Vec3(hi))))
+        throw std::invalid_argument(std::string("spring3D invalid mount components: ") + key);
+    return v;
+}
+
+void readMounts(SpringProfile& profile, const Rig& rig, const Json& source,
+                const std::vector<std::optional<size_t>>& drivers) {
+    const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), profile.model); };
+    std::map<size_t, size_t> indices;
+    constexpr float tau = 2 * std::numbers::pi_v<float>;
+    if (const auto it = source.find("mounts"); it != source.end()) {
+        if (!it->is_array() || it->size() > 256)
+            throw std::invalid_argument("spring3D expected up to 256 mounts");
+        for (const auto& item : *it) {
+            fields(item, {"node", "anchor", "center", "frame", "radius", "travel", "angle", "frequency",
+                          "rotationFrequency", "damping", "inertia", "angularInertia", "velocityHalfLife"});
+            auto& m = profile.mounts.emplace_back();
+            m.node = node(item.at("node"));
+            if (!indices.emplace(m.node, indices.size()).second)
+                throw std::invalid_argument("spring3D repeated mount");
+            if (item.contains("anchor"))
+                m.anchor = point(item.at("anchor"));
+            if (item.contains("center"))
+                m.center = point(item.at("center"));
+            if (item.contains("frame")) {
+                const auto r = glm::radians(point(item.at("frame")));
+                m.frame = glm::angleAxis(r.y, Vec3(0, 1, 0)) * glm::angleAxis(r.x, Vec3(1, 0, 0)) *
+                          glm::angleAxis(r.z, Vec3(0, 0, 1));
+            }
+            m.radius = number(item, "radius", .05f, .0001f, 100);
+            m.travel = axes(item, "travel", Vec3(0), 0, 100);
+            m.angle = glm::radians(axes(item, "angle", Vec3(0), 0, 90));
+            if (m.travel == Vec3(0) && m.angle == Vec3(0))
+                throw std::invalid_argument("spring3D mount needs positive travel or angle on at least one axis");
+            const auto frequency = axes(item, "frequency", Vec3(5), .1f, 60);
+            m.omega = tau * frequency;
+            m.spinOmega = tau * axes(item, "rotationFrequency", frequency, .1f, 60);
+            m.damping = number(item, "damping", .6f, 0, 4);
+            m.inertia = number(item, "inertia", .5f, 0, 1);
+            m.angularInertia = number(item, "angularInertia", m.inertia, 0, 1);
+            m.velocityHalfLife = number(item, "velocityHalfLife", .018f, 0, .5f);
+        }
+    }
+    if (const auto it = source.find("couplings"); it != source.end()) {
+        if (!it->is_array() || it->size() > indices.size() * 4)
+            throw std::invalid_argument("spring3D expected up to four couplings per mount on average");
+        std::set<std::pair<size_t, size_t>> seen;
+        for (const auto& pair : *it) {
+            fields(pair, {"a", "b", "frequency", "damping"});
+            const auto a = indices.find(node(pair.at("a"))), b = indices.find(node(pair.at("b")));
+            if (a == indices.end() || b == indices.end() || a == b ||
+                !seen.emplace(std::min(a->second, b->second), std::max(a->second, b->second)).second)
+                throw std::invalid_argument("spring3D coupling needs two distinct, unrepeated mounts");
+            profile.couplings.push_back({a->second, b->second, tau * number(pair, "frequency", 2, .1f, 60),
+                                         number(pair, "damping", .5f, 0, 4)});
+        }
+    }
+    if (indices.empty())
+        return;
+    std::vector<std::optional<size_t>> mounted(rig.nodes.size());
+    std::vector<bool> onChain(rig.nodes.size());
+    for (const auto i : rig.hierarchy.order) {
+        const auto parent = rig.nodes[i].parent;
+        if (parent >= 0)
+            mounted[i] = mounted[parent];
+        onChain[i] = drivers[i].has_value() || (parent >= 0 && onChain[parent]);
+        if (const auto m = indices.find(i); m != indices.end()) {
+            if (onChain[i] || mounted[i])
+                throw std::invalid_argument("spring3D mounts must precede chains and cannot be nested");
+            mounted[i] = m->second;
+        }
+        if (mounted[i])
+            profile.mounted.push_back({i, *mounted[i]});
+    }
+}
+void readReactions(SpringProfile& profile, const Rig& rig, const Json& items,
+                   const std::map<std::string, size_t>& indices,
+                   const std::vector<std::optional<size_t>>& drivers) {
+    if (!items.is_array() || items.size() > 32)
+        throw std::invalid_argument("spring3D expected up to 32 reactions");
+    constexpr float tau = 2 * std::numbers::pi_v<float>;
+    std::vector<std::optional<size_t>> owner(rig.nodes.size());
+    for (const auto& item : items) {
+        fields(item, {"node", "axis", "limit", "share", "impactShare", "lead", "frequency", "release", "colliders"});
+        const auto node = rig.resolve(item.at("node").get_ref<const std::string&>(), profile.model);
+        if (drivers[node] || owner[node])
+            throw std::invalid_argument("spring3D invalid reaction joint");
+        owner[node] = profile.reactions.size();
+        auto& response = profile.reactions.emplace_back();
+        response.node = node;
+        response.parent = rig.nodes[node].parent;
+        response.axis = point(item.at("axis"));
+        if (glm::length(response.axis) < 1.e-6f)
+            throw std::invalid_argument("spring3D reaction requires a nonzero parent-space axis");
+        response.axis = glm::normalize(response.axis);
+        response.limit = glm::radians(number(item, "limit", 8, .01f, 45));
+        response.share = number(item, "share", .5f, 0, 1);
+        response.impactShare = number(item, "impactShare", response.share, 0, 1);
+        response.lead = number(item, "lead", .04f, 0, .15f);
+        response.omega = tau * number(item, "frequency", 8, .1f, 60);
+        response.release = tau * number(item, "release", 4, .1f, 60);
+    }
+    for (auto i : rig.hierarchy.order) {
+        const int parent = rig.nodes[i].parent;
+        if (parent >= 0 && owner[parent]) {
+            if (owner[i])
+                throw std::invalid_argument("spring3D nested reactions");
+            owner[i] = owner[parent];
+        }
+        if (owner[i])
+            profile.reacting.push_back({i, *owner[i]});
+    }
+    for (const auto& binding : profile.mounted)
+        if (owner[binding.node])
+            throw std::invalid_argument("spring3D reactions may not overlap mounts");
+    std::set<size_t> assigned;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto& reaction = profile.reactions[i];
+        const auto& list = items[i].at("colliders");
+        if (!list.is_array() || list.empty() || list.size() > indices.size())
+            throw std::invalid_argument("spring3D expected reaction colliders");
+        for (const auto& key : list) {
+            if (key.is_object())
+                fields(key, {"name", "against"});
+            const auto found = indices.find((key.is_object() ? key.at("name") : key).get<std::string>());
+            if (found == indices.end() || !assigned.insert(found->second).second)
+                throw std::invalid_argument("spring3D missing or repeated reaction collider");
+            const auto index = found->second;
+            const auto& c = profile.capsules[index];
+            if (owner[c.first] != i || owner[c.last] != i || !c.inside || owner[*c.inside])
+                throw std::invalid_argument("spring3D reaction needs a descendant capsule and independent inside node");
+            if (key.is_object()) {
+                const auto& points = key.at("against");
+                if (!points.is_array() || points.empty() || points.size() > 128)
+                    throw std::invalid_argument("spring3D expected one to 128 reaction probes per collider");
+                reaction.pairs.push_back({index, profile.groups.size() + profile.probeSets.size()});
+                auto& probes = profile.probeSets.emplace_back();
+                for (const auto& probe : points) {
+                    fields(probe, {"node", "offset", "radius", "resistance"});
+                    const auto id = rig.resolve(probe.at("node").get_ref<const std::string&>(), profile.model);
+                    if (owner[id])
+                        throw std::invalid_argument("spring3D reaction probe cannot be on a reacting limb");
+                    probes.push_back({id, point(probe.at("offset")), number(probe, "radius", 0, 0, 100),
+                                     number(probe, "resistance", 1, 0, 1)});
+                }
+                continue;
+            }
+            const auto before = reaction.pairs.size();
+            for (size_t j = 0; j < profile.groups.size(); ++j) {
+                const auto& names = profile.groups[j].surfaces;
+                if (std::find(names.begin(), names.end(), index) == names.end())
+                    continue;
+                for (const auto& link : profile.links)
+                    if (link.group == j && owner[link.node])
+                        throw std::invalid_argument("spring3D reaction cannot drive its contact surface");
+                reaction.pairs.push_back({index, j});
+            }
+            if (before == reaction.pairs.size())
+                throw std::invalid_argument("spring3D reaction collider needs a fabric contact");
+        }
+    }
+}
+
+void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
+                 const std::map<std::string, size_t>& indices, const std::vector<std::optional<size_t>>& nearest) {
+    const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), profile.model); };
+    const auto limit = profile.links.size() * 4;
+    auto& samples = profile.samples;
+    auto& influences = samples.influences;
+    auto& skinContacts = samples.contacts;
+    if (!entries.is_array() || entries.size() > limit)
+        throw std::invalid_argument("spring3D expected up to four skinContacts per driven node on average");
+    for (const auto& item : entries) {
+        const float compliance = number(item, "compliance", .01f, 0, 1000);
+        bool driven = false;
+        const auto vertex = [&](const Json& table, float sign) {
+            if (!table.is_array() || table.empty() || table.size() > 4)
+                throw std::invalid_argument("spring3D expected one to four influences per surface sample");
+            float sum = 0;
+            for (const auto& entry : table) {
+                fields(entry, {"node", "offset", "weight"});
+                const auto id = node(entry.at("node"));
+                const auto weight = number(entry, "weight", 1, 0, 1);
+                sum += weight;
+                influences.push_back({id, weight > 0 ? nearest[id] : std::nullopt, point(entry.at("offset")), weight * sign});
+                driven |= weight > 0 && nearest[id].has_value();
+            }
+            if (std::abs(sum - 1) > 1.e-4f)
+                throw std::invalid_argument("spring3D contact weights must sum to one");
+            for (size_t i = influences.size() - table.size(); i < influences.size(); ++i)
+                influences[i].weight /= sum;
+        };
+        if (item.contains("samples")) {
+            fields(item, {"samples", "collide", "radius", "compliance", "patch"});
+            const auto patch = item.value("patch", false) ? skinContacts.size() + 1 : 0;
+            const auto radius = number(item, "radius", 0, 0, 100);
+            const auto& points = item.at("samples");
+            const auto& names = item.at("collide");
+            if (!points.is_array() || points.empty() || !names.is_array() || names.empty())
+                throw std::invalid_argument("spring3D expected contact samples and colliders");
+            uint64_t mask = 0;
+            for (const auto& key : names) {
+                const auto id = indices.find(key.get<std::string>());
+                if (id == indices.end() || (mask & (uint64_t(1) << id->second)))
+                    throw std::invalid_argument("spring3D missing or repeated skin collider " + key.dump());
+                mask |= uint64_t(1) << id->second;
+            }
+            samples.mask |= mask;
+            for (const auto& sample : points) {
+                if (skinContacts.size() >= limit)
+                    throw std::invalid_argument("spring3D too many surface samples");
+                const auto first = influences.size();
+                driven = false;
+                vertex(sample, 1);
+                if (!driven)
+                    throw std::invalid_argument("spring3D sample requires a simulated chain");
+                skinContacts.push_back({first, sample.size(), 0, compliance, mask, radius, false, patch});
+            }
+        } else {
+            fields(item, {"a", "b", "fraction", "compliance", "anchorA"});
+            const auto first = influences.size();
+            vertex(item.at("a"), -1);
+            const bool anchor = item.value("anchorA", false);
+            if (anchor)
+                driven = false;
+            vertex(item.at("b"), 1);
+            if (!driven)
+                throw std::invalid_argument("spring3D skin contact requires a simulated chain");
+            skinContacts.push_back({first, influences.size() - first, number(item, "fraction", .5f, 0, 1),
+                                    compliance, 0, 0, anchor});
+        }
+    }
+    if (samples.contacts.size() > limit)
+        throw std::invalid_argument("spring3D too many surface samples");
+    // Apply external pressure before restoring the spacing between
+    // layers. A final capsule projection must not drive an outer fold
+    // back through its lining. Keep each pressure patch contiguous.
+    std::stable_partition(skinContacts.begin(), skinContacts.end(),
+                          [](const auto& contact) { return contact.mask != 0; });
+}
 } // namespace
 
 SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json& source) : model(path) {
-    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations"});
+    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",
+                    "mounts", "couplings", "reactions", "skinContacts", "softBody"});
     if (source.at("schema") != "ifscape.spring/1")
         throw std::invalid_argument("spring3D expected schema ifscape.spring/1");
     substeps = count(source, "substeps", 2);
@@ -57,7 +286,8 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         if (!it->is_object() || it->size() > 64)
             throw std::invalid_argument("spring3D expected up to 64 named colliders");
         for (const auto& [name, item] : it->items()) {
-            fields(item, {"nodeA", "nodeB", "a", "b", "radius", "contactHalfLife"});
+            fields(item, {"nodeA", "nodeB", "a", "b", "radius", "contactHalfLife", "inside", "insideOffset", "friction",
+                          "wrap", "support", "continuous"});
             indices.emplace(name, capsules.size());
             auto& c = capsules.emplace_back();
             c.first = node(item.at("nodeA"));
@@ -66,6 +296,19 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             c.b = item.contains("b") ? point(item.at("b")) : (item.contains("nodeB") ? Vec3(0) : c.a);
             c.radius = number(item, "radius", 0, 0, 100);
             c.contactHalfLife = number(item, "contactHalfLife", 0, 0, .5f);
+            c.friction = number(item, "friction", 0, 0, 2);
+            if (item.contains("inside"))
+                c.inside = node(item.at("inside"));
+            c.wrap = number(item, "wrap", 0, 0, 10);
+            c.support = number(item, "support", 0, 0, 1);
+            c.continuous = item.value("continuous", false);
+            if (c.wrap > 0 && !c.inside)
+                throw std::invalid_argument("spring3D wrap requires an inside joint");
+            if (item.contains("insideOffset")) {
+                if (!c.inside)
+                    throw std::invalid_argument("spring3D insideOffset requires an inside joint");
+                c.insideOffset = point(item.at("insideOffset"));
+            }
             if (name.empty() || c.radius <= 0)
                 throw std::invalid_argument("spring3D expected a collider name and positive radius");
         }
@@ -74,12 +317,14 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
     constexpr size_t maxLinks = 2048;
     std::vector<Link> pending;
     std::vector<std::optional<size_t>> drivers(rig.nodes.size());
-    const auto& list = source.at("groups");
-    if (!list.is_array() || list.empty() || list.size() > 64)
-        throw std::invalid_argument("spring3D expected 1..64 groups");
+    const auto empty = Json::array();
+    const auto& list = source.contains("groups") ? source.at("groups") : empty;
+    if (!list.is_array() || list.size() > 64)
+        throw std::invalid_argument("spring3D expected up to 64 groups");
     for (const auto& item : list) {
         fields(item, {"name", "frequency", "damping", "inertia", "velocityHalfLife", "drag", "gravity", "windScale", "radius",
-                      "limit", "collide", "stitch", "closed", "chains", "taper", "rootRadius", "bend", "flutter"});
+                      "limit", "softLimit", "collide", "stitch", "closed", "chains", "taper", "rootRadius", "bend", "flutter",
+                      "mass", "fabric", "viscosity", "edgeContact", "prediction"});
         const auto name = item.value("name", std::string("spring3D"));
         const auto index = groups.size();
         auto& group = groups.emplace_back();
@@ -91,26 +336,79 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         group.gravity = number(item, "gravity", .15f, -4, 4);
         group.wind = number(item, "windScale", 1, 0, 10);
         group.flutter = number(item, "flutter", 0, 0, 3);
-        group.bend = number(item, "bend", 0, 0, 1);
+        group.mass = number(item, "mass", .001f, 1.e-6f, 100);
+        group.viscosity = number(item, "viscosity", 0, 0, 500);
+        group.edgeContact = item.value("edgeContact", false);
+        group.prediction = number(item, "prediction", 0, 0, .05f);
+        prediction = std::max(prediction, group.prediction);
         const auto radius = number(item, "radius", 0, 0, 100);
         const auto rootRadius = number(item, "rootRadius", radius, 0, 100);
         const auto angle = glm::radians(number(item, "limit", 30, 0, 175));
         group.limitCos = std::cos(angle);
         group.limitSin = std::sin(angle);
-        if (const auto it = item.find("collide"); it != item.end()) {
+        if (item.contains("softLimit")) {
+            const auto& stop = item.at("softLimit");
+            fields(stop, {"angle", "frequency", "damping"});
+            group.stopAngle = glm::radians(number(stop, "angle", 0, 0, 175));
+            if (!stop.contains("angle") || group.stopAngle >= angle)
+                throw std::invalid_argument("spring3D softLimit needs an angle below limit");
+            group.stopCos = std::cos(group.stopAngle);
+            group.stopOmega = 2.f * std::numbers::pi_v<float> * number(stop, "frequency", 12, .1f, 60);
+            group.stopDamping = number(stop, "damping", .7f, 0, 4);
+        }
+        std::set<size_t> used;
+        const auto attach = [&](const Json& paths, std::vector<size_t>& colliders) {
+            const auto it = paths.find("collide");
+            if (it == paths.end())
+                return;
             if (!it->is_array() || it->size() > capsules.size())
                 throw std::invalid_argument(name + ": expected an array of collider names");
             for (const auto& key : *it) {
                 const auto found = indices.find(key.get<std::string>());
-                auto& colliders = group.colliders;
-                if (found == indices.end() ||
-                    std::find(colliders.begin(), colliders.end(), found->second) != colliders.end())
+                if (found == indices.end() || !used.insert(found->second).second)
                     throw std::invalid_argument(name + ": missing or repeated spring3D collider " + key.dump());
                 colliders.push_back(found->second);
+                if (capsules[found->second].continuous) {
+                    group.sweepMask |= uint64_t(1) << found->second;
+                    sweepMask |= group.sweepMask;
+                }
             }
-        }
+        };
+        attach(item, group.colliders);
+        for (auto id : group.colliders)
+            if (capsules[id].support > 0)
+                group.supports.push_back(id);
 
-        const auto stitch = number(item, "stitch", 0, 0, 1);
+        const bool fabric = item.contains("fabric");
+        group.fabric = fabric;
+        if (fabric) {
+            if (item.contains("stitch"))
+                throw std::invalid_argument(name + ": choose fabric or stitch for a sewn panel");
+            const auto& cloth = item.at("fabric");
+            fields(cloth, {"stretch", "shear", "pressure", "collide", "radius", "lead", "material"});
+            if (cloth.contains("material") && !source.contains("softBody"))
+                throw std::invalid_argument("spring3D fabric.material requires softBody");
+            attach(cloth, group.surfaces);
+            group.lead = number(cloth, "lead", 0, 0, .1f);
+            if (cloth.contains("radius"))
+                group.surfaceRadius = number(cloth, "radius", 0, 0, 100);
+            if (!group.surfaces.empty()) {
+                const float margin = group.surfaceRadius.value_or(std::min(rootRadius, radius));
+                group.footprint = std::numeric_limits<float>::max();
+                for (auto id : group.surfaces) {
+                    const auto& c = capsules[id];
+                    const float r = margin + c.radius;
+                    group.footprint = std::min(group.footprint, c.wrap > 0 ? 4 * r * (r + c.wrap) : 0);
+                    group.surfaceMask |= uint64_t(1) << id;
+                }
+                surfaceMask |= group.surfaceMask;
+                lead = std::max(lead, group.lead);
+            }
+            group.pressure = number(cloth, "pressure", 0, 0, 100);
+        }
+        const auto stitch = fabric ? 1.f : number(item, "stitch", 0, 0, 1);
+        if (group.prediction > 0 && !group.sweepMask)
+            throw std::invalid_argument(name + ": prediction needs a continuous collider");
         const auto taper = number(item, "taper", 0, 0, 3);
         const bool closed = item.value("closed", false);
         const auto& chains = item.at("chains");
@@ -120,8 +418,22 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         size_t previous = 0;
         const size_t first = pending.size();
         auto sew = [&](size_t a, size_t b, size_t n) {
-            for (size_t i = 0; i < n; ++i)
-                stitches.push_back({a + i, b + i, stitch});
+            for (size_t i = 0; i < n; ++i) {
+                const float stretch = fabric ? group.mass * rowValue(item.at("fabric"), "stretch", i, n, .01f, 1000) : 0;
+                pending[a + i].right = b + i;
+                pending[b + i].left = a + i;
+                stitches.push_back({a + i, b + i, stitch, stretch});
+                if (!group.surfaces.empty())
+                    panels.push_back({a + i, b + i, i == 0});
+                if (fabric) {
+                    const float shear = group.mass * rowValue(item.at("fabric"), "shear", i, n, .25f, 1000);
+                    // The top row also needs both bias directions. Leaving
+                    // it unbraced allows the entire panel to shear at the pin.
+                    const auto above = i == 0 ? 0 : i - 1;
+                    stitches.push_back({a + above, b + i, 1, shear, i == 0});
+                    stitches.push_back({b + above, a + i, 1, shear, i == 0});
+                }
+            }
         };
         for (const auto& chain : chains) {
             if (chain.is_object())
@@ -138,6 +450,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
                 link.node = node(nodes[i]);
                 link.group = index;
                 link.response = std::pow(float(i + 1) / float(n), taper);
+                link.bend = rowValue(item, "bend", i, n, 0, 1);
                 link.radius = n == 1 ? radius : glm::mix(rootRadius, radius, float(i) / float(n - 1));
                 if (drivers[link.node])
                     throw std::invalid_argument(name + ": repeated spring3D driver " + nodes[i].dump());
@@ -162,6 +475,10 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         }
     }
 
+    readMounts(*this, rig, source, drivers);
+    if (pending.empty() && mounts.empty())
+        throw std::invalid_argument("spring3D expected at least one chain or mount");
+
     // Solve parent before child, even when a stitched row or an accessory
     // attached to another chain was declared before its parent group.
     std::vector<size_t> sorted(pending.size());
@@ -184,6 +501,16 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
     // another driver. Check the nearest driven ancestor in the same pass
     // order used by the solver, independent of profile declaration order.
     for (size_t i = 0; i < links.size(); ++i) {
+        auto& link = links[i];
+        link.root = i;
+        if (link.parent && links[*link.parent].group == link.group && links[*link.parent].child == link.node)
+            link.root = links[*link.parent].root;
+        if (!groups[link.group].supports.empty())
+            supported.push_back(i);
+        if (auto& left = links[i].left)
+            left = sorted[*left];
+        if (auto& right = links[i].right)
+            right = sorted[*right];
         if (const auto child = links[i].child) {
             const int parent = rig.nodes[*child].parent;
             if (parent < 0 || nearest[parent] != i)
@@ -195,6 +522,12 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         s.a = sorted[s.a];
         s.b = sorted[s.b];
     }
+    for (auto& panel : panels) {
+        panel.a = sorted[panel.a];
+        panel.b = sorted[panel.b];
+    }
+    if (const auto it = source.find("reactions"); it != source.end())
+        readReactions(*this, rig, *it, indices, nearest);
 
     // A sparse set of opposed layer pairs avoids an all-pairs proximity
     // test. Resolve driver identities after sorting, including numeric aliases.
@@ -203,13 +536,34 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             throw std::invalid_argument("spring3D expected up to four separations per driven node on average");
         std::set<std::pair<size_t, size_t>> seen;
         for (const auto& pair : *it) {
-            fields(pair, {"a", "b", "fraction"});
+            fields(pair, {"a", "b", "fraction", "slide", "compliance"});
             const auto a = drivers.at(node(pair.at("a")));
             const auto b = drivers.at(node(pair.at("b")));
             if (!a || !b || a == b || !seen.emplace(std::min(*a, *b), std::max(*a, *b)).second)
                 throw std::invalid_argument("spring3D separations require distinct, unrepeated driver pairs");
-            separations.push_back({sorted[*a], sorted[*b], number(pair, "fraction", .5f, 0, 1)});
+            const auto& inner = links[sorted[*a]];
+            const auto slide = pair.value("slide", false);
+            if (slide) {
+                if (!inner.left && !inner.right)
+                    throw std::invalid_argument("spring3D slide requires a sewn surface at a");
+                layerNormals.push_back(sorted[*a]);
+            }
+            const float ma = groups[inner.group].mass, mb = groups[links[sorted[*b]].group].mass;
+            const float softness = number(pair, "compliance", 0, 0, 1000) * ma * mb / (ma + mb);
+            separations.push_back({sorted[*a], sorted[*b], number(pair, "fraction", .5f, 0, 1),
+                                   mb / (ma + mb), softness, slide});
         }
+        std::sort(layerNormals.begin(), layerNormals.end());
+        layerNormals.erase(std::unique(layerNormals.begin(), layerNormals.end()), layerNormals.end());
+    }
+    if (source.contains("skinContacts"))
+        readSamples(*this, rig, source.at("skinContacts"), indices, nearest);
+    if (source.contains("softBody")) {
+#ifdef _WIN32
+        soft = springs::compileFabric(*this, rig, source, indices, nearest);
+#else
+        throw std::invalid_argument("spring3D softBody requires Windows");
+#endif
     }
 }
 } // namespace animation
@@ -217,7 +571,9 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
 Spring3D::Spring3D(const Context& c, const std::string& model, const Json& profile)
     : profile_(std::make_shared<animation::SpringProfile>(AnimationPlayer3D::source(c, model), model, profile)) {}
 
-size_t Spring3D::size() const { return profile_->links.size(); }
+size_t Spring3D::size() const {
+    return profile_->links.size() + profile_->mounts.size() + profile_->reactions.size();
+}
 
 SpringReport3D Spring3D::step(Context& c, const std::string& id, const SpringTick3D& tick) const {
     auto& mesh = c.world.get(id).mesh;

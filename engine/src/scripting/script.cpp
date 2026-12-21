@@ -1367,6 +1367,17 @@ struct Script::Impl {
             animations.syncLayers(c, str(1), integer(2), resource(3, "assets/", {".json"}), json(4));
             return 0;
         }
+        if (op == "inertia3D") {
+            check(!drawing, "pose writes are unavailable in draw");
+            if (lua_isboolean(L, 2) && !lua_toboolean(L, 2)) {
+                auto& mesh = c.world.get(str(1)).mesh;
+                if (mesh)
+                    mesh->inertia.reset();
+            } else {
+                script3d::inertia(c, str(1), json(2));
+            }
+            return 0;
+        }
         if (op == "spring3D") {
             if (lua_isboolean(L, 2) && !lua_toboolean(L, 2)) {
                 auto& mesh = c.world.get(str(1)).mesh;
@@ -1554,7 +1565,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "footContact3D","morph3D",    "animation3D",
-                  "syncLayers3D",  "spring3D",
+                  "syncLayers3D",  "inertia3D", "spring3D",
                   "nodes3D", "nodeVisible3D", "cloth3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",

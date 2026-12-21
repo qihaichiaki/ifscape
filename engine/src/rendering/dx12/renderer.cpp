@@ -95,6 +95,10 @@ class Renderer final : public FrameRenderer {
     }
 #endif
     bool supportsSubframes() const override { return true; }
+    void retainPrevious(const Context& c) override {
+        if (drewStage_)
+            stage_->scene.retainPrevious(c);
+    }
     void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous,
               float fraction) override {
         if (w < 1 || h < 1)

@@ -43,6 +43,50 @@ void layerTests() {
     const auto close=[](Vec3 a,Vec3 b){return glm::length(a-b)<.00002f;};
     check(close(at(0),{2,2,0}) && close(at(2),{1,0,0}) && close(at(4),{3,2,0}),
           "layer inherits parent rotation, preserves unkeyed translation, legs and excluded branch");
+    {
+        auto actor = mesh;
+        auto& aim = actor.layers[0];
+        aim.modelSpaceRotation = true;
+        Inertia3D tick;
+        tick.root = "spine";
+        tick.modelSpaceRotation = true;
+        tick.exclude = {"scarf"};
+        advanceInertia(rig, actor, tick);
+        auto other = actor;
+        aim.weight = 0;
+        tick.halfLife = .045f;
+        advanceInertia(rig, actor, tick);
+        const auto response = rig.evaluate(actor);
+        const Vec3 tip(response.matrices[0][3]);
+        check(tip.x > .02f && tip.x < .3f && tip.z > .94f && close(response.matrices[2][3], {1,0,0}) &&
+                  close(rig.evaluate(actor, true).matrices[0][3], {1,2,0}),
+              "inertia3D filters layer changes before skinning without delaying leg or translation channels");
+        check(close(rig.evaluate(other).matrices[0][3], {0,2,2}) &&
+                  response.palettes[0][0] == response.matrices[0] && rig.evaluate(actor).matrices == response.matrices,
+              "inertia3D immutable snapshots are stable under repeated draws");
+        const auto first = actor.inertia;
+        tick.seconds = 0;
+        advanceInertia(rig, actor, tick);
+        check(actor.inertia == first, "inertia3D preserves paused history");
+        tick.seconds = 1.f / 60;
+        auto interrupted = actor;
+        tick.weight = 0;
+        advanceInertia(rig, interrupted, tick);
+        tick.weight = 1;
+        advanceInertia(rig, interrupted, tick);
+        check(close(rig.evaluate(interrupted).matrices[0][3], {1,2,0}),
+              "re-entering inertia3D after a held unfiltered input does not kick the joint");
+        tick.exclude = {"foot"};
+        rejects([&] { advanceInertia(rig, actor, tick); }, "inertia3D rejects exclusions outside root");
+        tick.exclude.clear();
+        for (int step = 0; step < 40; ++step)
+            advanceInertia(rig, actor, tick);
+        check(close(rig.evaluate(actor).matrices[0][3], {1,2,0}), "inertia3D tracks a held goal without feedback");
+        aim.weight = 1;
+        tick.reset = true;
+        advanceInertia(rig, actor, tick);
+        check(close(rig.evaluate(actor).matrices[0][3], {0,2,2}), "inertia3D reset takes the authored pose");
+    }
     rig.ambiguous[1] = {2};
     rejects([&] { rig.evaluate(mesh); }, "a duplicate layer root needs an explicit node index");
     layer.root = "#1";

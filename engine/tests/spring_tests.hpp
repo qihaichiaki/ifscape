@@ -1,6 +1,6 @@
 // Two short strands with reversed node indices and a separately authored
 // terminal ornament. No external skeleton, renderer or simulation time.
-void springTests() {
+animation::Rig ribbonRig() {
     using namespace animation;
     Rig rig;
     rig.nodes.resize(7);
@@ -14,7 +14,12 @@ void springTests() {
         rig.nodes[i].translation = Vec3(0, -.18f, 0);
     rig.hierarchy.build(rig.nodes);
     rig.skins.push_back({{0, 1}, {Mat4(1), Mat4(1)}});
+    return rig;
+}
 
+void springTests() {
+    using namespace animation;
+    auto rig = ribbonRig();
     Mesh mesh;
     mesh.model = "assets/ribbon.glb";
     const auto source = Json::parse(R"({
@@ -226,6 +231,126 @@ void springTests() {
         invalid["separations"].push_back(Json::parse(pair));
         rejects([&] { compile(invalid); }, "spring3D rejects invalid or duplicate layer pair");
     }
+
+    auto mounts = Json::parse(R"({
+        "schema":"ifscape.spring/1","substeps":3,
+        "mounts":[{"node":"l","center":[0,0,0.06],"frequency":[4,5,6],"angle":[0,10,0],
+                   "travel":[0.015,0,0],"velocityHalfLife":0.01},
+                  {"node":"r","frame":[0,90,0],"travel":[0,0,0.02],"inertia":0}],
+        "couplings":[{"a":"l","b":"r","frequency":4}]
+    })");
+    tick = {};
+    const auto compliant = compile(mounts);
+    advanceSprings(rig, mesh, identity, compliant, tick);
+    report = advanceSprings(rig, mesh, shifted, compliant, tick);
+    const auto massPose = rig.evaluate(mesh);
+    check(report.joints == 0 && report.mounts == 2 && !report.reset && report.rmsSpeed > 0 &&
+              report.maxAngle > .1f && report.maxAngle <= 10.001f && report.maxShift <= .02001f,
+          "spring3D mounts respond to base acceleration with independent travel and torque");
+    check(massPose.matrices[2][3].x < -.041f && massPose.matrices[5][3].x < .04f &&
+              glm::length(Vec3(massPose.matrices[0][3] - massPose.matrices[2][3]) - Vec3(0, -.36f, 0)) < 1.e-5f &&
+              massPose.palettes[0][0] == massPose.matrices[0],
+          "spring3D differential coupling and mounted descendants use the same corrected skin");
+    const auto snapshot = mesh.springs;
+    tick.seconds = 0;
+    advanceSprings(rig, mesh, identity, compliant, tick);
+    check(mesh.springs == snapshot, "spring3D paused mount preserves history");
+    tick = {};
+    for (int step = 0; step < 100; ++step)
+        report = advanceSprings(rig, mesh, shifted, compliant, tick);
+    check(report.maxShift < .00001f && report.maxAngle < .001f && report.rmsSpeed < .0001f,
+          "spring3D mounts recover without accumulating static bias");
+    tick.seconds = 1.e-34f;
+    advanceSprings(rig, mesh, identity, compliant, tick);
+    check(std::isfinite(mesh.springs->report.rmsSpeed), "spring3D tiny compliant step stays finite");
+    tick = {};
+    report = advanceSprings(rig, mesh, moved, compliant, tick);
+    check(report.reset && report.maxAngle == 0 && report.maxShift == 0, "spring3D teleport resets mounts");
+
+    auto mixed = mounts;
+    mixed["groups"] = Json::parse(R"([{"chains":[["l-mid","l-tip"]],"gravity":0}])");
+    mixed["colliders"]["mounted"] = {{"nodeA", "r-tip"}, {"radius", .01}};
+    const auto carried = compile(mixed);
+    advanceSprings(rig, mesh, identity, carried, tick);
+    advanceSprings(rig, mesh, shifted, carried, tick);
+    const auto carriedPose = rig.evaluate(mesh);
+    check(glm::distance(mesh.springs->colliders[0].a, Vec3(carriedPose.matrices[3][3])) < 1.e-6f &&
+              glm::distance(mesh.springs->joints[0].pivot, Vec3(carriedPose.matrices[1][3])) < 1.e-6f &&
+              mesh.springs->colliders[0].a.x < .04f, "spring3D cloth roots and capsules track mounts on this tick");
+    for (const auto patch : {R"({"node":"l-mid"})", R"({"node":"l"})", R"({"node":"body","travel":-1})",
+                              R"({"node":"body","frequency":[1,0,1]})", R"({"node":"body","angle":91})"}) {
+        auto invalid = mixed;
+        invalid["mounts"].push_back(Json::parse(patch));
+        rejects([&] { compile(invalid); }, "spring3D rejects invalid mounts");
+    }
+    auto duplicatePair = mixed;
+    duplicatePair["couplings"].push_back(Json::parse(R"({"a":"r","b":"#2"})"));
+    rejects([&] { compile(duplicatePair); }, "spring3D rejects duplicate couplings by resolved indices");
+
+    const auto cloth = Json::parse(R"({
+        "schema":"ifscape.spring/1","groups":[{"chains":[["r","r-mid","r-tip"],["l","l-mid","l-tip"]],
+        "gravity":0,"drag":0,"frequency":2,"viscosity":15,
+        "fabric":{"stretch":0.02,"shear":0.1,"pressure":1.1}}]
+    })");
+    const auto sewn = compile(cloth);
+    check(sewn->stitches.size() == 6 && sewn->stitches[1].anchored && sewn->stitches[2].anchored &&
+              !sewn->stitches[4].anchored && !sewn->stitches[5].anchored,
+          "spring3D both bias directions per quad including the fixed top edge");
+    tick.wind = Vec3(4, 0, 0);
+    report = advanceSprings(rig, mesh, identity, sewn, tick);
+    check(report.maxOffset < 1.e-6f, "spring3D tangential air produces no pressure");
+    tick.wind = Vec3(0, 0, 4);
+    for (int step = 0; step < 90; ++step)
+        report = advanceSprings(rig, mesh, identity, sewn, tick);
+    const auto sheet = rig.evaluate(mesh);
+    check(sheet.matrices[0][3].z > .03f && report.maxOffset < .20f && report.rmsSpeed < .01f &&
+              std::abs(glm::distance(sheet.matrices[0][3], sheet.matrices[3][3]) - .08f) < .001f,
+          "spring3D normal pressure lifts a sewn panel and settles");
+
+    // A narrow sphere fits between both columns and both rows. Even the
+    // midpoints of the vertical edges have a full radius of clearance.
+    auto panel = cloth;
+    panel["colliders"]["pin"] = {{"nodeA", "body"}, {"a", {0, -.27, -.004}}, {"radius", .017},
+                                     {"contactHalfLife", .006}};
+    auto& panelGroup = panel["groups"][0];
+    panelGroup["edgeContact"] = true;
+    panelGroup["collide"] = {"pin"};
+    tick = {};
+    advanceSprings(rig, mesh, identity, compile(panel), tick);
+    check(mesh.springs->report.maxOffset < 1.e-6f, "spring3D edge samples miss an interior contact");
+    panelGroup["fabric"]["collide"] = {"pin"};
+    rejects([&] { compile(panel); }, "spring3D no double projection of one obstacle on a panel");
+    panelGroup.erase("collide");
+    panelGroup["bend"] = {.02, .01};
+    panelGroup["fabric"]["stretch"] = {.005, .03};
+    const auto woven = compile(panel);
+    report = advanceSprings(rig, mesh, identity, woven, tick);
+    const auto wrapped = rig.evaluate(mesh);
+    check(woven->panels.size() == 2 && report.surfaceContacts > 0 && report.contacts == 0 &&
+              wrapped.matrices[1][3].z + wrapped.matrices[0][3].z > .004f &&
+              wrapped.matrices[4][3].z + wrapped.matrices[3][3].z > .004f,
+          "spring3D interior contact drives corners on both sides of a panel");
+    for (const auto patch : {R"({"stretch":[1]})", R"({"shear":[0]})", R"({"stretch":-1})",
+                              R"({"collide":["unknown"]})"}) {
+        auto invalid = panel;
+        invalid["groups"][0]["fabric"].update(Json::parse(patch));
+        rejects([&] { compile(invalid); }, "spring3D invalid fabric compliance, row count or contact");
+    }
+
+    auto edge = Json::parse(R"({
+        "schema":"ifscape.spring/1",
+        "colliders":{"bar":{"nodeA":"body","a":[-0.045,-0.27,0],"radius":0.018,"friction":0.2}},
+        "groups":[{"chains":[["l","l-mid","l-tip"]],"gravity":0,"collide":["bar"],"edgeContact":true}]
+    })");
+    tick = {};
+    advanceSprings(rig, mesh, identity, compile(edge), tick);
+    const auto segment = rig.evaluate(mesh);
+    check(segment.matrices[0][3].x > -.03f && segment.matrices[1][3].x > -.03f,
+          "spring3D mid-segment contact moves both ends past a narrow obstacle");
+    edge["colliders"]["bar"]["inside"] = "l";
+    edge["colliders"]["bar"]["insideOffset"] = {-.1, -.27, 0};
+    advanceSprings(rig, mesh, identity, compile(edge), tick);
+    check(rig.evaluate(mesh).matrices[0][3].x < -.05f, "spring3D directed contact restores the intended side");
 
     moved[0][0] = 2;
     rejects([&] { advanceSprings(rig, mesh, moved, profile, tick); }, "nonuniform spring3D actors rejected");

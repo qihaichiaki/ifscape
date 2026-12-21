@@ -104,6 +104,23 @@ s.phase=f.phase
 - 移动期间 `distance=0` 停止步态及脚步事件。纯待机的 `stride=0`，沿用时间时钟保留呼吸，此时仅接受零行程。`seconds=0` 或冻结时保持相位。省略 `distance` 始终使用时间时钟。C++ 对应 `AnimationTick3D::distance`。
 - 走跑混合后，脚掌的路径随关节旋转改变。可在较慢的移动片段上填写 `midStride`，指定与下一段等权混合时的周期行程。两端仍使用各自原值，其间做二次插值。为保持行程为正，`midStride` 至少为两段行程均值的一半。下面的分析器可以代为测量。
 
+### 快速换向时延续上身角速度
+
+若脚步需要立刻跟随新输入，上身仍在转动，可在所有叠层之后、落脚 IK 和 [spring3D](spring3d.md) 之前，每个固定步调用一次。
+
+```lua
+c.inertia3D("actor", {
+    root="Spine", exclude={"AimSocket"}, modelSpaceRotation=true,
+    seconds=dt, reset=teleported, halfLife=.06, weight=turnWeight
+})
+```
+
+`root` 选取子树，省略时选择全身。`exclude` 最多排除 32 棵子树，两个参数均使用实际模型的节点。`modelSpaceRotation=true` 需要指定根，仅根旋转转到模型空间滤波，用于隔离骨盆猛转的影响。子骨在局部空间滤波，保留位置、缩放、根运动和未选部位的原始采样。
+
+`seconds` 默认 1/60，范围 0 到 0.1 秒，0 时保持状态。`halfLife` 为 0 到 1 秒。`weight` 默认为 1，范围 0 到 1。平时把权重或半衰期置零，继续采集动画角速度。转向开始时提高权重，再平滑减到零。首次调用、传送时显式 `reset=true`、更换模型或改变根及其求解空间时直接对齐目标。`c.inertia3D("actor", false)` 删除历史和修正，停止调用会保留修正。限无实例的独立 glTF 实体。
+
+C++ 入口为 [Inertia3D::step](../engine/include/ifscape/inertia3d.hpp)。四元数角速度和临界阻尼直接复用 [Motion-Matching](https://github.com/orangeduck/Motion-Matching) 的 MIT 实现，算法背景见 [Spring-It-On](https://www.theorangeduck.com/page/spring-roll-call)。这里只使用姿态滤波，无需动作检索数据库。
+
 ## 从脚部轨迹自动建档
 
 已有原地步行动作或已用下文的 `asset root-motion` 分离根轨迹时，选左右脚各一个接近足底的节点，通常是前脚掌关节。给每种速度选同向、包含左右各一步的完整循环。以下命令适用于下文生成的 `actor.glb`。省略 `--out` 可先检查结果。工具只写新文件。

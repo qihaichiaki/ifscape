@@ -136,17 +136,161 @@ class PmxScene(BinaryScene):
             setattr(self, key, np.concatenate([rows, rows[ids.ravel()]]))
         return np.arange(start, start + ids.size).reshape(ids.shape)
 
-    def collider(self, index):
+    def smooth_skin(self, vertices, bones, sigma):
+        """Blend selected bone weights across a fitted patch in bind space.
+
+        Supply all material layers that should move together, including UV
+        seams. Choose a small set of drivers and their parent influences.
+        Bones outside that set retain their weights. Call before add_mesh.
+        """
+        ids, group = np.asarray(vertices), np.asarray(bones)
+        if (ids.dtype.kind not in "iu" or not ids.size or ids.min() < 0
+                or ids.max() >= len(self.positions)):
+            raise ValueError("Expected existing PMX vertex indices")
+        if (group.dtype.kind not in "iu" or group.ndim != 1 or len(group) < 2
+                or group.min() < 0 or group.max() >= len(self.bind)
+                or len(np.unique(group)) != len(group)):
+            raise ValueError("Expected distinct PMX skin joints")
+        if not isinstance(sigma, Real) or not np.isfinite(sigma) or sigma <= 0:
+            raise ValueError("Expected a positive skin smoothing distance")
+        ids = np.unique(ids)
+        j, w = self.joints[ids], self.weights[ids]
+        weights = ((j[:, :, None] == group) * w[:, :, None]).sum(axis=1, dtype=np.float64)
+        total = weights.sum(axis=1)
+        locked = (w > 0) & ~np.isin(j, group)
+        free = 4 - locked.sum(axis=1)
+        active = (total > 0) & (free >= 2)
+        if not active.any():
+            return
+
+        # A densely tessellated trim or a split UV seam should not outweigh
+        # the garment beneath it. Average each small occupied cell once.
+        p = self.positions[ids] / sigma
+        sites, cell, counts = np.unique(np.rint(p * 4), axis=0, return_inverse=True, return_counts=True)
+        sites *= .25
+        field = np.zeros((len(sites), len(group)))
+        np.add.at(field, cell.ravel(), weights)
+        field /= counts[:, None]
+
+        # Group queries spatially. Truncate smoothly at three sigma and
+        # bound temporary memory independently of the number of queries.
+        filtered = np.zeros_like(weights)
+        boxes, box = np.unique(np.floor(p / 3), axis=0, return_inverse=True)
+        for index, origin in enumerate(boxes):
+            rows = np.flatnonzero(active & (box.ravel() == index))
+            if not rows.size:
+                continue
+            nearby = (np.abs(sites - (origin * 3 + 1.5)) <= 4.5).all(axis=1)
+            points, values = sites[nearby], field[nearby]
+            for start in range(0, len(rows), 192):
+                batch = rows[start:start + 192]
+                delta = p[batch, None] - points
+                kernel = np.exp(-.5 * np.einsum("ijk,ijk->ij", delta, delta))
+                kernel = np.maximum(0, kernel - np.exp(-4.5))
+                filtered[batch] = np.einsum("ij,jk->ik", kernel, values)
+
+        # Keep up to four influences, spending exactly the original share
+        # of the selected group. Copy on write to protect the PMX source.
+        order = np.argsort(-filtered, axis=1, kind="stable")
+        blend = np.take_along_axis(filtered, order, axis=1)
+        blend *= np.arange(len(group)) < free[:, None]
+        blend[active] *= (total[active] / blend[active].sum(axis=1))[:, None]
+        weights = np.hstack([np.where(locked, w, 0), blend])
+        joints = np.hstack([j, group[order]])
+        keep = np.argsort(-weights, axis=1, kind="stable")[:, :4]
+        self.joints, self.weights = self.joints.copy(), self.weights.copy()
+        self.joints[ids[active]] = np.take_along_axis(joints, keep, axis=1)[active]
+        self.weights[ids[active]] = np.take_along_axis(weights, keep, axis=1)[active]
+
+    def skin_point(self, vertex):
+        """Bind one spring3D skin contact point with the GLB's linear skinning.
+
+        Use the vertex after fitting the garment. PMX bind nodes here are
+        translations only, including after the handedness and unit conversion.
+        """
+        if not isinstance(vertex, (int, np.integer)) or not 0 <= vertex < len(self.positions):
+            raise ValueError("Expected a PMX vertex index")
+        weights = self.weights[vertex].astype(np.float64)
+        if not np.isfinite(weights).all() or weights.min() < 0 or weights.sum() <= 0:
+            raise ValueError("Invalid PMX contact weights")
+        result = []
+        for joint, w in zip(self.joints[vertex], weights / weights.sum(), strict=True):
+            if w == 0:
+                continue
+            if not 0 <= joint < len(self.bind):
+                raise ValueError("Invalid PMX contact joint")
+            delta = self.positions[vertex] - self.bind[joint]
+            if not np.isfinite(delta).all():
+                raise ValueError("Invalid PMX contact point")
+            result.append({"node": f"#{joint}", "weight": float(w), "offset": delta.tolist()})
+        return result
+
+    def skin_samples(self, vertices, spacing):
+        """Make virtual collision points on a skinned surface, in metres.
+
+        Supply candidate vertex indices in priority order, e.g. outer folds
+        first. A grid keeps the spacing test local even on a dense garment.
+        Render vertex splits at UV or normal seams produce only one sample.
+        """
+        if not np.isfinite(spacing) or spacing <= 0:
+            raise ValueError("Expected a positive surface sample spacing")
+        cells, samples = {}, []
+        for i in vertices:
+            if not isinstance(i, (int, np.integer)) or not 0 <= i < len(self.positions):
+                raise ValueError("Invalid surface sample vertex")
+            p = self.positions[i]
+            if not np.isfinite(p).all():
+                raise ValueError("Invalid surface sample position")
+            x, y, z = np.floor(p / spacing).astype(np.int64)
+            if any((p - q) @ (p - q) < spacing**2
+                   for a in range(x-1, x+2) for b in range(y-1, y+2) for c in range(z-1, z+2)
+                   for q in cells.get((a, b, c), ())):
+                continue
+            cells.setdefault((x, y, z), []).append(p)
+            samples.append(self.skin_point(i))
+        return samples
+
+    def mount_frame(self, joint, body, *, node=None):
+        """Recover a spring3D mount frame from one author-selected PMX 6-DoF joint.
+
+        A rig can route several bodies through one inherited driver. The caller
+        chooses the receiver and response. Keep the pivot, lever arm and joint
+        orientation, leaving free, locked or preloaded axes to the author.
+        """
+        if not 0 <= joint < len(self.model.joints) or not 0 <= body < len(self.model.rigid_bodies):
+            raise ValueError("Expected PMX joint and rigid body indices")
+        j = self.model.joints[joint]
+        b = self.model.rigid_bodies[body]
+        if j.kind != 0 or body not in (j.a, j.b):
+            raise ValueError("Expected a connected PMX spring 6-DoF body")
+        if node is None:
+            node = b.bone
+        if not 0 <= node < len(self.model.skeleton):
+            raise ValueError("Invalid PMX mount receiver")
+        anchor = (np.asarray(j.position) - self.model.skeleton[node].position) * self.axis
+        center = (np.asarray(b.position) - j.position) * self.axis
+        # Reflection of Z negates the X and Y rotations. Both systems compose YXZ.
+        frame = np.degrees(j.rotation) * [-1, -1, 1]
+        if not np.isfinite([anchor, center, frame]).all():
+            raise ValueError("Invalid PMX mount frame")
+        return {"node": f"#{node}", "anchor": anchor.tolist(), "center": center.tolist(), "frame": frame.tolist()}
+
+    def collider(self, index, *, node=None):
         """Approximate a PMX sphere or capsule in bind-joint space for spring3D.
 
         This uses YXZ Euler composition for PMX rigid bodies. Check the axis
         against the intended attachment when working with a different exporter.
+        Set node to move the shape to a receiver without changing its bind pose.
         """
         if not 0 <= index < len(self.model.rigid_bodies):
             raise ValueError(f"Invalid PMX rigid body index {index}")
         body = self.model.rigid_bodies[index]
         if body.shape not in (0, 2) or not 0 <= body.bone < len(self.bind):
             raise ValueError(f"Expected a joint-bound PMX sphere or capsule: {index}")
+        node = body.bone if node is None else node
+        if not isinstance(node, (int, np.integer)) or not 0 <= node < len(self.bind):
+            raise ValueError(f"Unknown PMX collider receiver: {node}")
+        offset = self.bind[body.bone] - self.bind[node]
         center = np.asarray(body.position) - self.model.skeleton[body.bone].position
         sx, sy, sz = np.sin(body.rotation)
         cx, cy, cz = np.cos(body.rotation)
@@ -155,8 +299,8 @@ class PmxScene(BinaryScene):
         radius = float(body.size[0] * self.axis[0])
         if not (np.isfinite([center, arm]).all() and 0 < radius < np.inf):
             raise ValueError(f"Invalid PMX rigid body dimensions: {index}")
-        return {"nodeA": f"#{body.bone}", "a": ((center - arm) * self.axis).tolist(),
-                "b": ((center + arm) * self.axis).tolist(), "radius": radius}
+        return {"nodeA": f"#{node}", "a": (offset + (center - arm) * self.axis).tolist(),
+                "b": (offset + (center + arm) * self.axis).tolist(), "radius": radius}
 
     def _material(self, name, fields):
         # Reuse images shared by multiple PMX surface slots.

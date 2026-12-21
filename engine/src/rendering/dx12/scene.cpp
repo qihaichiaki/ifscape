@@ -182,7 +182,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
     const auto& src = model(file);
     src.select(mesh.nodes, mask_, file);
     const bool animated = !mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
-                          !mesh.constraints.empty() || !mesh.morphs.empty() || mesh.springs;
+                          !mesh.constraints.empty() || !mesh.morphs.empty() || mesh.springs || mesh.inertia;
     const auto* stream = mesh.instances.empty() ? nullptr : &instances(mesh.instances);
     if (stream && (animated || !mesh.occluders.empty()))
         throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");

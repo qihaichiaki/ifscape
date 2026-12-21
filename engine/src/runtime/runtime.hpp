@@ -153,6 +153,7 @@ private:
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);
     void submit(bool diagnostics=true);
+    void retainPrevious();
     void drawGameOnly(bool continuous = false, bool finish = true, float fraction = -1);
     void gameplay(const char* hook);
     void animate();

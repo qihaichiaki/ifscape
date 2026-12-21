@@ -1,4 +1,5 @@
 #include "graph_state.hpp"
+#include "inertia3d.hpp"
 #include "layer.hpp"
 #include "spring.hpp"
 #include <algorithm>
@@ -171,34 +172,16 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
     evaluate(mesh, lod, pose, work, PoseOutput::Skin);
     return pose;
 }
-void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
-    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
-    const bool secondary = mesh.springs && !lod && output != PoseOutput::SpringSource;
-    work.cursors.clear();
-    if (output == PoseOutput::Sockets && !constrained && !secondary && mesh.layers.empty() && mesh.morphs.empty() &&
-        morphDefaults.empty() && !(mesh.graph && mesh.graph->transition) && hierarchy.order.size() == nodes.size() &&
-        prepareCursors(*this, mesh, work)) {
-        // Locate key intervals once. resolveJoint samples each ancestor once,
-        // even if several held items and body probes ask for this same pose.
-        work.base.nodes.resize(nodes.size());
-        work.base.morphs.clear();
-        work.resolved.assign(nodes.size(), 0);
-        pose.matrices.resize(nodes.size());
-        pose.morphs.clear();
-        pose.palettes.clear();
-        return;
-    }
+void Rig::layerPose(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, const Hierarchy& tree) const {
     work.cursors.clear();
     basePose(work, mesh, lod);
     auto& local = work.base.nodes;
     pose.morphs.swap(work.base.morphs);
-    Hierarchy fallback;
-    if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
-    const auto& tree=fallback.order.empty()?hierarchy:fallback;
     if (mesh.layers.size()>AnimationLayer3D::limit) throw std::invalid_argument(mesh.model+": too many animation layers");
     for (const auto& layer:mesh.layers) {
         // The resolved flags are only live after this pose is composed.
-        const layers::Mask mask(*this, tree, layer, mesh.model, work.resolved);
+        layer.validate();
+        const layers::Mask mask(*this, tree, layer.root, layer.exclude, mesh.model, work.resolved);
         if (layer.weight==0) {
             for (const auto* name : {&layer.animation, &layer.reference})
                 if (!name->empty() && !clips().contains(*name))
@@ -225,6 +208,30 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
             }
         }
     }
+}
+void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
+    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
+    const bool secondary = mesh.springs && !lod && output != PoseOutput::SpringSource;
+    work.cursors.clear();
+    if (output == PoseOutput::Sockets && !constrained && !secondary && !mesh.inertia && mesh.layers.empty() &&
+        mesh.morphs.empty() && morphDefaults.empty() && !(mesh.graph && mesh.graph->transition) &&
+        hierarchy.order.size() == nodes.size() && prepareCursors(*this, mesh, work)) {
+        // Locate key intervals once. resolveJoint samples each ancestor once,
+        // even if several held items and body probes ask for this same pose.
+        work.base.nodes.resize(nodes.size());
+        work.base.morphs.clear();
+        work.resolved.assign(nodes.size(), 0);
+        pose.matrices.resize(nodes.size());
+        pose.morphs.clear();
+        pose.palettes.clear();
+        return;
+    }
+    Hierarchy fallback;
+    if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
+    const auto& tree=fallback.order.empty()?hierarchy:fallback;
+    layerPose(mesh, lod, pose, work, tree);
+    if (mesh.inertia && !lod)
+        applyInertia(mesh, work.base);
     if (!mesh.morphs.empty()) {
         auto& seen = work.resolved;
         seen.assign(pose.morphs.size(), 0);

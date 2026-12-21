@@ -27,6 +27,7 @@ Json reaction(const Context&, const std::string& actor, const Json& chain, const
 Json cameraBoom(const Context&, Vec3 pivot, Vec3 desired, const Json& options);
 Json frame(const Frame3D& pose, float bank = 0);
 void animate(Entity& e, const std::string& clip, const Json& options);
+void inertia(Context& c, const std::string& id, const Json& options);
 Particle particle(const Json& options);
 
 class Animations {

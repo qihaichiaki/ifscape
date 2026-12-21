@@ -71,6 +71,12 @@ struct Scene {
     void preload(const std::string&);
     void prepare(const World&);
     std::vector<GpuAddress> trim(const Assets::Names&);
+    void retainPrevious(const Context& c) {
+        display.retainPrevious(c, [this](const std::string& path) {
+            const auto it = models_.find(path);
+            return it == models_.end() ? nullptr : it->second.get();
+        });
+    }
     void gather(const Context&, Viewport, bool adaptive = true, float fraction = -1);
     Json stats() const;
     Json inventory() const {

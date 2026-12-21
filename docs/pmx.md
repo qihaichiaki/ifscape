@@ -13,7 +13,11 @@
 .\Ifscape.Cli.exe asset pmx "..\MyGame\art\bell.pmx" --details --json
 ```
 
-默认返回源文件 SHA-256、版本、网格及绑定规模、SDEF 和 QDEF 顶点数。加 `--details` 展开材质、贴图、骨骼、形变和刚体清单。所有索引从 0 开始。检查阶段不加载图片，也不生成模型。
+默认返回源文件 SHA-256、版本、网格及绑定规模、SDEF 和 QDEF 顶点数。加 `--details` 展开材质、贴图、骨骼、形变、刚体和关节清单。所有索引从 0 开始。检查阶段不加载图片，也不生成模型。
+
+- `bones` 保留追加旋转、平移的来源 `inherit` 和系数 `factor`。追踪刚体骨到实际的蒙皮接收骨时，需检查这条继承路径。
+- `rigidBodies` 可查形状、位姿、质量、阻尼、摩擦、恢复系数、模式和碰撞过滤。文件内的 `collisionMask` 为许可位，两个刚体必须互相允许对方的 `group`。Python 用 `a.collides_with(b)` 检查。
+- `joints` 给出连接的刚体、位姿、平移与旋转的上下界和弹簧。清单保留 PMX 原单位与弧度。对 6 自由度关节，`freeAxes` 前三项是平移 XYZ、后三项是旋转 XYZ。下界大于上界表示自由，相等表示锁定。不要排序上下界。
 
 材质记录中的 `sphere` 是球面贴图索引，`sphereMode` 的 0、1、2、3 依次为关闭、相乘、相加和子纹理。`toon` 在 `sharedToon=false` 时指向外部贴图，在 `true` 时表示共享色带编号。外部贴图索引 −1 表示未绑定。目录中有贴图并不意味着当前材质使用它。对照 `edge`、`edgeScale` 与模型轮廓做调色参考，不能直接把 PMX 模型单位当作屏幕像素。
 
@@ -90,7 +94,22 @@ blob = scene.bytes()
 
 局部旋转轨道按 XYZW 四元数给出。可选的 `translations` 是相对绑定位置的米制偏移。`duplicate_vertices` 可复制一组点的绑定和材质属性用于衣边，复制点不继承原始形变的位移。在 `add_mesh` 之前改顶点数组，直接传入纹理时使用 PNG 或 JPEG 的字节串。
 
-解析器保留 IK、追加变换、刚体和关节等创作信息。绑定到骨骼的球与胶囊可用 `scene.collider(刚体编号)` 估算为 [spring3D](spring3d.md) 形状，按 YXZ 欧拉角组合。需用模型实际姿态检查轴向与半径。
+### 从物理绑定提取制作数据
+
+解析器保留 IK、追加变换、刚体和关节等创作信息。下列方法将选中的数据用于 [spring3D 衣片和身体随动](garment3d.md)。原始编号来自 `--details`。先确认材质与权重，再定响应参数。
+
+| 调用 | 用途 |
+| --- | --- |
+| `scene.collider(body, node=receiver)` | 把球或胶囊换算到指定接收骨局部，省略时沿用原骨。适合把原碰撞体交给控制蒙皮的继承骨。检查轴向和半径。 |
+| `scene.mount_frame(joint, body, node=receiver)` | 用相连的 6 自由度关节和刚体得到 `node`、`anchor`、`center`、`frame`。处理尺度、手性及 YXZ 旋转。省略接收骨时沿用刚体骨。需另给 `travel` 或 `angle`。 |
+| `panel = model.panel(roots, ends)` | 按列给出相同数量的首尾骨编号。逆向追踪父级，尾骨只作末端参照。`longitudinal` 为各驱动骨到父骨的关节，`transverse` 为逐排横向关节。缺失、重复、列长不一或部分闭合都会报错。用 `panel.spring_chains()` 和 `panel.closed` 写入衣片。 |
+| `scene.smooth_skin(vertices, bones, sigma)` | 导出前按绑定空间距离平滑一组骨的权重。给贴合的多层衣料、皮肤与滚边一起选点，离散的 UV 缝也能传递运动。其余骨权重不变，每顶点仍最多四影响。 |
+| `scene.skin_point(vertex)` | 取一个顶点的归一化权重与各骨局部偏移，可直接用作 `skinContacts` 中的单点。 |
+| `scene.skin_samples(vertices, spacing)` | 按候选优先序保留间距至少为 `spacing` 米的点，滤掉 UV 缝的重复顶点。拟合网格和修改权重后再取样。 |
+
+`smooth_skin` 在场景副本中操作，适用于局部修整。选区包含随动骨与相邻躯干骨，`sigma` 为模型单位下的高斯标准差，影响在三倍距离内衰减至零。先在很小的空间格内取平均，避免密集滚边压过底布。每个顶点保留这组骨的总权重。自由悬挂的衣片、手臂等需要各自独立运动的部分应分开选区。在 `add_mesh` 和碰撞取样之前完成，之后同时观察短边拉伸和整体运动行程。
+
+这些接口保留了具体的几何关系。刚体质量、六轴限制与布料柔度的对应取决于材质、拓扑和模拟时钟，需用相同动作校验静态偏置、回弹与接触。
 
 ## 适用范围
 

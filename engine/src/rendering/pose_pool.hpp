@@ -61,7 +61,7 @@ class PosePool {
         far_ += size_t(lod);
         // Explicit edits, captured transitions and foot anchors retain their
         // own result. Sharing only plain players keeps the key small and exact.
-        const bool share = mesh.layers.empty() && mesh.constraints.empty() && mesh.morphs.empty() && !mesh.springs &&
+        const bool share = mesh.layers.empty() && mesh.constraints.empty() && mesh.morphs.empty() && !mesh.springs && !mesh.inertia &&
                            !(mesh.graph && (mesh.graph->transition || mesh.graph->correction));
         size_t hash = 0;
         if (share) {

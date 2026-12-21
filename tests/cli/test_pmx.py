@@ -93,6 +93,86 @@ class PmxTests(unittest.TestCase):
                 np.testing.assert_allclose(weights[1], (.3, .7, 0, 0))
                 np.testing.assert_allclose(weights.sum(axis=1), 1)
 
+    def test_pmx_joint_frames_masks_and_seams(self):
+        model = pmx.load(self.source)
+        base = model.rigid_bodies[0]
+        allow = replace(base, group=1, collision_mask=1 << 2)
+        self.assertFalse(base.collides_with(allow))
+        self.assertTrue(replace(base, collision_mask=1 << 1).collides_with(allow))
+        self.assertEqual(self.run_asset("--details")["details"]["rigidBodies"][0]["collisionMask"], 0)
+
+        # Three strips hang from one support. Tips deliberately have no body.
+        model.skeleton += [replace(model.skeleton[1], parent=p) for p in (0, 0, 1, 2, 3)]
+        model.rigid_bodies = [replace(allow, bone=i, position=(1, 2, -1)) for i in range(4)]
+        zero = (0., 0., 0.)
+        joint = pmx.Joint("seam", "", 0, 0, 1, (0., 2., 0.), (0., np.pi/2, 0.),
+                          (1, 0, 0), zero, zero, (0, 0, -1), zero, zero)
+        self.assertEqual(joint.free_axes(), (True, False, False, False, False, True))
+        model.joints = [replace(joint, a=a, b=b) for a, b in [(0, 1), (0, 2), (0, 3), (1, 2), (2, 3)]]
+        scene = PmxScene(model, scale=.1, origin=(0, -2, .5))
+        frame = scene.mount_frame(0, 1)
+        local, moved = scene.collider(0), scene.collider(0, node=1)
+        self.assertEqual(moved["nodeA"], "#1")
+        for key in ("a", "b"):
+            np.testing.assert_allclose(scene.bind[0] + local[key], scene.bind[1] + moved[key])
+        with self.assertRaises(ValueError):
+            scene.collider(0, node=len(scene.bind))
+        for i in range(len(scene.positions)):
+            point = scene.skin_point(i)
+            self.assertAlmostEqual(sum(p["weight"] for p in point), 1)
+            rebuilt = sum(p["weight"] * (scene.bind[int(p["node"][1:])] + p["offset"]) for p in point)
+            np.testing.assert_allclose(rebuilt, scene.positions[i], atol=1.e-7)
+        with self.assertRaises(ValueError):
+            scene.skin_point(-1)
+        # Candidate order matters when two folds compete for one probe.
+        self.assertEqual(scene.skin_samples([2, 0, 2, 1], .15), [scene.skin_point(2)])
+        self.assertEqual(scene.skin_samples(np.array([1, 2, 0, 1]), .1),
+                         [scene.skin_point(i) for i in (1, 2, 0)])
+        for vertex, spacing in [(3, 1), (-1, 1), (.5, 1), (0, 0), (0, np.nan)]:
+            with self.assertRaises(ValueError):
+                scene.skin_samples([vertex], spacing)
+        self.assertEqual(frame["node"], "#1")
+        np.testing.assert_allclose(frame["center"], [.1, 0, .1])
+        np.testing.assert_allclose(frame["anchor"], [0, .1, 0])
+        np.testing.assert_allclose(frame["frame"], [0, -90, 0])
+        with self.assertRaises(ValueError):
+            scene.mount_frame(0, 2)
+        panel = model.panel((1, 2, 3), (4, 5, 6))
+        self.assertFalse(panel.closed)
+        self.assertEqual(panel.transverse, [[3, 4]])
+        self.assertEqual(panel.spring_chains()[1], ["#2", "#5"])
+        model.joints.append(replace(joint, a=1, b=3))
+        self.assertTrue(model.panel((1, 2, 3), (4, 5, 6)).closed)
+        model.joints.append(joint)
+        with self.assertRaises(ValueError):
+            model.panel((1, 2, 3), (4, 5, 6))
+
+    def test_fitted_layers_share_motion_without_repainting_other_joints(self):
+        model = pmx.load(self.source)
+        scene = PmxScene(model, scale=1)
+        scene.positions[1] = scene.positions[0]
+        source = model.weights.copy()
+        scene.smooth_skin([0, 0, 1, 2], [0, 1], .02)
+        for i in (0, 1):
+            np.testing.assert_allclose(scene.weights[i, :2], [.65, .35], atol=1.e-6)
+            self.assertEqual(scene.joints[i, :2].tolist(), [0, 1])
+        np.testing.assert_array_equal(scene.weights[2], source[2])
+        np.testing.assert_array_equal(model.weights, source)
+        self.assertIsNot(scene.joints, model.bones)
+
+        # A painted shoulder control consumes one of the four slots.
+        scene.bind = np.vstack([scene.bind, scene.bind + 1, scene.bind[0] + 2])
+        scene.joints[0], scene.weights[0] = [0, 1, 4, 0], [.5, .25, .25, 0]
+        scene.joints[1], scene.weights[1] = [2, 3, 0, 0], [.3, .7, 0, 0]
+        scene.smooth_skin([0, 1], [0, 1, 2, 3], .03)
+        row = dict(zip(scene.joints[0], scene.weights[0]))
+        self.assertEqual(set(row), {0, 2, 3, 4})
+        self.assertEqual(row[4], .25)
+        self.assertAlmostEqual(sum(row.values()), 1, places=6)
+        for args in (([-1], [0, 1], 1), ([0], [0, 0], 1), ([0], [0, 1], np.nan)):
+            with self.assertRaises(ValueError):
+                scene.smooth_skin(*args)
+
     def test_sparse_skin_and_new_geometry(self):
         model = pmx.load(self.source)
         model.skeleton.extend(replace(model.skeleton[1], name=f"Joint_{i}") for i in range(300))
