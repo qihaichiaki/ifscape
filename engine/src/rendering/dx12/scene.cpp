@@ -186,7 +186,9 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
     const auto* stream = mesh.instances.empty() ? nullptr : &instances(mesh.instances);
     if (stream && (animated || !mesh.occluders.empty()))
         throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");
-    const Pose& pose = animated && !(distant && src.clips().empty()) ? poses_.get(src, mesh, distant) : src.bindPose;
+    const bool sample = animated && !(distant && src.clips().empty());
+    const Pose& fixed = sample ? poses_.get(src, mesh, distant) : src.bindPose;
+    const Pose& pose = sample && !mesh.deformation ? display.pose(owner_, distant, src, fixed) : fixed;
     const auto nearFade = proximityFade(mesh, matrix, Vec3(state.eyeTime));
     for (const auto& section : src.sections) {
         if (!mask_.empty() && !mask_[section.node])
@@ -327,7 +329,7 @@ Json Scene::fieldStats() const {
 }
 void Scene::environment(const Context& c, Viewport viewport) {
     const auto& env = c.world.environment;
-    const auto& camera = c.world.camera3d;
+    const auto& camera = display.camera;
     const auto aspect = float(c.width) / c.height;
     const auto h = camera.height * .5f;
     // Explicit zero-to-one reversed Z. Never change GLM's global conventions:
@@ -346,7 +348,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.planes[5] = rows[3] - rows[2];
     for (auto& plane : state.planes)
         plane /= glm::length(Vec3(plane));
-    state.eyeTime = Vec4(camera.eye, float(c.worldTime));
+    state.eyeTime = Vec4(camera.eye, float(display.time));
     state.sunDir = Vec4(glm::normalize(env.direction), env.sunSize);
     state.sunLight = Vec4(radiance(env.sun) * env.intensity, env.shadows ? 1.f : 0.f);
     state.photons = uint4(0);
@@ -437,8 +439,9 @@ void Scene::environment(const Context& c, Viewport viewport) {
             lamp.sourceRadius > 0 ? lamp.sourceRadius : env.shadowSoftness * std::min(.1f, .02f * lamp.range);
     }
 }
-void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
-    time_ = c.worldTime;
+void Scene::gather(const Context& c, Viewport viewport, bool adaptive, float fraction) {
+    display.begin(c, fraction);
+    time_ = display.time;
     draws.clear();
     finishes.clear();
     decals.begin();
@@ -464,15 +467,20 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     triangles_ = fragments_ = reduced_ = 0;
     environment(c, viewport);
     for (const auto& [id, e] : c.world.entities()) {
-        if (e.visible && e.decal)
-            decals.add(images_, *e.decal, e.parent.empty() ? e.matrix() : c.world.matrix(id), id);
-        if (e.visible && !e.particles3d.empty())
+        if (!e.visible)
+            continue;
+        if (!e.particles3d.empty())
             particleFields = true;
-        if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
+        const bool visibleMesh = e.mesh && e.mesh->color.a > 0;
+        if (!visibleMesh && !e.decal)
+            continue;
+        const auto matrix = display.object(e.instance, e.parent.empty() ? e.matrix() : c.world.matrix(id));
+        if (e.decal)
+            decals.add(images_, *e.decal, matrix, id);
+        if (!visibleMesh)
             continue;
         const auto& m = *e.mesh;
         owner_ = e.instance;
-        const auto matrix = e.parent.empty() ? e.matrix() : c.world.matrix(id);
         if (std::abs(glm::determinant(glm::mat3(matrix))) < 1e-10f)
             continue;
         if (!m.instances.empty()) {
@@ -481,7 +489,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
                 add(m, matrix, true, 1);
             continue;
         }
-        const float distance = glm::distance(c.world.camera3d.eye, Vec3(matrix[3]));
+        const float distance = glm::distance(display.camera.eye, Vec3(matrix[3]));
         if (m.cullDistance > 0 && distance >= m.cullDistance)
             continue;
         const auto fade = [&](float a, float b) {
@@ -507,7 +515,8 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     for (const auto& p : c.particles) {
         if (!p.in3D || p.model.empty() || p.life <= 0)
             continue;
-        const float t = std::clamp(p.age / p.life, 0.f, 1.f);
+        const float lag = display.rewind(p);
+        const float t = std::clamp((p.age - lag) / p.life, 0.f, 1.f);
         const auto size = p.aspect * glm::mix(p.size, p.endSize, t);
         const auto color = glm::mix(p.color, p.endColor, t);
         if (color.a <= 0 || glm::any(glm::lessThanEqual(size, Vec3(.0001f))))
@@ -517,7 +526,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
         m.color = Vec4(Vec3(color), 1);
         m.emissive = p.glow;
         m.castShadow = false;
-        add(m, Transform{p.position, p.angles, size}.matrix(), false, color.a);
+        add(m, Transform{p.position - lag * p.velocity, p.angles - lag * p.angularVelocity, size}.matrix(), false, color.a);
         ++fragments_;
     }
     opaque = uint(draws.size());
@@ -566,6 +575,8 @@ Json Scene::stats() const {
                    {"samples", 1},
                    {"morphUploadBytes", shapes.size() * 4}};
     poses_.describe(result);
+    if (display.active())
+        result["displayDelayTicks"] = display.delay;
     size_t probeBytes = dfg_ ? dfg_->bytes : 0;
     if (sheen_)
         probeBytes += sheen_->bytes;

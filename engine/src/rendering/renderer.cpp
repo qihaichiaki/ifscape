@@ -46,7 +46,7 @@ class Renderer final : public FrameRenderer {
         if (stage_) stage_->clearFrame();
         calls_=0;
     }
-    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
+    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous, float) override {
         timer_.begin(sample != nullptr);
         width_=w; height_=h;
         glBindFramebuffer(GL_FRAMEBUFFER,0);

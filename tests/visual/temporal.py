@@ -184,6 +184,22 @@ def main():
     if args.renderer == "d3d12":
         inactive = stage[52]["temporal"]
         require(not inactive["upscaling"] and inactive["inputSize"] == inactive["outputSize"] == [448, 288], inactive)
+        # Fixed simulation, four distinct display instants in tick 30.
+        # Slider and camera advance by .24 m and .008 m respectively.
+        phases = [advance(30)]
+        for i in (1, 2, 3, 4, 5):
+            phases.extend([dict(capture(i), subframe=min(i, 4) / 4), dict(op="snapshot", name=str(i))])
+        phases.extend([advance(16), dict(capture(6), subframe=.25), dict(op="snapshot", name="cut")])
+        smooth = run("subframe", phases, 2)
+        shots = [s["state"]["resources"]["gpu"]["stage"] for s in smooth["snapshots"]]
+        require([s["temporal"]["samples"] for s in shots] == [3, 4, 5, 6, 6, 1], "subframe temporal history")
+        require([s["displayDelayTicks"] for s in shots] == [.75, .5, .25, 0, 0, 0], "display timing or cut")
+        require(smooth["captures"][3]["sha256"] == smooth["captures"][4]["sha256"], "subframe repeat")
+        centers = []
+        for i in range(1, 5):
+            frame = image("subframe", i)
+            centers.append(np.where(frame[100:180, :, 0] - frame[100:180, :, 1] > 90)[1].mean())
+        require(np.allclose(np.diff(centers), 64 * (.24 - .008) / 4, atol=.85), centers)
     require(full["captures"][-1]["sha256"] == full["captures"][-2]["sha256"], "repeat modified history")
     mixed_steps = [dict(op="key", key="M", down=True), *steps]
     for f in range(61, 69):

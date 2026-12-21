@@ -16,13 +16,13 @@ class Shutter {
     Pipeline reduce_, filter_;
     std::shared_ptr<Tiles> tiles_;
     std::shared_ptr<ColorSurface> scratch_;
-    float angle_{};
-    uint step_{}, radius_{};
+    float angle_{}, step_{};
+    uint radius_{};
     bool enabled_{};
 
   public:
     explicit Shutter(Device& d) : d_(d) {}
-    void plan(float degrees, uint step, int w, int h, bool scratch);
+    void plan(float degrees, float step, int w, int h, bool scratch);
     bool active() const { return enabled_; }
     uint view() const { return scratch_->view.id(); }
     void render(GpuAddress frame, uint color, uint velocity, bool scaled, CpuView target = {});

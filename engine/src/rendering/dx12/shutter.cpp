@@ -17,10 +17,10 @@ Shutter::Tiles::Tiles(Device& d, int x, int y) : view(d), w(x), h(y) {
     desc.Buffer.StructureByteStride = sizeof(Vec4);
     d.gpu->CreateShaderResourceView(buffer.Get(), &desc, view.cpu());
 }
-void Shutter::plan(float degrees, uint step, int width, int height, bool scratch) {
+void Shutter::plan(float degrees, float step, int width, int height, bool scratch) {
     angle_ = degrees;
     step_ = step;
-    enabled_ = angle_ > 0 && step > 0;
+    enabled_ = angle_ > 0 && step > 1e-4f;
     radius_ = enabled_ ? std::min(32u, uint(std::max(1, height / 16))) : 0u;
     if (!degrees) {
         d_.retire(std::move(tiles_));

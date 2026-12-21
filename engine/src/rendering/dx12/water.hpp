@@ -18,7 +18,7 @@ class Water {
     uint poolCount_{}, impulseCount_{};
 
   public:
-    int draw(Device&, const Context&, const SceneData&, bool traced, Viewport, CpuView hdr, CpuView velocity, CpuView z,
+    int draw(Device&, const Context&, const Scene&, bool traced, Viewport, CpuView hdr, CpuView velocity, CpuView z,
              uint samples);
     Json stats() const;
     size_t bytes() const { return sun_ ? size_t(sun_->light.width) * sun_->light.height * 8 : 0; }

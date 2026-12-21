@@ -2,6 +2,7 @@
 #include "images.hpp"
 #include "decals.hpp"
 #include "rendering/pose_pool.hpp"
+#include "rendering/presentation.hpp"
 #include "rendering/placements.hpp"
 #include "rendering/color_table.hpp"
 #include "rendering/field_grid.hpp"
@@ -70,7 +71,7 @@ struct Scene {
     void preload(const std::string&);
     void prepare(const World&);
     std::vector<GpuAddress> trim(const Assets::Names&);
-    void gather(const Context&, Viewport, bool adaptive = true);
+    void gather(const Context&, Viewport, bool adaptive = true, float fraction = -1);
     Json stats() const;
     Json inventory() const {
         return {{"modelCount", models_.size()},
@@ -79,6 +80,7 @@ struct Scene {
                 {"visibleDraws", 0}};
     }
     SceneData state{};
+    Presentation display;
     Decals decals;
     std::vector<DrawData> draws;
     std::vector<FinishData> finishes;

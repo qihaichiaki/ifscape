@@ -48,8 +48,9 @@ struct Graphics {
     virtual void prepare(const Context& ctx,const Json& preload) = 0;
     virtual void trim(const Assets::Names&) {}
     virtual void prefetch(const std::vector<MediaHint>&, size_t) {}
+    virtual bool supportsSubframes() const { return false; }
     virtual void draw(const Context& ctx, int width, int height, bool finish, FrameSample* sample = nullptr,
-                      bool continuous = false) = 0;
+                      bool continuous = false, float fraction = -1) = 0;
     virtual Bytes capture() const = 0;
     // Own a copy of this frame, without retaining a renderer or GL context.
     // The player can encode it after a short timing-sensitive interval.

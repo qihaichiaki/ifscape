@@ -196,6 +196,7 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
     auto& s = *candidate;
     auto& c = s.ctx;
     s.preload=std::move(preload);
+    s.smooth3D=cfg.value("player",Json::object()).value("smooth3D",false);
     c.width=cfg.at("width"); c.height=cfg.at("height");
     c.pixelArt=pixelArt;
     if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
@@ -559,16 +560,16 @@ void Runtime::submit(bool diagnostics) {
 }
 // Repaint the current game tick, including its own screen-space HUD.
 // Feedback, replay and a native Studio pause must agree on this image.
-void Runtime::drawGameOnly(bool continuous, bool finish) {
+void Runtime::drawGameOnly(bool continuous, bool finish, float fraction) {
     if (!live_ || !live_->graphics)
         throw std::runtime_error("capture needs a renderer");
     submit(false);
-    live_->graphics->draw(context(), width_, height_, finish, nullptr, continuous);
+    live_->graphics->draw(context(), width_, height_, finish, nullptr, continuous, fraction);
 #ifdef IFSCAPE_DEV
     live_->beforeObserver = nullptr;
 #endif
 }
-void Runtime::present(bool finish, FrameSample* sample, bool continuous) {
+void Runtime::present(bool finish, FrameSample* sample, bool continuous, float fraction) {
     if (!live_ || !live_->graphics) throw std::runtime_error("rendering requires an active window or WebGL canvas");
     const auto startTime=Clock::now();
     submit();
@@ -582,7 +583,7 @@ void Runtime::present(bool finish, FrameSample* sample, bool continuous) {
         c.ui.rect({(c.width-width)*.5f,font*1.4f,width,font*2.3f},hex("#0b1727",.93f),font*.55f);
         c.ui.text(playerNotice_,{c.width*.5f,font*1.9f},font,hex("#c1ffef"),Align::Center);
     }
-    live_->graphics->draw(context(), width_, height_, finish, sample, continuous);
+    live_->graphics->draw(context(), width_, height_, finish, sample, continuous, fraction);
 #ifdef IFSCAPE_DEV
     live_->beforeObserver = nullptr;
 #endif
@@ -606,7 +607,8 @@ void Runtime::realtime(double seconds) {
     try {
         if (!paused_ && live_->scriptFault.empty()) clock_.advance(dtReal,[this]{ tick(); });
         if (!active()) return;
-        present();
+        const bool smooth = live_->smooth3D && !paused_ && live_->scriptFault.empty();
+        present(false, nullptr, true, smooth ? float(clock_.fraction()) : -1.f);
     } catch (const std::exception&) {
         if (!live_ || live_->scriptFault.empty()) throw;
         clock_.reset();
@@ -619,7 +621,7 @@ void Runtime::realtime(double seconds) {
     }
 #else
     clock_.advance(dtReal,[this]{ tick(); });
-    if (active()) present();
+    if (active()) present(false, nullptr, true, live_->smooth3D ? float(clock_.fraction()) : -1.f);
 #endif
 }
 #ifndef IFSCAPE_RELEASE

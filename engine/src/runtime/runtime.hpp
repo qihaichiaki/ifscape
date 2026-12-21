@@ -45,7 +45,7 @@ struct Session {
 #endif
     std::unique_ptr<Game> game;
     std::unique_ptr<Script> script;
-    bool scriptStarted = false;
+    bool scriptStarted = false, smooth3D = false;
     std::string project,scene,nextScene,scriptFault;
     Json nextArrival=Json::object();
     bool reload = false, quit = false, starting = true;
@@ -67,7 +67,7 @@ public:
     void reset();
     void stop();
     void tick();
-    void present(bool finish = false, FrameSample* sample = nullptr, bool continuous = true);
+    void present(bool finish = false, FrameSample* sample = nullptr, bool continuous = true, float fraction = -1);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
     bool acceptsGamepads() const { return active() && !paused_; }
@@ -153,7 +153,7 @@ private:
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);
     void submit(bool diagnostics=true);
-    void drawGameOnly(bool continuous = false, bool finish = true);
+    void drawGameOnly(bool continuous = false, bool finish = true, float fraction = -1);
     void gameplay(const char* hook);
     void animate();
     void trimMedia();

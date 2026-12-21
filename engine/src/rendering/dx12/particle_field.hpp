@@ -7,7 +7,7 @@ namespace ifscape::render::dx12 {
 class ParticleStream {
   public:
     explicit ParticleStream(Device& device) : d_(device) {}
-    void gather(const Context&, Images&, uint immediate, bool enabled);
+    void gather(const Context&, Images&, uint immediate, bool enabled, Presentation&);
     bool active() const { return !layers_.empty(); }
     void build(GpuAddress frame, GpuAddress cpu, Vec3 forward);
     void draw();

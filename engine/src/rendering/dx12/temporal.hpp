@@ -19,6 +19,7 @@ class Temporal {
     };
     struct Snapshot {
         uint64_t tick{};
+        float delay{};
         Camera3D camera;
         Mat4 vp{1};
         Vec3 wind{};

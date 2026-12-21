@@ -247,7 +247,7 @@ class Check:
             self.issue("/pixelArt", "expected a boolean")
         self.fields(
             "/player", self.obj("", game, "player"),
-            flags="fullscreen screenshots relativeMouse windowsMicrosoftSignedOnly",
+            flags="fullscreen screenshots relativeMouse smooth3D windowsMicrosoftSignedOnly",
         )
         if (
             isinstance(game.get("player"), dict)

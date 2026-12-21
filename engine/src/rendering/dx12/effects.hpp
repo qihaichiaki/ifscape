@@ -22,7 +22,7 @@ class Effects {
 
   public:
     Effects(Device& d, Images& images) : d_(d), images_(images), particles_(d) {}
-    void gather(const Context&, bool fields);
+    void gather(const Context&, bool fields, Presentation&);
     bool active() const { return particles_.active() || !billboards_.empty() || !spans_.empty(); }
     int render(CpuView hdr, uint depth, CpuView focus, GpuAddress frame);
     Json stats() const;

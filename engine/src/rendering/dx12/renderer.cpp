@@ -94,7 +94,9 @@ class Renderer final : public FrameRenderer {
         return stage().probe(c, settings, report);
     }
 #endif
-    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
+    bool supportsSubframes() const override { return true; }
+    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous,
+              float fraction) override {
         if (w < 1 || h < 1)
             return;
         CommandBatch frame(d_, sample);
@@ -116,7 +118,7 @@ class Renderer final : public FrameRenderer {
             std::any_of(c.world.entities().begin(), c.world.entities().end(),
                         [](const auto& row) { return row.second.visible && !row.second.particles3d.empty(); }) ||
             std::any_of(c.particles.begin(), c.particles.end(), [](const Particle& p) { return p.in3D; });
-        calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
+        calls_ = three ? stage().render(c, viewport, w, h, color, continuous, fraction) : 0;
         if (stage_ && (!three || !stage_->activeRays()))
             stage_->collect();
         calls_ += overlay_.draw(c, color);

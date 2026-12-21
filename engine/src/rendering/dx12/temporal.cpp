@@ -55,7 +55,7 @@ void Temporal::track(Scene& scene, Snapshot& next, const Snapshot& last) {
 }
 bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport display, int w, int h, bool continuous) {
     const auto& env = c.world.environment;
-    const auto& camera = c.world.camera3d;
+    const auto& camera = scene.display.camera;
     scaled_ = rect.width != display.width || rect.height != display.height;
     requested_ = env.temporalAA || scaled_;
     active_ = ((requested_ || camera.shutter > 0) && continuous) || scaled_;
@@ -82,6 +82,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
         bool(buffers_->aa) != requested_ ||
         (requested_ && (buffers_->aa->history[0].width != outW || buffers_->aa->history[0].height != outH));
     const auto& current = snapshots_[slot_];
+    const bool repeated = tick_ == c.frame && current.delay == scene.display.delay;
     auto& frame = scene.state;
     const char* reason = nullptr;
     if (!continuous || !age_ || context_ != &c)
@@ -91,17 +92,18 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
     else if (resize || rect.width != rect_.width || rect.height != rect_.height || rect.x != rect_.x ||
              rect.y != rect_.y)
         reason = "resize";
-    else if (c.frame < tick_ || c.frame - tick_ > 3)
+    else if (c.frame < tick_ || c.frame - tick_ > 3 || (tick_ == c.frame && scene.display.delay > current.delay))
         reason = "gap";
-    else if (cameraHistory::cut(current.camera, camera) || (tick_ == c.frame && current.vp != frame.vp))
+    else if (cameraHistory::cut(current.camera, camera) || (repeated && current.vp != frame.vp))
         reason = "camera";
     if (resize) {
         auto buffers = std::make_shared<Surfaces>(d_, w, h, outW, outH, requested_);
         d_.retire(std::move(buffers_));
         buffers_ = std::move(buffers);
     }
-    // Capturing a tick twice must read the same previous frame and jitter.
-    if (reason || tick_ != c.frame) {
+    // Capturing a display instant twice must read the same history and
+    // jitter. Distinct subframes within a tick advance independently.
+    if (reason || !repeated) {
         reset_ = reason;
         age_ = reason ? 1 : age_ + 1;
         tick_ = c.frame;
@@ -113,10 +115,12 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
     coverage_ = env.samples;
     const auto& last = snapshots_[slot_ ^ 1];
     next.tick = c.frame;
-    shutter_.plan(camera.shutter, age_ > 1 ? uint(c.frame - last.tick) : 0u, outW, outH, scaled_ || !requested_);
+    next.delay = scene.display.delay;
+    const float interval = age_ > 1 ? float(c.frame - last.tick) + last.delay - next.delay : 0.f;
+    shutter_.plan(camera.shutter, interval, outW, outH, scaled_ || !requested_);
     next.camera = camera;
     next.vp = frame.vp;
-    next.wind = Vec3(env.wind, float(c.worldTime));
+    next.wind = Vec3(env.wind, frame.eyeTime.w);
     next.breeze = {frame.breeze.x, frame.breeze.z};
     next.brushExtent = frame.brushExtent;
     frame.oldBrushExtent = last.brushExtent;

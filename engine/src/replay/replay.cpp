@@ -123,6 +123,7 @@ struct RenderHistory {
     std::vector<uint64_t> targets;
     size_t index{};
     uint64_t tick{}, draws{}, previous{};
+    float endpoint{-1};
     size_t step{};
 #ifndef __EMSCRIPTEN__
     // Only copied RGBA buffers go to workers. File I/O and the report
@@ -166,9 +167,11 @@ struct RenderHistory {
                 end += 2;
             else if (op == "step" || (op == "advance" && !paused))
                 end += count(step, "frames");
-            else if (op == "capture")
+            else if (op == "capture") {
+                if (step.contains("subframe"))
+                    endpoint = 1;
                 targets.push_back(end);
-            else if (op == "benchmark")
+            } else if (op == "benchmark")
                 throw std::invalid_argument("cannot benchmark with renderHistory");
         }
         if (targets.empty())
@@ -281,14 +284,14 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
     const auto advance=[&] {
         if (!active()) return;
         if (history && history->tick == 0 && history->warm())
-            drawGameOnly(true, false);
+            drawGameOnly(true, false, history->endpoint);
         tick();
         if (mix) mix->sample(live_->sound);
         if (trace) trace->sample(*this,generation_);
         if (history) {
             ++history->tick;
             if (history->warm())
-                drawGameOnly(true, false);
+                drawGameOnly(true, false, history->endpoint);
         }
     };
     if (op=="inspect") {
@@ -361,8 +364,17 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
         if (step.contains("atTick")) report["snapshots"].back()["tick"]=step["atTick"];
     } else if (op == "capture") {
         const auto name=step.at("name").get<std::string>();
+        float fraction = history ? history->endpoint : -1.f;
+        if (step.contains("subframe")) {
+            const auto& at = step.at("subframe");
+            if (!history || !at.is_number() || at < 0 || at > 1 || step.contains("_surfaces"))
+                throw std::invalid_argument("subframe requires renderHistory, a fraction in [0,1] and no surface planes");
+            if (!live_->graphics || !live_->graphics->supportsSubframes())
+                throw std::invalid_argument("subframe capture requires D3D12");
+            fraction = at.get<float>();
+        }
         if (!step.value("gameOnly", false))
-            present(true, nullptr, history != nullptr || pending != nullptr);
+            present(true, nullptr, history != nullptr || pending != nullptr, fraction);
 #if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
         else if (step.contains("_surfaces")) {
             if (!live_->graphics || pending)
@@ -389,8 +401,9 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
         }
 #endif
         else
-            drawGameOnly(history != nullptr || pending != nullptr);
+            drawGameOnly(history != nullptr || pending != nullptr, true, fraction);
         Json item={{"frame",c.frame},{"name",name}};
+        if (step.contains("subframe")) item["subframe"]=fraction;
         if (step.contains("atTick")) item["tick"]=step["atTick"];
         const uint64_t bytes=uint64_t(width_)*height_*4;
         if (pending && bytes<=32*1024*1024-pending->bytes) {
@@ -615,7 +628,7 @@ PacedReplay::PacedReplay(Runtime& runtime,Json script,fs::path output)
         consume(first_-1);
         if (tick_!=first_-1) throw std::invalid_argument("pace starts beyond replay");
         // Warm up graphics and the muted mixer before starting the wall clock.
-        runtime_.present(true);
+        runtime_.present(true, nullptr, true, runtime_.live_->smooth3D ? 1.f : -1.f);
         audioStart_=runtime_.live_->sound.replayVoices();
         runtime_.activateAudio(true);
         knownAssets_=runtime_.live_->assets->stats().at("files");
@@ -703,7 +716,7 @@ bool PacedReplay::frame(double elapsed) {
         else skipped_+=size_t(tick_-before-1);
         const auto draw=Clock::now();
         advanceMs_=std::chrono::duration<double,std::milli>(draw-begin).count();
-        runtime_.present();
+        runtime_.present(false, nullptr, true, runtime_.live_->smooth3D ? float(clock_.fraction()) : -1.f);
         trackLoads("draw");
         submitMs_=std::chrono::duration<double,std::milli>(Clock::now()-draw).count();
         advanceTotal_+=advanceMs_;

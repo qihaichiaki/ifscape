@@ -24,15 +24,15 @@ Vec4 sheetBounds(const Particle& p, const Image& texture, float age) {
     return Vec4(Vec2(index % nx, index / nx) * scale, scale);
 }
 } // namespace
-void Effects::gather(const Context& c, bool fields) {
+void Effects::gather(const Context& c, bool fields, Presentation& display) {
     spans_.clear();
     billboards_.clear();
     additive_ = soft_ = animated_ = 0;
     if (c.trails.empty() && c.particles.empty() && !fields) {
-        particles_.gather(c, images_, 0, false);
+        particles_.gather(c, images_, 0, false, display);
         return;
     }
-    const auto& camera = c.world.camera3d;
+    const auto& camera = display.camera;
     const Vec3 forward = forward_ = glm::normalize(camera.target - camera.eye);
     right_ = glm::normalize(glm::cross(forward, camera.up));
     up_ = glm::cross(right_, forward);
@@ -45,22 +45,24 @@ void Effects::gather(const Context& c, bool fields) {
     for (const auto& p : c.particles) {
         if (!p.in3D || !p.model.empty() || p.life <= 0)
             continue;
-        const auto t = std::clamp(p.age / p.life, 0.f, 1.f);
+        const float lag = display.rewind(p);
+        const auto position = p.position - lag * p.velocity;
+        const auto t = std::clamp((p.age - lag) / p.life, 0.f, 1.f);
         const auto size = glm::mix(p.size, p.endSize, t);
         const auto color = glm::mix(p.color, p.endColor, t);
-        const float depth = glm::dot(p.position - camera.eye, forward);
+        const float depth = glm::dot(position - camera.eye, forward);
         if (size <= 0 || color.a <= 0 || depth < camera.nearPlane || depth > camera.farPlane)
             continue;
         const Image texture = p.texture.empty() ? Image{} : images_.get(p.texture);
         const auto tint = radiance(Vec3(color)) * (p.glow > 0 ? p.glow : 1.f);
         billboards_.push_back(
-            {Vec4(p.position, size), Vec4(tint, color.a), Vec4(p.velocity * p.stretch, glm::radians(p.rotation)),
+            {Vec4(position, size), Vec4(tint, color.a), Vec4(p.velocity * p.stretch, glm::radians(p.rotation - lag * p.spin)),
              Vec4(texture ? float(texture->id()) : 0.f, p.glow, p.softDistance, depth), sheetBounds(p, texture, t)});
         additive_ += p.glow > 0;
         soft_ += p.softDistance > 0;
         animated_ += p.columns > 1 || p.rows > 1;
     }
-    particles_.gather(c, images_, uint(billboards_.size()), fields);
+    particles_.gather(c, images_, uint(billboards_.size()), fields, display);
     if (!particles_.active() && billboards_.size() > additive_)
         std::stable_sort(billboards_.begin(), billboards_.end(),
                          [](const auto& a, const auto& b) { return a.metadata.w > b.metadata.w; });

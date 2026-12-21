@@ -114,7 +114,9 @@ def detail(data, key, target, number, workshop):
         if unsupported.intersection(item["options"]):
             result["unsupportedOptions"] = sorted(unsupported.intersection(item["options"]))
     if key == "scene:player" and target == "web":
-        result["ignoredFields"] = ["windowsRenderer", "windowsTextures", "relativeMouse", "windowsMicrosoftSignedOnly"]
+        result["ignoredFields"] = [
+            "windowsRenderer", "windowsTextures", "relativeMouse", "smooth3D", "windowsMicrosoftSignedOnly"
+        ]
     at = None
     if examples:
         selected = number or 1

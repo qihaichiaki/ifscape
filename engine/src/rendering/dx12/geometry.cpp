@@ -188,6 +188,7 @@ void Scene::prepare(const World& world) {
     }
 }
 std::vector<GpuAddress> Scene::trim(const Assets::Names& keep) {
+    display.reset();
     std::vector<GpuAddress> dropped;
 #ifdef IFSCAPE_DEV
     surfaces.clear();

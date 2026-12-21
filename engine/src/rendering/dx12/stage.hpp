@@ -59,7 +59,7 @@ class Stage {
 #ifndef IFSCAPE_RELEASE
     Bytes probe(const Context&, const Json&, Json&);
 #endif
-    int render(const Context&, Viewport, int width, int height, CpuView target, bool continuous);
+    int render(const Context&, Viewport, int width, int height, CpuView target, bool continuous, float fraction);
     Json stats() const;
 };
 } // namespace ifscape::render::dx12

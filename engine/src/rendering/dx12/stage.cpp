@@ -14,7 +14,7 @@ void Stage::trim(const Assets::Names& keep) {
     if (rays_)
         rays_->release(dropped);
 }
-int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
+int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous, float fraction) {
     const auto& env = c.world.environment;
     const auto display = viewport;
     if (env.renderScale < 1) {
@@ -34,11 +34,11 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     auto& b = *buffers_;
     const auto cmd = d_.cmd.Get();
-    scene.gather(c, viewport);
+    scene.gather(c, viewport, true, fraction);
     if (viewport.width != display.width || viewport.height != display.height)
         scene.state.display = {display.width, display.height, float(viewport.width) / display.width,
                                float(viewport.height) / display.height};
-    effects_.gather(c, scene.particleFields);
+    effects_.gather(c, scene.particleFields, scene.display);
     reflections_.plan(scene, w, h);
     refractions_.plan(scene, w, h);
     const bool live = field_.plan(c, scene.state, continuous);
@@ -181,7 +181,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         if (read)
             cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
     }
-    const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, surface, velocity, depth, raster.samples);
+    const auto water = water_.draw(d_, c, scene, tracing_, viewport, surface, velocity, depth, raster.samples);
     if (temporal)
         cmd->OMSetRenderTargets(1, &surface, false, &depth);
     cmd->SetPipelineState(coverage_.sky(raster.samples));
@@ -208,7 +208,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         coverage_.resolve(b, {});
     CpuView focus{};
     const bool hasGlass = scene.opaque < scene.draws.size();
-    if (post_.lens.begin(viewport, w, h, c.world.camera3d, hasGlass || effects_.active())) {
+    if (post_.lens.begin(viewport, w, h, scene.display.camera, hasGlass || effects_.active())) {
         focus = post_.lens.glass(z);
         if (hasGlass) {
             passes_ += indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);

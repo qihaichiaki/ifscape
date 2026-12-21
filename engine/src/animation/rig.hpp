@@ -164,6 +164,7 @@ struct Rig : NodeLayout {
     LocalPose basePose(const Mesh& mesh, bool lod = false) const;
     Pose evaluate(const Mesh& mesh, bool lod = false) const;
     void evaluate(const Mesh& mesh, bool lod, Pose& out, PoseWorkspace& work, PoseOutput output) const;
+    void skin(Pose& pose) const;
     void resolveJoint(Pose& out, PoseWorkspace& work, size_t node) const;
     void constrain(const Mesh& mesh,Pose& pose,const Hierarchy& order) const;
     static Rig load(Assets& assets,const std::string& file);

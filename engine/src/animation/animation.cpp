@@ -257,6 +257,9 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
         pose.palettes.clear();
         return;
     }
+    skin(pose);
+}
+void Rig::skin(Pose& pose) const {
     pose.palettes.resize(skins.size());
     for (size_t i = 0; i < skins.size(); ++i) {
         const auto& skin = skins[i];

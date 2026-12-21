@@ -282,6 +282,9 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op in ("snapshot", "capture") and "atTick" in step:
             require(_count(step["atTick"]), "expected a replay tick", here + "/atTick")
         if op == "capture":
+            if "subframe" in step:
+                require("renderHistory" in script and type(step["subframe"]) in (int, float)
+                        and 0 <= step["subframe"] <= 1, "expected renderHistory and a fraction in [0,1]", here + "/subframe")
             require("_surfaces" not in step, "request surface planes with study --surfaces", here + "/_surfaces")
             name = step.get("name")
             require(capture_name(name), "expected a portable capture name", here + "/name")

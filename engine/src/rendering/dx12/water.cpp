@@ -46,8 +46,10 @@ Water::Sun::Sun(Device& d, int w, int h) : light(d, w, h, sunFormat) {
     dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
     d.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
 }
-int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced, Viewport rect, CpuView hdr,
+int Water::draw(Device& d, const Context& c, const Scene& source, bool traced, Viewport rect, CpuView hdr,
                 CpuView velocity, CpuView z, uint samples) {
+    const auto& frame = source.state;
+    const double time = source.display.time;
     const bool motion = velocity.ptr != 0;
     active_ = bool(c.world.ocean);
     poolCount_ = impulseCount_ = 0;
@@ -77,7 +79,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
         pass = desc.build(d);
     }
     const Ocean& sea = *c.world.ocean;
-    const auto& eye = c.world.camera3d;
+    const auto& eye = source.display.camera;
     const auto aspect = float(c.width) / c.height;
     const float diagonal = std::sqrt(1 + aspect * aspect);
     const float half = eye.ortho ? .5f * eye.height : eye.farPlane * std::tan(.5f * glm::radians(eye.fov));
@@ -85,7 +87,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
     WaterFrame data{};
     data.grid = {sides, bands, std::log2(1 + reach / 6), 0};
     data.style = {sea.waveBands, 0, 0, 0};
-    data.tide = {sea.height, sea.waveHeight, sea.waveScale, float(c.worldTime * sea.speed)};
+    data.tide = {sea.height, sea.waveHeight, sea.waveScale, float(time * sea.speed)};
     data.deep = Vec4(radiance(Vec3(sea.deep)), sea.clarity);
     data.shallow = Vec4(radiance(Vec3(sea.shallow)), sea.foamWidth);
     data.foam = Vec4(radiance(Vec3(sea.foam)), sea.reflection);
@@ -137,7 +139,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
             surface.deep.w = pool->clarity;
             surface.shallow.w = pool->foamWidth;
         }
-        const auto waves = scene::spectrum(sea, c.worldTime, pool);
+        const auto waves = scene::spectrum(sea, time, pool);
         const auto old = scene::spectrum(sea, frame.previousWind.z, pool);
         for (size_t j = 0; j < waves.size(); ++j) {
             surface.wave[j] = waves[j].field;
@@ -145,7 +147,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
         }
         uint n = 0;
         for (const auto& r : sea.ripples) {
-            const float age = float(c.worldTime - r.start);
+            const float age = float(time - r.start);
             if (r.pool != i || age < 0 || age >= WaterRipple::lifetime || n >= Ocean::maxRipples)
                 continue;
             surface.rings[n] = Vec4(r.center, age, r.speed);

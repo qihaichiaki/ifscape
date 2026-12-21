@@ -26,6 +26,7 @@
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
 #include "rendering/pose_pool.hpp"
+#include "rendering/presentation.hpp"
 #include "rendering/proximity.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
@@ -1195,6 +1196,57 @@ void assetTests() {
     }
     check(Assets::liveBytes()==before && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,"release");
 }
+void presentationTests(Audio& audio) {
+    Context c(audio);
+    render::Presentation view;
+    animation::Rig rig;
+    rig.nodes.resize(2);
+    rig.nodes[0].parent=1; // storage order opposite to the hierarchy
+    rig.hierarchy.build(rig.nodes);
+    rig.skins.push_back({{0},{Mat4(1)}});
+    animation::Pose solved;
+    const auto place = [&](float angle, float shape) {
+        const Mat4 root=Transform{{0,0,0},{0,angle,0},{1,1,1}}.matrix();
+        solved.matrices={root * Transform{{0,0,1}}.matrix(),root};
+        solved.morphs={shape};
+        rig.skin(solved);
+    };
+    place(150,0);
+    view.begin(c,.5f);
+    view.object(1,Mat4(1));
+    check(&view.pose(1,false,rig,solved)==&solved && view.delay==0,"first draw seats solved pose");
+    place(-150,1);
+    ++c.frame;
+    c.worldTime=1./60;
+    c.world.camera3d.eye.x=c.world.camera3d.target.x=.2f;
+    view.begin(c,.5f);
+    const auto moved=Transform{{1,0,0}}.matrix();
+    check(view.object(1,moved)[3].x==.5f && view.object(2,moved)==moved &&
+          std::abs(view.time-1./120)<1e-8 && view.camera.eye.x==.1f,"view, clock and instance agree");
+    const auto& shown=view.pose(1,false,rig,solved);
+    check(glm::distance(Vec3(shown.palettes[0][0][3]),Vec3(0,0,-1))<1e-5f &&
+          shown.morphs[0]==.5f && solved.morphs[0]==1,"short arc preserves skin, length and source weights");
+    view.begin(c,.75f);
+    check(view.object(1,moved)[3].x==.75f && view.pose(1,false,rig,solved).morphs[0]==.75f &&
+          c.world.camera3d.eye.x==.2f && c.frame==1,"subframes keep both endpoints without simulation writes");
+    c.frame+=2;
+    view.begin(c,.5f);
+    check(view.object(1,Mat4(1))[3].x==.25f,"a missed draw keeps one tick of lag at most");
+    ++c.frame;
+    view.begin(c,.3f);
+    auto farAway=Transform{{4,0,0}}.matrix();
+    check(view.object(1,farAway)==farAway && &view.pose(1,false,rig,solved)==&solved,"teleport drops history");
+    ++c.frame;
+    ++c.world.camera3d.shot;
+    view.begin(c,0);
+    check(view.delay==0 && view.object(1,moved)==moved,"cut has no history");
+    c.frozen=true;
+    view.begin(c,.5f);
+    check(!view.active() && view.time==c.worldTime,"freeze shows exact tick");
+    c.frozen=false;
+    view.begin(c,-1);
+    check(!view.active() && view.object(1,farAway)==farAway,"offline capture stays exact by default");
+}
 void runtimeTests() {
     auto base=pathFromUtf8(TEST_OUTPUT)/"game";
     const auto file=base/"scenes/demo.json";
@@ -1205,6 +1257,7 @@ void runtimeTests() {
     writeJsonFile(base/"second.json",scene);
     Runtime app({base},GraphicsFactory{},true);
     app.start("scenes/demo.json",91);
+    presentationTests(app.context().audio);
     const auto duplicate=Json::parse(R"({"steps":[{"op":"advance","frames":3},
         {"op":"capture","name":"Menu"},{"op":"capture","name":"menu"}]})");
     const auto denied=app.control(duplicate,base);
@@ -1442,7 +1495,7 @@ void mediaReloadTests() {
             for (const auto& p:c.particles)
                 if (textures.insert(p.texture).second) assets.bytes(p.texture);
         }
-        void draw(const Context&, int, int, bool, FrameSample*, bool) override {}
+        void draw(const Context&, int, int, bool, FrameSample*, bool, float) override {}
         Bytes capture() const override { return {}; }
         Json stats() const override { return {{"textures",textures.size()}}; }
         int drawCalls() const override { return 0; }

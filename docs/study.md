@@ -59,6 +59,20 @@ python ifscape.py study templates/locomotion --script course.json --at 24,25,82,
 
 Windows 离线回放使用 `renderHistory` 连续取图时，最多并行编码 8 张 PNG，待编码的原始像素共用 64 MiB 预算。显卡读回、写文件和报告的顺序始终与脚本一致。超出预算会先等待前面的任务，不跳过画面。单张大于预算的图片和表面采样仍同步处理。
 
+要查看 D3D12 [显示插值](build.md#高刷新率下的-3d-运动)，用 `inspect` 运行带 `renderHistory` 的回放，在 `capture` 上指定 `subframe`。数值为从上一步到当前步的比例，范围 0 到 1。下例先取得第 29 步与第 30 步中间的姿势，再取第 30 步。两张图的脚本状态、事件和 HUD 都是第 30 步。没有前一步或发生切镜时均取当前姿势。按比例递增采样才能保留连续的抗锯齿历史。该字段不能与表面分层采样合用。
+
+```json
+{
+  "renderHistory": 4,
+  "windowsRenderer": "d3d12",
+  "steps": [
+    {"op": "advance", "frames": 30},
+    {"op": "capture", "name": "between", "subframe": 0.5},
+    {"op": "capture", "name": "end", "subframe": 1}
+  ]
+}
+```
+
 | 选项 | 用法 |
 |---|---|
 | `--script route.json` | 读取指定路径或工程 `tests/` 下的回放。传 `-` 可从标准输入读取。省略时以无输入运行，默认观察两秒。 |

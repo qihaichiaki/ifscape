@@ -66,7 +66,7 @@ uint seedFor(std::string_view id, std::string_view name, int seed, uint world) {
 }
 } // namespace
 
-void ParticleStream::gather(const Context& c, Images& images, uint immediate, bool enabled) {
+void ParticleStream::gather(const Context& c, Images& images, uint immediate, bool enabled, Presentation& display) {
     layers_.clear();
     dropped_ = 0;
     candidates_ = immediate_ = immediate;
@@ -74,13 +74,13 @@ void ParticleStream::gather(const Context& c, Images& images, uint immediate, bo
         for (const auto& [id, e] : c.world.entities()) {
             if (!e.visible || e.particles3d.empty())
                 continue;
-            const auto m = e.parent.empty() ? e.matrix() : c.world.matrix(id);
+            const auto m = display.object(e.instance, e.parent.empty() ? e.matrix() : c.world.matrix(id));
             const auto size = std::cbrt(std::abs(glm::determinant(glm::mat3(m))));
             if (!(size > 0))
                 continue;
             const auto row = glm::transpose(m);
             for (const auto& [name, p] : e.particles3d) {
-                const Births births(p, c.worldTime);
+                const Births births(p, display.time);
                 const uint count = births.burst + births.flow;
                 if (!count)
                     continue;
