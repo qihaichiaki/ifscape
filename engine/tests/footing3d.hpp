@@ -244,6 +244,20 @@ void footing3DTests() {
         for (int i = 0; i < 8; ++i)
             standing(flat);
         check(stopped.constraints.empty(), "an interrupted swing settles fully");
+        tuning.airborne = true;
+        stopped = {};
+        const auto approaching = standing(lip);
+        check(approaching.y < -.01f && stopped.locks.front().swing && stopped.drop == 0,
+              "an airborne approach can clear a tread without planting");
+        for (int i = 0; i < 5; ++i)
+            standing(flat);
+        check(!stopped.locks.front().lift && stopped.constraints.empty(),
+              "clear air has no vertical correction to release on touchdown");
+        stopped = {};
+        for (auto* p : {&shoe.hip, &shoe.knee, &shoe.joint, &shoe.heel, &shoe.ball, &shoe.tip})
+            p->y += .4f;
+        check(standing(lip) == Vec2(0) && stopped.constraints.empty(),
+              "distant ground cannot steer an airborne shoe");
     }
 
     FootingTuning3D moving;
