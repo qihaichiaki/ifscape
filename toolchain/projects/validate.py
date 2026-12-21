@@ -797,6 +797,21 @@ class Check:
                         numbers="height waveHeight waveScale speed clarity foamWidth reflection waveBands")
             self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
                         unit="reflection waveBands")
+            pools = ocean.get("pools", [])
+            if not isinstance(pools, list) or len(pools) > 8:
+                self.issue("/ocean/pools", "expected up to 8 water pools")
+            else:
+                for i, pool in enumerate(pools):
+                    path = f"/ocean/pools/{i}"
+                    if not isinstance(pool, dict):
+                        self.issue(path, "expected a water pool")
+                        continue
+                    if not vector(pool.get("center"), 3):
+                        self.issue(path + "/center", "expected a 3D center")
+                    if not vector(pool.get("radii"), 2) or min(pool["radii"]) <= 0:
+                        self.issue(path + "/radii", "expected positive X and Z radii")
+                    self.fields(path, pool, numbers="waveHeight waveScale clarity foamWidth")
+                    self.ranges(path, pool, positive="waveScale clarity", nonnegative="waveHeight foamWidth")
         env = self.obj("", data, "environment")
         self.fields(
             "/environment",
@@ -807,7 +822,7 @@ class Check:
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed cloudBands rampPhase stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale clusterPixels contrast warmth tint lookStrength "
-            "irradianceIntensity irradianceBlend irradianceBias "
+            "irradianceIntensity irradianceBlend irradianceBias windGust "
             "reflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA occlusionCulling horizonOcclusion adaptiveRays filmic",
         )
@@ -818,7 +833,7 @@ class Check:
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds cloudBands rampPhase shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness lookStrength irradianceBlend reflections",
+            "temporalSharpness lookStrength irradianceBlend reflections windGust",
         )
         for field, low, high in (
             ("warmth", -1, 1),

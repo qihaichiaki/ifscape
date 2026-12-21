@@ -15,6 +15,7 @@ class Water {
     std::shared_ptr<RawBuffer> grid_;
     Pipeline passes_[3][3][2];
     bool active_{}, traced_{}, motion_{};
+    uint poolCount_{}, impulseCount_{};
 
   public:
     int draw(Device&, const Context&, const SceneData&, bool traced, Viewport, CpuView hdr, CpuView velocity, CpuView z,

@@ -329,6 +329,50 @@ void motionTests() {
     }
     check(sea.sample(xz,9,100).height==sea.height,"large footprints converge to sea level");
     rejects([&]{sea.sample(xz,0,-1);},"invalid ocean query");
+    sea.pools.push_back({{2,3,-4},{2,1},.008f});
+    check(sea.poolAt({3.99f,-4})==1 && sea.poolAt({2,-2.9f})==0,"elliptical local surface");
+    const Vec2 splash{2,-4};
+    sea.ripple(splash,3,.024f,1.5f);
+    const auto rest=sea.sample(xz,5);
+    for (const double t:{3.035,3.15,3.2,3.25}) {
+        const auto hit=sea.sample(xz,t);
+        constexpr float h=.0005f;
+        const float dv=(sea.sample(xz,t+h).height-sea.sample(xz,t-h).height)/(2*h);
+        const float dx=(sea.sample(xz+Vec2(h,0),t).height-sea.sample(xz-Vec2(h,0),t).height)/(2*h);
+        check(hit.pool==1 && std::abs(hit.verticalSpeed-dv)<.002f,"ripple velocity");
+        check(std::abs(dx+hit.normal.x/hit.normal.y)<.002f,"ripple normal");
+    }
+    for (int i=0;i<30;++i) sea.ripple(xz,5+.001*i);
+    check(sea.ripples.size()==Ocean::maxRipples && sea.sample(xz,5).height==rest.height,"bounded wave history");
+    rejects([&]{sea.ripple(xz,6,.025f,-1);},"invalid propagation");
+    Ocean ponds;
+    ponds.height=-3;
+    ponds.pools={{{0,0,0},{3,3},0},{{0,1,0},{1,1},0}};
+    ponds.ripple({0,0},0,.018f);
+    ponds.waveHeight=0;
+    check(ponds.poolAt({0,0})==2 && ponds.sample({1.1f,0},.8).height==0 &&
+          ponds.sample({4,0},.8).height==-3,"pool impulses never leap a bank");
+    check(ponds.sample({.2f,0},.15).height>1 && ponds.sample({.2f,0},1.6).height==1,
+          "ripple crests subside to local surface");
+    Environment breeze;
+    rejects([&]{scene::patch(breeze,{{"windGust",2}});},"invalid wind variation");
+    auto props=scene::snapshot(ponds);
+    check(!props.contains("ripples") && props["pools"].size()==2,"only persistent water parameters serialize");
+    props["pools"][1]["radii"]={1,0};
+    rejects([&]{scene::patch(ponds,props);},"invalid pool size");
+    scene::patch(ponds,{{"speed",.7f}});
+    check(ponds.pools.size()==2 && !ponds.ripples.empty(),"lighting or rejected patch preserves waves");
+    scene::patch(ponds,{{"pools",Json::array()}});
+    check(ponds.pools.empty() && ponds.ripples.empty(),"replacing surfaces clears old impulses");
+    FoliageTrail trail;
+    for (int i=0;i<120;++i) trail.brush({i*.05f,0,0},{3,0,0},i/60.);
+    std::array<Vec4,FoliageTrail::capacity*2> samples{};
+    check(trail.sample(2,samples)==8 && trail.sample(3,samples)==0,"moving trail recoils and clears");
+    trail={};
+    for (int i=0;i<100;++i) trail.brush({2,0,1},{0,0,0},i/60.);
+    check(trail.sample(1.66,samples)==1 && samples[1].z>.3f &&
+          trail.sample(1.97,samples)==1 && samples[1].z<0, "one resting contact then a soft rebound");
+    rejects([&]{trail.brush({}, {}, 0, 0);},"empty brush");
     const auto line=Path3D::fromJson({{0,1,1},{0,1,-2},{0,1,-3},{0,1,-80}});
     check(std::abs(line.length()-81)<1.e-6 && std::abs(line.knot(2)-4)<1.e-6,"arc length of uneven knots");
     check(glm::length(line.at(34).point({2,3,4})-Vec3(2,4,-29))<1.e-5f,"local offsets and inversion");
@@ -587,7 +631,17 @@ return {
     assert(c.ocean({height=1.25,waveHeight=0}).height==1.25)
     local water=c.waterAt(30,-15,2)
     assert(water.height==1.25 and water.normal[2]==1 and water.verticalSpeed==0)
+    assert(c.ocean({pools={{center={1,2,3},radii={1,2},waveHeight=0}}}).pools[1].center[2]==2)
+    assert(c.waterAt(1,3).pool==1 and c.waterAt(1,3).height==2 and c.waterAt(3,3).pool==0)
+    assert(c.ripple3D(1,3,.015,1.6))
+    assert(c.waterAt(1,3).pool==1)
+    c.environment({wind={1,0},windGust=0})
+    assert(c.windAt(0,0)[1]==1 and c.windAt(0,0)[3]==0)
+    c.environment({windGust=1})
+    assert(c.windAt(2,0)[1]~=c.windAt(0,0)[1])
+    c.brush3D({1,0,3},{2,0,0},.9,.3)
     assert(c.ocean(false)==nil and c.waterAt(0,0)==nil)
+    assert(not c.ripple3D(1,3))
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
     local p=c.probe3D("actor",{map="assets/sunset.ibl",size={12,4,6},priority=2})
     assert(p.size[1]==12 and p.projected and p.priority==2)

@@ -462,6 +462,8 @@ struct Environment {
     float mistDensity=0, mistHeight=0, mistHalfHeight=6, mistSun=.12f;
     float moon = 0, nebula = 0, aurora = 0;
     Vec2 wind{1,0}; // horizontal gusts, world X/Z
+    float windGust = 0; // 0..1 spatial variation, zero retains a steady wind
+    Vec3 windAt(Vec2 xz, double worldTime) const;
     std::string ibl; // prefiltered panorama, optional
     float iblIntensity=1, iblRotation=0, iblBackground=0;
     // A shared planar reflection for designated material slots. Zero scale disables it.
@@ -478,15 +480,49 @@ struct Environment {
 struct WaterSample {
     float height=0, verticalSpeed=0;
     Vec3 normal{0,1,0};
+    unsigned pool = 0; // one-based index, zero for the open sea
+};
+struct WaterPool {
+    Vec3 center{};
+    Vec2 radii{1};
+    float waveHeight = .008f, waveScale = .28f, clarity = .34f, foamWidth = .042f;
+};
+struct WaterRipple {
+    Vec2 center{};
+    double start{};
+    float amplitude{}, speed{};
+    unsigned pool{};
+    static constexpr float lifetime = 1.6f;
 };
 struct Ocean {
     Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");
     float height = 0, waveHeight = .24f, waveScale = 1, speed = 1;
     float clarity = 5, foamWidth = 1.4f, reflection = 1;
     float waveBands = 0; // graphic crests, broken specular lines and shallow patches
+    static constexpr size_t maxPools = 8, maxRipples = 12;
+    std::vector<WaterPool> pools;
+    std::vector<WaterRipple> ripples; // runtime only
+    unsigned poolAt(Vec2 xz) const;
+    void ripple(Vec2 xz, double worldTime, float amplitude=.018f, float speed=1.4f);
     // Camera-independent mean surface over a Gaussian footprint in world metres.
     // Radius zero follows the displaced vertices in the near field.
     WaterSample sample(Vec2 xz, double worldTime, float radius=0) const;
+};
+
+// A bounded trail of local influences, sampled in world space. The same
+// positions drive rasterized vegetation, ray geometry and motion vectors.
+struct FoliageTrail {
+    static constexpr size_t capacity = 8;
+    struct Touch {
+        Vec3 feet{}, origin{};
+        Vec2 velocity{};
+        float radius{}, push{};
+        double start{};
+    };
+    std::array<Touch,capacity> touches{};
+    size_t count{};
+    void brush(Vec3 feet, Vec3 velocity, double time, float radius=.84f, float push=.42f);
+    size_t sample(double time, std::array<Vec4,capacity*2>& output) const;
 };
 
 struct CollisionMesh3D;
@@ -504,6 +540,7 @@ public:
     Camera3D camera3d;
     Environment environment;
     std::optional<Ocean> ocean;
+    FoliageTrail foliage; // runtime only
     Vec2 gravity2d{0};
     Vec3 gravity3d{0,-9.81f,0};
     Solver3D solver3d;

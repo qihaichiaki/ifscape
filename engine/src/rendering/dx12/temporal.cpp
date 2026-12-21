@@ -117,6 +117,13 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
     next.camera = camera;
     next.vp = frame.vp;
     next.wind = Vec3(env.wind, float(c.worldTime));
+    next.breeze = {frame.breeze.x, frame.breeze.z};
+    next.brushExtent = frame.brushExtent;
+    frame.oldBrushExtent = last.brushExtent;
+    std::copy(std::begin(frame.brushes), std::end(frame.brushes), next.brushes.begin());
+    frame.breeze.y = last.breeze.x;
+    frame.breeze.w = last.breeze.y;
+    std::copy(last.brushes.begin(), last.brushes.end(), frame.oldBrushes);
     track(scene, next, last);
     frame.previousVP = last.vp;
     // Shadows, AO and the display filter can reduce samples only if the

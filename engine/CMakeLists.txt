@@ -95,6 +95,7 @@ add_library(ifscape_core STATIC
   src/scene/motion3d.cpp
   src/scene/prefabs.cpp
   src/scene/sequence3d.cpp
+  src/scene/weather.cpp
   src/scene/world.cpp
   src/scene/attachments.cpp
   src/scene/joints3d.cpp

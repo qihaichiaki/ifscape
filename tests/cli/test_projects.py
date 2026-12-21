@@ -255,6 +255,25 @@ class ProjectTests(unittest.TestCase):
             write_json(self.scene, scene)
             self.assertTrue(any(i["path"].endswith("/sprite/flash") for i in validate(self.game)["issues"]))
 
+    def test_local_water_and_gusts(self):
+        data = read_object(self.scene)
+        pond = dict(center=[2, .1, -4], radii=[2.3, .9], waveHeight=.007)
+        data.update(environment=dict(wind=[.8, -.4], windGust=.85),
+                    ocean=dict(height=-3, pools=[pond]))
+        write_json(self.scene, data)
+        self.assertTrue(validate(self.game)["ok"])
+        data["environment"]["windGust"] = 1.1
+        data["ocean"]["pools"] = [dict(pond, center=[2, 3], radii=[1, 0], clarity=0, waveHeight=-1),
+                                  dict(pond, radii=False), 7]
+        write_json(self.scene, data)
+        paths = {item["path"] for item in validate(self.game)["issues"]}
+        self.assertLessEqual({"/environment/windGust", "/ocean/pools/0/center", "/ocean/pools/0/radii",
+                              "/ocean/pools/0/clarity", "/ocean/pools/0/waveHeight",
+                              "/ocean/pools/1/radii", "/ocean/pools/2"}, paths)
+        data["ocean"]["pools"] = [pond] * 9
+        write_json(self.scene, data)
+        self.assertIn("/ocean/pools", {item["path"] for item in validate(self.game)["issues"]})
+
     def test_reports_bad_fields_and_multiple_graph_errors(self):
         data = read_object(self.scene)
         data["camera3d"] = {"eye": [0, 1, 0], "target": [0, 1, 0], "near": -1}

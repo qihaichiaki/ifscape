@@ -49,6 +49,10 @@ struct SceneData {
     float4 fieldMix;      // blend, intensity, taps per texel, ray cone diameter
     uint4 decals;         // raw SRV, count, ordered index byte offset, projector byte offset
     float4 planes[6];
+    float4 breeze;        // gust, previous gust, contact count, previous count
+    float4 brushExtent, oldBrushExtent; // lower and upper XZ bounds of the trail
+    float4 brushes[16];   // pairs of xyz/radius and horizontal motion/push
+    float4 oldBrushes[16];
 };
 
 struct MotionData {

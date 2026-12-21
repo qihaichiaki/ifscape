@@ -142,7 +142,8 @@ void Instance::step(const Context& c, Assets& assets, const Entity& e, float dt)
     std::optional<ParticleContacts> world;
     if (input->worldMask)
         world.emplace(c.collision3D(), input->worldMask, e.id, e.parent);
-    solver.move(*input, std::move(target), c.world.environment.wind, float(c.worldTime), dt, world ? &*world : nullptr);
+    const Vec3 flow = c.world.environment.windAt({target.origin.x, target.origin.z}, c.worldTime);
+    solver.move(*input, std::move(target), flow, float(c.worldTime), dt, world ? &*world : nullptr);
     if (!input->proxy.empty())
         proxy.deform(solver);
     for (auto& part : parts)

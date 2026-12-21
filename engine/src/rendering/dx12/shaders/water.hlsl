@@ -17,6 +17,9 @@ struct WaterFrame {
     float4 style;
     float4 wave[4];
     float4 prior[4];
+    float4 basin;
+    float4 rings[12];
+    float4 heights[3];
 };
 StructuredBuffer<WaterFrame> sea : register(t7);
 struct SeaPoint {
@@ -24,7 +27,19 @@ struct SeaPoint {
     centroid float3 world : TEXCOORD0;
     centroid float2 slope : TEXCOORD1;
     float4 old : TEXCOORD2;
+    float ripple : TEXCOORD3;
 };
+// Match scene::rippleSample, including the regularized centre and both
+// edges of the time envelope. Return displacement and radial derivative.
+float2 ringWave(float d, float t, float speed, float amplitude) {
+    if (t<=0 || t>=1.6) return 0;
+    float x=d-speed*t;
+    if (abs(x)>.85) return 0;
+    float gain=amplitude*exp(-18*x*x-1.58*t)*smoothstep(0,.06,t)*smoothstep(0,.42,1.6-t);
+    float s,c;
+    sincos(29*x,s,c);
+    return gain*float2(c,-36*x*c-29*s);
+}
 SeaPoint SeaVS(uint id : SV_VertexID) {
     float4 grid=sea[0].grid;
     uint sides=uint(grid.x);
@@ -36,7 +51,9 @@ SeaPoint SeaVS(uint id : SV_VertexID) {
     // object budget. Extend only the outer band. The original grid,
     // spectrum and sampled world heights stay unchanged near the player.
     float altitude=frame.eyeTime.y-tide.x;
-    bool distant=frame.airLUT.x && !frame.ground.w && altitude>0;
+    float4 basin=sea[0].basin;
+    bool pool=basin.z>0;
+    bool distant=!pool && frame.airLUT.x && !frame.ground.w && altitude>0;
     if(distant){
         float dip=-airTangent(min(AtmosphereKm,altitude*frame.airScale.x));
         float limit=max(50,altitude*sqrt(saturate(1-dip*dip))/max(dip,1e-6));
@@ -44,11 +61,13 @@ SeaPoint SeaVS(uint id : SV_VertexID) {
         // by an ulp when division is lowered to reciprocal multiplication.
         radius=(id/sides)==uint(grid.y) ? limit : min(radius,limit);
     }
-    float2 xz=frame.eyeTime.xz+radius*float2(cos(azimuth),sin(azimuth));
+    float2 radial=float2(cos(azimuth),sin(azimuth));
+    float2 xz=pool ? basin.xy+ring*basin.zw*radial : frame.eyeTime.xz+radius*radial;
     float y=tide.x, old=tide.x;
     float2 slope=0;
     // Suppress only frequencies that the rings can no longer resolve.
     float spacing=max(radius*2*Pi/grid.x,(6+radius)*.693147*grid.z/grid.y);
+    if (pool) spacing=max(basin.z,basin.w)/grid.y;
     [unroll]
     for (uint j=0;j<4;++j) {
         float4 wave=sea[0].wave[j];
@@ -58,7 +77,22 @@ SeaPoint SeaVS(uint id : SV_VertexID) {
         slope+=h*cos(phase)*wave.xy;
         old+=h*sin(phase-wave.z+sea[0].prior[j].z);
     }
+    float ink=0;
+    [loop]
+    for (uint m=0; m<uint(sea[0].style.y); ++m) {
+        float4 event=sea[0].rings[m];
+        float2 delta=xz-event.xy;
+        float d=sqrt(dot(delta,delta)+.0009);
+        if (d>event.z*event.w+.85) continue;
+        float power=sea[0].heights[m/4][m%4];
+        float2 wave=ringWave(d,event.z,event.w,power);
+        y+=wave.x;
+        slope+=wave.y*delta/d;
+        old+=ringWave(d,event.z+(frame.previousWind.z-frame.eyeTime.w),event.w,power).x;
+        ink+=max(0,wave.x);
+    }
     SeaPoint p;
+    p.ripple=ink;
     p.slope=slope;
     p.world=float3(xz.x,y,xz.y);
     p.clip=mul(frame.vp,float4(p.world,1));
@@ -162,7 +196,10 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float2 ds=a.yz*float2(.023,.048)*(1-smoothstep(.30,1.0,pixel));
     ds+=seaInverse(b.yz*float2(.016,.031))*(1-smoothstep(.12,.37,pixel));
     ds+=c.yz*float2(.012,.021)*(1-smoothstep(.055,.16,pixel));
-    float variance=min(1.8,tide.y*4);
+    float2 flow=airflow(world.xz,frame.eyeTime.w,frame.fogWind.zw,frame.breeze.x);
+    float air=lerp(1,clamp(.38+.71*length(flow),.36,2),frame.breeze.x);
+    float variance=min(1.8,tide.y*4)*air;
+    if (sea[0].basin.z>0) variance=max(variance,.32*air);
     float2 slope=i.slope+ds*variance;
     float3 n=normalize(float3(-slope.x,1,-slope.y));
     // A microfacet facing away from the eye cannot send a ray into
@@ -237,6 +274,12 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
         result += light * (strokes * .51 + trail*.13 + spangle * 2.3);
         water = lerp(water,result,sea[0].style.x);
     }
+    // A broken lip of white catches the highest crests. Below it, leave
+    // the reflected sky and refracted bed visible through the returning wave.
+    float lace=lerp(.5, .6*b.x+.4*c.x, 1-smoothstep(.055,.24,pixel));
+    float wake=smoothstep(.003,.021,i.ripple+(.006*lace-.003));
+    wake*=.32+.68*smoothstep(.23,.65,lace);
+    water=lerp(water,sea[0].foam.rgb*(.79*fill+.48*direct),.72*wake);
     water = fog(clamp(water,0,128),-v,distance(frame.eyeTime.xyz,world));
     return cloudSurface(water,world,i.clip.xy);
 }

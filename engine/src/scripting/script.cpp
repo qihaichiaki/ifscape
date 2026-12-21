@@ -1151,10 +1151,27 @@ struct Script::Impl {
             put("z", Vec3(transform[2]));
             return 1;
         }
+        if (op == "windAt")
+            return result(vector(c.world.environment.windAt({scalar(1), scalar(2)}, c.worldTime)));
+        if (op == "brush3D") {
+            check(!drawing, "foliage contacts are unavailable in draw");
+            c.world.foliage.brush(position(1), position(2), c.worldTime, scalar(3, .84f), scalar(4, .42f));
+            return 0;
+        }
+        if (op == "ripple3D") {
+            check(!drawing, "water impulses are unavailable in draw");
+            if (!c.world.ocean)
+                return boolean(false);
+            c.world.ocean->ripple({scalar(1), scalar(2)}, c.worldTime, scalar(3, .018f), scalar(4, 1.4f));
+            return boolean(true);
+        }
         if (op=="waterAt") {
             if (!c.world.ocean) return nullable(nullptr);
             const auto s=c.world.ocean->sample({scalar(1),scalar(2)},c.worldTime,scalar(3,0));
-            return result({{"height",s.height},{"verticalSpeed",s.verticalSpeed},{"normal",vector(s.normal)}});
+            return result({{"height", s.height},
+                           {"verticalSpeed", s.verticalSpeed},
+                           {"normal", vector(s.normal)},
+                           {"pool", s.pool}});
         }
         if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
         if (op == "pointerRay3D") {
@@ -1533,6 +1550,7 @@ struct Script::Impl {
                   "motionWarp3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
+                  "windAt",        "brush3D",       "ripple3D",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "prepareAudio",  "headphones",   "bus",          "reverb",       "soundOcclusion",

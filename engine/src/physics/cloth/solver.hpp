@@ -28,7 +28,7 @@ class Solver {
     std::vector<Vec3> rest;
     std::vector<Face> faces;
     std::vector<Point> points;
-    void move(const Cloth3D&, Anchor target, Vec2 wind, float time, float dt, ParticleContacts* world = nullptr);
+    void move(const Cloth3D&, Anchor target, Vec3 wind, float time, float dt, ParticleContacts* world = nullptr);
     Json inspect(std::optional<size_t> point) const;
     void contacts(Json& result, const Cloth3D& spec) const;
     const Anchor& frame() const { return frame_; }

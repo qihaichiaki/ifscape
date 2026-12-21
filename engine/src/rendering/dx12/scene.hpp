@@ -13,7 +13,8 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 62 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 97 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(FoliageTrail::capacity == 8);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(FinishData) == 12 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);

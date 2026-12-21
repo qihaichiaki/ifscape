@@ -1,6 +1,5 @@
 #include "components.hpp"
 #include "prefabs.hpp"
-#include "swell.hpp"
 #include "assets/assets.hpp"
 #include "audio/soundbank.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -238,6 +237,27 @@ template<class T> Json encode(const std::vector<T>& layers)
     requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D> || std::is_same_v<T,MorphWeight3D>) {
     auto result=Json::array();
     for (const auto& layer:layers) result.push_back(scene::snapshot(layer));
+    return result;
+}
+void decode(const Json& value, std::vector<WaterPool>& pools) {
+    require(value.is_array() && value.size()<=Ocean::maxPools,"expected up to 8 water pools");
+    pools.clear();
+    for (const auto& entry:value) {
+        auto& p=pools.emplace_back();
+        require(entry.is_object(),"expected a water pool");
+        decode(entry.at("center"),p.center);
+        decode(entry.at("radii"),p.radii);
+        if (entry.contains("waveHeight")) decode(entry.at("waveHeight"),p.waveHeight);
+        if (entry.contains("waveScale")) decode(entry.at("waveScale"),p.waveScale);
+        if (entry.contains("clarity")) decode(entry.at("clarity"),p.clarity);
+        if (entry.contains("foamWidth")) decode(entry.at("foamWidth"),p.foamWidth);
+    }
+}
+Json encode(const std::vector<WaterPool>& pools) {
+    auto result=Json::array();
+    for (const auto& p:pools)
+        result.push_back({{"center",encode(p.center)},{"radii",encode(p.radii)},{"waveHeight",p.waveHeight},
+                          {"waveScale",p.waveScale},{"clarity",p.clarity},{"foamWidth",p.foamWidth}});
     return result;
 }
 using Occluders=std::vector<Occluder3D>;
@@ -629,6 +649,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("mistColor",v.mistColor); a("mistSun",v.mistSun);
         a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
         a("wind",v.wind);
+        if (reading || v.windGust != 0) a("windGust",v.windGust);
         a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
         a("iblBackground",v.iblBackground);
         a("irradiance", v.irradiance);
@@ -649,6 +670,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
         a("clarity",v.clarity); a("foamWidth",v.foamWidth); a("reflection",v.reflection);
         a("waveBands", v.waveBands);
+        if (reading || !v.pools.empty()) a("pools",v.pools);
     } else if constexpr (std::is_same_v<Type, Particle>) {
         a("position",v.position); a("velocity",v.velocity); a("acceleration",v.acceleration);
         a("size",v.size); a("endSize",v.endSize); a("color",v.color); a("endColor",v.endColor);
@@ -822,24 +844,6 @@ Mat4 Camera3D::matrix(float aspect) const {
     const Mat4 projection = ortho ? glm::ortho(-h*aspect,h*aspect,-h,h,nearPlane,farPlane)
                                   : glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane);
     return projection * glm::lookAt(eye,target,up);
-}
-WaterSample Ocean::sample(Vec2 xz,double worldTime,float radius) const {
-    require(std::isfinite(worldTime) && finiteVector(xz) && std::isfinite(radius) && radius>=0 &&
-            waveScale>0,"invalid wave query");
-    WaterSample water;
-    water.height=height;
-    Vec2 slope(0);
-    for (const auto& [wave,rate]:scene::spectrum(*this,worldTime)) {
-        const auto k=Vec2(wave);
-        const auto phase=glm::dot(k,xz)+wave.z;
-        const float amplitude=wave.w*std::exp(-.5f*glm::dot(k,k)*radius*radius);
-        water.height+=amplitude*std::sin(phase);
-        const float derivative=amplitude*std::cos(phase);
-        water.verticalSpeed+=derivative*rate;
-        slope+=derivative*k;
-    }
-    water.normal=glm::normalize(Vec3(-slope.x,1,-slope.y));
-    return water;
 }
 void AnimationLayer3D::validate() const {
     require(!animation.empty(),"animation layer needs a clip");
@@ -1198,6 +1202,7 @@ void validateComponent(const Environment& environment) {
             "invalid dynamic reflection settings");
     require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
     require(finiteVector(env.wind),"invalid wind");
+    require(env.windGust>=0 && env.windGust<=1,"expected windGust in [0,1]");
     require(env.mistDensity>=0 && std::isfinite(env.mistDensity) && std::isfinite(env.mistHeight) &&
             env.mistHalfHeight>=.001f && std::isfinite(env.mistHalfHeight) &&
             env.mistSun>=0 && env.mistSun<=1 && finiteVector(env.mistColor),"invalid height fog");
@@ -1214,6 +1219,11 @@ void validateComponent(const Environment& environment) {
             env.haze>=0 && env.sunSize>0 && env.intensity>=0,"invalid atmosphere or sunlight");
 }
 void validateComponent(const Ocean& ocean) {
+    require(ocean.pools.size()<=Ocean::maxPools,"too many water pools");
+    for (const auto& p:ocean.pools)
+        require(finiteVector(p.center) && finiteVector(p.radii) && p.radii.x>0 && p.radii.y>0 &&
+                p.waveHeight>=0 && p.waveScale>0 && p.clarity>0 && p.foamWidth>=0,
+                "invalid pool dimensions or surface parameters");
     require(ocean.waveBands >= 0 && ocean.waveBands <= 1, "expected waveBands in [0,1]");
     require(ocean.waveHeight>=0 && ocean.waveScale>0 && ocean.clarity>0 && ocean.foamWidth>=0 &&
                        ocean.reflection>=0 && ocean.reflection<=1,"invalid ocean surface parameters");
@@ -1273,6 +1283,9 @@ template<class T> void patch(T& value,const Json& changes) {
             require(keys.contains(key),"unknown component field: "+key);
     }
     validateComponent(candidate);
+    if constexpr (std::is_same_v<T,Ocean>) {
+        if (changes.contains("pools")) candidate.ripples.clear();
+    }
     value=std::move(candidate);
 }
 template Json snapshot(const Camera3D&);

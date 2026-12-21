@@ -87,17 +87,63 @@ float4x4 skinMatrix(DrawData item, MeshVertex v) {
     return bones[j.x] * v.weights.x + bones[j.y] * v.weights.y +
            bones[j.z] * v.weights.z + bones[j.w] * v.weights.w;
 }
-float3 windOffset(float3 p, float amplitude, float v, float time, float2 wind) {
+// Same travelling gust as Environment::windAt. The phase is a function of
+// position and simulation time, so a camera cut cannot reset the weather.
+float2 airflow(float2 p, float time, float2 wind, float amount) {
+    if (amount == 0) return wind;
+    float s = time - dot(p, wind) * .132;
+    float crest = smoothstep(.38, 1, .71*sin(.47*s+.36) + .29*sin(1.13*s-.54));
+    float gust = .67 + .22*sin(1.57*s) + .13*sin(3.21*s-.41) + 1.47*crest;
+    float turn = .21*sin(1.07*s) + .11*cos(.51*s);
+    return wind*lerp(1, gust, amount) + float2(-wind.y,wind.x)*turn*amount;
+}
+float3 bendPlant(float3 p, float3 root, bool history) {
+    float h = max(0,p.y-root.y);
+    uint n = uint(history ? frame.breeze.w : frame.breeze.z);
+    if (h <= 0 || n == 0) return p;
+    float4 extent = history ? frame.oldBrushExtent : frame.brushExtent;
+    if (any(root.xz < extent.xy) || any(root.xz > extent.zw)) return p;
+    float2 sum=0;
+    float total=0;
+    float bend=0;
+    [loop]
+    for (uint j=0; j<n; ++j) {
+        float4 at = history ? frame.oldBrushes[2*j] : frame.brushes[2*j];
+        float2 d = root.xz-at.xz;
+        float r2=dot(d,d);
+        if (r2>=at.w*at.w || abs(root.y-at.y)>.88) continue;
+        float4 contact = history ? frame.oldBrushes[2*j+1] : frame.brushes[2*j+1];
+        float k = (1-smoothstep(min(.04,.1*at.w),at.w,sqrt(r2)))*(1-smoothstep(.18,.88,abs(root.y-at.y)));
+        float2 outward = d+contact.xy;
+        float strength = k*contact.z;
+        float w = strength*strength;
+        sum += outward*rsqrt(.009+dot(outward,outward))*strength*w;
+        total += w;
+        bend = max(bend,abs(strength));
+    }
+    // Use the placement pivot rather than distance to each petal. A bloom
+    // bends with its stem and both detail levels keep their rooted position.
+    float2 push = sum/max(.000001,total);
+    float tip = smoothstep(0,.57,h);
+    p.xz += push*tip;
+    p.y -= bend*tip*(.17+.22*tip);
+    return p;
+}
+float3 windOffset(float3 p, float amplitude, float v, float time, float2 wind,
+                  float4x4 object, bool instanced, bool history) {
     if (amplitude == 0) return p;
+    float gust = history ? frame.breeze.y : frame.breeze.x;
+    wind = airflow(p.xz, time, wind, gust);
+    if (instanced) p = bendPlant(p, mul(object,float4(0,0,0,1)).xyz, history);
     float big = dot(p.xz, float2(.31, .19)) + time * 1.62;
     float small = dot(p, float3(1.12, 1.45, .82)) + time * 4.42;
     float a = abs(amplitude) * (amplitude < 0 ? saturate(v) : 1);
-    p.xz += wind * a * (.55 * sin(big) + .21 * sin(small) + .17 * cos(big * 1.97));
+    p.xz += wind * a * (.55 * sin(big) + .21 * sin(small) + .17 * cos(big * 1.97) + .45*gust);
     p.y += length(wind) * a * (.19 * cos(small) + .11 * sin(small * 2.18));
     return p;
 }
-float3 sway(float3 p, float amplitude, float v, float time) {
-    return windOffset(p, amplitude, v, time, frame.fogWind.zw);
+float3 sway(float3 p, DrawData item, float v, float4x4 object) {
+    return windOffset(p, item.properties.y, v, frame.eyeTime.w, frame.fogWind.zw, object, item.flags.w!=0, false);
 }
 #ifdef IFSCAPE_MOTION
 float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
@@ -114,7 +160,7 @@ float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
         old = mul(mul(old, placement(item, index, tint)), item.node);
     } else if (m.skin.x != NoOffset) old = mul(old, skinMatrix(item, v));
     float3 world = mul(old, float4(v.position, 1)).xyz;
-    world = windOffset(world, m.surface.x, v.uv.y, frame.previousWind.z, frame.previousWind.xy);
+    world = windOffset(world, m.surface.x, v.uv.y, frame.previousWind.z, frame.previousWind.xy, old, item.flags.w!=0, true);
     return mul(frame.previousVP, float4(world, 1));
 }
 float4 velocity(Vertex v, float current) {
@@ -149,7 +195,7 @@ Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     } else if (item.flags.z != NoOffset) {
         object = mul(object, skinMatrix(item, v));
     }
-    o.world = sway(mul(object, float4(v.position, 1)).xyz, item.properties.y, v.uv.y, frame.eyeTime.w);
+    o.world = sway(mul(object, float4(v.position, 1)).xyz, item, v.uv.y, object);
     o.clip = mul(frame.vp, float4(o.world, 1));
 #ifdef IFSCAPE_MOTION
     o.oldClip = projectPrior(item, vertexId, instanceId);

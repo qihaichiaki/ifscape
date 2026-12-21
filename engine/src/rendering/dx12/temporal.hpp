@@ -22,6 +22,9 @@ class Temporal {
         Camera3D camera;
         Mat4 vp{1};
         Vec3 wind{};
+        Vec2 breeze{};
+        Vec4 brushExtent{};
+        std::array<Vec4, FoliageTrail::capacity * 2> brushes{};
         std::vector<Mat4> bones;
         std::vector<float> shapes;
         std::unordered_map<Key, MotionData, Key::Hash> items;

@@ -11,7 +11,7 @@ HitVertex hitVertex(DrawData item, uint index, float4x4 object) {
     if (item.flags.z != NoOffset) object = mul(object,skinMatrix(item,v));
     HitVertex o;
     o.p = mul(object,float4(v.position,1)).xyz;
-    o.p = sway(o.p,item.properties.y,v.uv.y,frame.eyeTime.w);
+    o.p = sway(o.p,item,v.uv.y,object);
     float parity;
     o.n = normalMatrix((float3x3)object,v.normal,parity);
     o.tangent = float4(mul((float3x3)object,v.tangent.xyz),v.tangent.w*parity);

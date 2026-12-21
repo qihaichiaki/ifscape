@@ -241,13 +241,15 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             box = part.box;
         }
         item.center = box.center;
-        const float gust = std::abs(item.properties.y) * (glm::length(Vec2(state.fogWind.z, state.fogWind.w)) * 1.4f);
+        const float gust = std::abs(item.properties.y) * glm::length(Vec2(state.fogWind.z, state.fogWind.w)) *
+                               (1.4f + state.breeze.x * 2.8f) +
+                           (stream && item.properties.y != 0 && state.breeze.z > 0 ? 1.f : 0.f);
         item.halfBox = Vec4(box.half, gust);
         item.range = uint4(stream ? stream->count : 1, slots, section.vertexCount, 0);
         item.distances = Vec4(0);
         if (stream) {
             item.range.w = uint(jobs.size());
-            if (item.properties.y != 0 && (state.fogWind.z != 0 || state.fogWind.w != 0))
+            if (item.properties.y != 0 && (state.fogWind.z != 0 || state.fogWind.w != 0 || state.breeze.z > 0))
                 wind.push_back({uint(draws.size()), stream});
             if (stream->count > 16777216u - slots)
                 throw std::runtime_error("D3D12 too many visible-placement candidates (limit 16777216)");
@@ -354,6 +356,18 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.ground = Vec4(radiance(env.ground), camera.ortho ? 1.f : 0.f);
     state.ambient = Vec4(radiance(env.ambient), env.filmic ? 1.f : 0.f);
     state.fogWind = {env.fogStart, env.fogEnd, env.wind.x, env.wind.y};
+    std::array<Vec4, FoliageTrail::capacity * 2> contacts{};
+    const auto count = c.world.foliage.sample(c.worldTime, contacts);
+    state.breeze = {env.windGust, 0, float(count), 0};
+    Vec2 lo(0), hi(0);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& q = contacts[i * 2];
+        const Vec2 root(q.x, q.z);
+        lo = i ? glm::min(lo, root - q.w) : root - q.w;
+        hi = i ? glm::max(hi, root + q.w) : root + q.w;
+    }
+    state.brushExtent = Vec4(lo, hi);
+    std::copy(contacts.begin(), contacts.end(), state.brushes);
     state.grade = {std::exp2(env.exposure), env.bloom, env.vignette, env.saturation};
     state.balance = colorBalance(env);
     currentField_ = env.irradiance;

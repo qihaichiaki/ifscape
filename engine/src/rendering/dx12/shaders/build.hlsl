@@ -42,7 +42,7 @@ void DeformCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
         transform = item.flags.y & PoseTrace ? pose : mul(transform, pose);
     }
     float3 world = mul(transform, float4(v.position, 1)).xyz;
-    positions[job.base + offset] = sway(world, item.properties.y, v.uv.y, frame.eyeTime.w);
+    positions[job.base + offset] = sway(world, item, v.uv.y, transform);
 }
 
 // One TLAS instance per rigid placement or per world-space wind block.

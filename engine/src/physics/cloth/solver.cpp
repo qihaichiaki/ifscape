@@ -455,7 +455,7 @@ void Solver::measureWorld(const Cloth3D& spec, ParticleContacts& world, Vec3 ori
                 worst = {hit.depth, index, std::string(hit.body)};
     }
 }
-void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float dt, ParticleContacts* world) {
+void Solver::move(const Cloth3D& s, Anchor target, Vec3 flow, float time, float dt, ParticleContacts* world) {
     verify(std::abs(glm::determinant(target.basis)) > 1.e-10f, "singular transform");
     const auto metric = glm::transpose(target.basis) * target.basis;
     const auto oldMetric = glm::transpose(frame_.basis) * frame_.basis;
@@ -486,7 +486,7 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
     }
     contacts_ = 0;
     const float h = dt / s.substeps;
-    const Vec3 wind = s.wind + Vec3(flow.x, 0, flow.y) * s.windScale;
+    const Vec3 wind = s.wind + flow * s.windScale;
     const Vec3 shift = travel / float(s.substeps);
     // Preserve the shape of the pinned edge on rapid turns. Linear matrix
     // interpolation would shrink it to a point on a 180 degree turn.

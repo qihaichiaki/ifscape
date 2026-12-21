@@ -15,12 +15,14 @@
 namespace ifscape::render::dx12 {
 namespace {
 constexpr uint sides = 512, bands = 224, count = sides * bands * 6;
+constexpr uint poolBands = 88, poolCount = sides * poolBands * 6;
 constexpr auto sunFormat = DXGI_FORMAT_R16G16_FLOAT;
 struct WaterFrame {
     Vec4 grid, tide, deep, shallow, foam, style;
     Vec4 wave[4], prior[4];
+    Vec4 basin, rings[12], heights[3];
 };
-static_assert(sizeof(WaterFrame) == 14 * 16);
+static_assert(sizeof(WaterFrame) == 30 * 16 && Ocean::maxRipples == 12);
 std::shared_ptr<RawBuffer> rings(Device& d) {
     std::vector<uint> indices;
     indices.reserve(count);
@@ -48,6 +50,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
                 CpuView velocity, CpuView z, uint samples) {
     const bool motion = velocity.ptr != 0;
     active_ = bool(c.world.ocean);
+    poolCount_ = impulseCount_ = 0;
     traced_ = active_ && traced;
     motion_ = active_ && motion;
     const bool soft = traced_ && frame.sunLight.w > 0 && c.world.environment.intensity > 0 &&
@@ -86,12 +89,6 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
     data.deep = Vec4(radiance(Vec3(sea.deep)), sea.clarity);
     data.shallow = Vec4(radiance(Vec3(sea.shallow)), sea.foamWidth);
     data.foam = Vec4(radiance(Vec3(sea.foam)), sea.reflection);
-    const auto waves = scene::spectrum(sea, c.worldTime);
-    const auto old = scene::spectrum(sea, frame.previousWind.z);
-    for (size_t j = 0; j < waves.size(); ++j) {
-        data.wave[j] = waves[j].field;
-        data.prior[j] = old[j].field;
-    }
     auto* cmd = d.cmd.Get();
     const D3D12_INDEX_BUFFER_VIEW ib{grid_->data->GetGPUVirtualAddress(), count * sizeof(uint), DXGI_FORMAT_R32_UINT};
     cmd->IASetIndexBuffer(&ib);
@@ -108,7 +105,63 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
         }
         data.grid.w = float(sun_->light.view.id());
     }
-    cmd->SetGraphicsRootShaderResourceView(9, d.put(std::span<const WaterFrame>(&data, 1)));
+    std::array<WaterFrame, Ocean::maxPools + 1> sheets{};
+    const auto pools = uint(std::min(sea.pools.size(), Ocean::maxPools));
+    for (uint i = 0; i <= pools; ++i) {
+        const WaterPool* pool = i ? &sea.pools[i - 1] : nullptr;
+        if (pool) {
+            // Conservative elliptical support function with a vertical margin
+            // for simultaneous waves and impulses. Keep source IDs for ripples.
+            float margin = 1.07f * pool->waveHeight;
+            for (const auto& r : sea.ripples)
+                if (r.pool == i)
+                    margin += r.amplitude;
+            bool outside = false;
+            for (const auto& plane : frame.planes) {
+                const float extent = std::hypot(plane.x * pool->radii.x, plane.z * pool->radii.y);
+                if (glm::dot(plane, Vec4(pool->center, 1)) + extent + std::abs(plane.y) * margin < -.01f) {
+                    outside = true;
+                    break;
+                }
+            }
+            if (outside)
+                continue;
+            ++poolCount_;
+        }
+        auto& surface = sheets[poolCount_];
+        surface = data;
+        if (pool) {
+            surface.basin = {pool->center.x, pool->center.z, pool->radii.x, pool->radii.y};
+            surface.grid.y = float(poolBands);
+            surface.tide = {pool->center.y, pool->waveHeight, pool->waveScale, data.tide.w};
+            surface.deep.w = pool->clarity;
+            surface.shallow.w = pool->foamWidth;
+        }
+        const auto waves = scene::spectrum(sea, c.worldTime, pool);
+        const auto old = scene::spectrum(sea, frame.previousWind.z, pool);
+        for (size_t j = 0; j < waves.size(); ++j) {
+            surface.wave[j] = waves[j].field;
+            surface.prior[j] = old[j].field;
+        }
+        uint n = 0;
+        for (const auto& r : sea.ripples) {
+            const float age = float(c.worldTime - r.start);
+            if (r.pool != i || age < 0 || age >= WaterRipple::lifetime || n >= Ocean::maxRipples)
+                continue;
+            surface.rings[n] = Vec4(r.center, age, r.speed);
+            surface.heights[n / 4][n % 4] = r.amplitude;
+            ++n;
+        }
+        surface.style.y = float(n);
+        impulseCount_ += n;
+    }
+    const auto start = d.put(std::span<const WaterFrame>(sheets.data(), poolCount_ + 1));
+    const auto drawSheets = [&] {
+        for (uint i = 0; i <= poolCount_; ++i) {
+            cmd->SetGraphicsRootShaderResourceView(9, start + i * sizeof(WaterFrame));
+            cmd->DrawIndexedInstanced(i ? poolCount : count, 1, 0, 0, 0);
+        }
+    };
     if (sun_) {
         const auto mask = sun_->light.write(d);
         const auto dz = sun_->dsv.cpu(0);
@@ -118,7 +171,7 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
         cmd->ClearDepthStencilView(dz, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
         cmd->OMSetRenderTargets(1, &mask, false, &dz);
         cmd->SetPipelineState(shade_.Get());
-        cmd->DrawIndexedInstanced(count, 1, 0, 0, 0);
+        drawSheets();
         sun_->light.read(d);
         const CpuView targets[]{hdr, velocity};
         cmd->OMSetRenderTargets(motion ? 2 : 1, targets, false, &z);
@@ -126,15 +179,17 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
         d.mark("oceanSun");
     }
     cmd->SetPipelineState(pass.Get());
-    cmd->DrawIndexedInstanced(count, 1, 0, 0, 0);
+    drawSheets();
     d.mark("ocean");
-    return 1 + int(soft);
+    return (1 + int(soft)) * int(poolCount_ + 1);
 }
 Json Water::stats() const {
     return {{"enabled", active_},
             {"rayTracing", traced_},
             {"motion", motion_},
-            {"triangles", active_ ? count / 3 : 0},
+            {"pools", poolCount_},
+            {"ripples", impulseCount_},
+            {"triangles", active_ ? (count + poolCount * poolCount_) / 3 : 0},
             {"indexBytes", grid_ ? grid_->capacity : 0},
             {"shadowBytes", bytes()}};
 }
