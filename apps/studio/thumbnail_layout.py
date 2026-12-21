@@ -75,7 +75,7 @@ def picture(entry, files, digests, lighting, *, read_material=None):
             # Force the authored near mesh. Screen size in a contact sheet
             # must not select an unrelated LOD or influence another tile.
             for field in ("lodModel", "lodDistance", "cullDistance", "fadeDistance", "nearFade", "nearFadeHeight",
-                          "nearFadeNode"):
+                          "nearFadeNode", "cutaway"):
                 mesh.pop(field, None)
             model = mesh["model"]
             info = files.get(model, {})

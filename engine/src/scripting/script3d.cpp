@@ -164,7 +164,7 @@ Json buoyancy(const Context& c, const Json& hull, const Json& options) {
             {"rotation", vec(state.rotation(yaw))}};
 }
 
-Json camera(Context& c, const Json& patch, const Json& pointer) {
+Json camera(Context& c, const Json& patch, const Json& pointer, const Json& cutaway) {
     auto& camera = c.world.camera3d;
     std::optional<PointerOrbit3D> orbit;
     if (!pointer.is_null()) {
@@ -191,9 +191,25 @@ Json camera(Context& c, const Json& patch, const Json& pointer) {
         if (c.input.held("POINTER_LOCK") && !c.input.pressed("POINTER_LOCK") && c.input.delta != Vec2(0))
             o.lastMotion = c.frame;
     }
+    std::optional<Cutaway3D> window;
+    if (!cutaway.is_null()) {
+        if (patch.is_null())
+            throw std::invalid_argument("a cutaway requires a camera write");
+        fields(cutaway, {"center", "height", "radius", "feather"});
+        auto& k = window.emplace();
+        k.center = point(cutaway.at("center"));
+        k.height = number(cutaway, "height", k.height);
+        k.radius = number(cutaway, "radius", k.radius);
+        k.feather = number(cutaway, "feather", k.feather);
+        if (k.height < 0 || k.height > 10000 || k.radius < .001f || k.radius > 10000 || k.feather < .001f ||
+            k.feather > 10000)
+            throw std::invalid_argument("cutaway height must be 0..10000 m, radius and feather .001..10000 m");
+    }
     auto data = component(camera, patch);
-    if (!patch.is_null())
+    if (!patch.is_null()) {
         camera.pointer = std::move(orbit);
+        camera.cutaway = std::move(window);
+    }
     return data;
 }
 Json raycast(const Context& c, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask) {

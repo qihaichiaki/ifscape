@@ -84,17 +84,42 @@ float threshold(uint2 p) {
     }
     return (float(rank) + .5) / 64.0;
 }
-float proximityCoverage(float3 world, float fade) {
-    if (fade <= 0) return 1 + fade;
-    return smoothstep(.5, 1.0, distance(world, frame.eyeTime.xyz) / fade);
+// Closest point on the subject's vertical axis to this *view ray*.
+// Evaluate lateral distance at the fragment, but gate by the subject's
+// own depth on that ray. A post just behind a shoulder stays intact.
+float cutawayCoverage(float3 delta, float d2) {
+    if (d2 >= frame.cutawaySize.z) return 1;
+    float d = sqrt(max(d2, 1.e-10));
+    float3 ray = delta / d;
+    float3 axis = frame.cutaway.xyz;
+    float h = frame.cutawaySize.x;
+    axis.y += clamp((ray.y * dot(ray, axis) - axis.y) / max(1.e-5, 1 - ray.y * ray.y), -h, h);
+    float along = dot(ray, axis);
+    if (along <= d) return 1;
+    float t = d / along;
+    float gap = length(axis * t - delta);
+    float inner = frame.cutaway.w * lerp(.76, 1.0, t);
+    float clear = 1 - smoothstep(inner, inner + frame.cutawaySize.y, gap);
+    return 1 - clear * smoothstep(.005, .125, along - d);
+}
+bool proximityActive(DrawData item) {
+    return item.detail.x != 0 || (item.flags.y & Cutaway) != 0;
+}
+float proximityCoverage(float3 world, DrawData item) {
+    float3 delta = world - frame.eyeTime.xyz;
+    float d2 = dot(delta, delta);
+    float fade = item.detail.x;
+    float visibility = fade <= 0 ? 1 + fade : smoothstep(.5, 1.0, sqrt(d2) / fade);
+    if (item.flags.y & Cutaway) visibility = min(visibility, cutawayCoverage(delta, d2));
+    return visibility;
 }
 void coverage(Vertex i, DrawData item) {
     if (i.weight < 1) {
         float test = threshold(uint2(i.clip.xy));
         if (i.weight < 0 ? test < -i.weight : test >= i.weight) discard;
     }
-    if (item.detail.x != 0) {
-        float v = proximityCoverage(i.world, item.detail.x);
+    if (proximityActive(item)) {
+        float v = proximityCoverage(i.world, item);
         if (v < threshold(uint2(i.clip.yx))) discard;
     }
 }

@@ -7,7 +7,7 @@
 #include <ifscape/spring3d.hpp>
 
 namespace ifscape::script3d {
-Json camera(Context&, const Json& patch, const Json& pointer);
+Json camera(Context&, const Json& patch, const Json& pointer, const Json& cutaway);
 Json environment(World& world, const Json& patch);
 Json ocean(World& world, const Json& patch);
 Json light(Entity& e, const Json& patch);

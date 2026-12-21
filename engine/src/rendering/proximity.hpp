@@ -3,6 +3,18 @@
 #include <ifscape/ifscape.hpp>
 
 namespace ifscape::render {
+struct Sightline {
+    Vec4 axis{0}, size{0};
+};
+inline Sightline sightline(const Camera3D& camera) {
+    if (camera.ortho || !camera.cutaway)
+        return {};
+    const auto& k = *camera.cutaway;
+    const auto delta = k.center - camera.eye;
+    const float span = glm::length(delta) + k.height * .5f;
+    return {Vec4(delta, k.radius), Vec4(k.height * .5f, k.feather, span * span, 0)};
+}
+
 // Positive values request per-fragment range fading. A negative value is
 // the fraction hidden for the entire mesh. Zero is the fully visible path.
 inline float proximityFade(const Mesh& mesh, const Mat4& transform, Vec3 eye, Vec3 base = Vec3(0)) {

@@ -236,6 +236,9 @@ void Stage::gather(const Context& c,bool effects) {
     if (effects) probes_.gather(c.world);
     wind_=c.world.environment.wind;
     viewer_ = c.world.camera3d.eye;
+    const auto window = sightline(c.world.camera3d);
+    cutaway_ = window.axis;
+    cutawaySize_ = window.size;
     time_=c.worldTime;
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
@@ -367,7 +370,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             return !p.terrainTarget && !other.stream && other.geometry == &p && other.palette == item.palette &&
                    other.morph == item.morph && other.base == item.base && other.mirrored == item.mirrored &&
                    (other.surface == &s || *other.surface == s) && n.doubleSided == m.doubleSided &&
-                   (shadow || mirror || other.nearFade == item.nearFade) &&
+                   (shadow || mirror || (other.nearFade == item.nearFade && n.cutaway == m.cutaway)) &&
                    (shadow || (other.probes == item.probes && n.metallic == m.metallic && n.roughness == m.roughness &&
                                n.emissive == m.emissive && n.unlit == m.unlit && n.receiveShadow == m.receiveShadow)) &&
                    (!track || !item.palette || temporal_->compatibleSkin(other.owner, p.drawOrder));
@@ -427,6 +430,12 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",focus?std::max(.4f,mat.cutoff):mat.cutoff);
         if (!shadow) program.set("nearFade",mirror?0.f:item.nearFade);
+        if (!shadow && !picking) {
+            const bool reveal = !mirror && m.cutaway && cutaway_.w > 0;
+            program.set("cutaway", reveal ? cutaway_ : Vec4(0));
+            if (reveal)
+                program.set("cutawaySize", cutawaySize_);
+        }
         const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
         if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));

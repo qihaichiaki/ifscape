@@ -46,7 +46,7 @@ uint distribute(float weight, uint2 p, uint samples, inout bool fractional) {
 uint surfaceMask(Vertex i, DrawData item, out bool fractional) {
     fractional = false;
     [branch]
-    if (i.weight >= 1 && item.detail.x == 0) return ~0u;
+    if (i.weight >= 1 && !proximityActive(item)) return ~0u;
     uint samples = GetRenderTargetSampleCount();
     if (samples <= 1) {
         coverage(i, item);
@@ -58,8 +58,8 @@ uint surfaceMask(Vertex i, DrawData item, out bool fractional) {
         mask = distribute(abs(i.weight), p, samples, fractional);
         if (i.weight < 0) mask = ~mask;
     }
-    if (item.detail.x != 0) {
-        float v = proximityCoverage(i.world, item.detail.x);
+    if (proximityActive(item)) {
+        float v = proximityCoverage(i.world, item);
         mask &= distribute(v, p.yx + uint2(1, 0), samples, fractional);
     }
     mask &= (1u << samples) - 1;

@@ -510,6 +510,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("nearFadeHeight", v.nearFadeHeight);
         if (reading || !v.nearFadeNode.empty())
             a("nearFadeNode", v.nearFadeNode);
+        if (reading || v.cutaway)
+            a("cutaway", v.cutaway);
         if (reading || !v.layers.empty())
             a("layers", v.layers);
         if (reading || !v.constraints.empty())

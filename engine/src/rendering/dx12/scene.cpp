@@ -225,6 +225,8 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             clusterCommands += section.clusterCommands;
         }
         item.detail = {nearFade, weight, terrainWeight, section.material.groundHeightBlend};
+        if (mesh.cutaway && state.cutaway.w > 0)
+            item.flags.y |= Cutaway;
         item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
         item.trace = uint4(0, 0, NoOffset, NoOffset);
         const Box shift = section.morph ? shape(item, *section.morph, pose) : Box{};
@@ -349,6 +351,9 @@ void Scene::environment(const Context& c, Viewport viewport) {
     for (auto& plane : state.planes)
         plane /= glm::length(Vec3(plane));
     state.eyeTime = Vec4(camera.eye, float(display.time));
+    const auto window = sightline(camera);
+    state.cutaway = window.axis;
+    state.cutawaySize = window.size;
     state.sunDir = Vec4(glm::normalize(env.direction), env.sunSize);
     state.sunLight = Vec4(radiance(env.sun) * env.intensity, env.shadows ? 1.f : 0.f);
     state.photons = uint4(0);

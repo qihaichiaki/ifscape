@@ -97,6 +97,7 @@ private:
     std::map<std::string, PlacementBuffer> placements_;
     PlacementLayout placementLayout_;
     Vec3 viewer_{};
+    Vec4 cutaway_{0}, cutawaySize_{0};
     std::vector<uint8_t> visibleNodes_; // scratch reused for every filtered submission
     MorphStreams morphs_;
     std::vector<Item> items_;

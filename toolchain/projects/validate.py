@@ -35,7 +35,7 @@ def vector(value, size):
 
 SIMPLE_MESH = frozenset(
     "model color texture castShadow receiveShadow unlit doubleSided metallic roughness emissive "
-    "lodModel lodDistance cullDistance fadeDistance nearFade nearFadeHeight".split()
+    "lodModel lodDistance cullDistance fadeDistance nearFade nearFadeHeight cutaway".split()
 )
 
 
@@ -701,7 +701,7 @@ class Check:
         self.fields(
             where,
             mesh,
-            flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
+            flags="castShadow receiveShadow loop unlit doubleSided blendLoop cutaway",
             numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
             "fadeSeconds lodDistance cullDistance fadeDistance nearFade nearFadeHeight",
             colors="color",

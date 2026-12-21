@@ -779,6 +779,11 @@ return {
     for (const auto bad : {"c.layer3D('actor',3,{animation='wave'})",
                            "c.layer3D('actor',1,{animation='wave',weight=2})",
                            "c.camera3D({eye={0,2,-2}})",
+                           "c.camera3D(nil,nil,{center={1,2,3}})",
+                           "c.camera3D({fov=49},nil,{center={1,2,3},radius=0})",
+                           "c.camera3D({fov=49},nil,{center={1,2,3},height=-1})",
+                           "c.camera3D({fov=49},nil,{center={1,2,3},feather=0})",
+                           "c.camera3D({fov=49},nil,{center={1,2,3},other=2})",
                            "c.environment({blom=2})",
                            "c.environment({caustics={at={1,2,3},radius=2,resolution=400}})",
                            "c.environment({caustics={at={0,0,0},radius=0}})",
@@ -1289,7 +1294,8 @@ return {update=function(c)
     local x,z=math.sin(yaw),math.cos(yaw)
     local p={eye={.4*z+4*x,1,4*z-.4*x},target={.4*z,1,-.4*x}}
     if c.held("Z") then c.camera3D(p) return end
-    c.camera3D(p,{pivot={0,1,0},sensitivity={.2,.1},pitch={-30,35},radius=.16})
+    c.camera3D(p,{pivot={0,1,0},sensitivity={.2,.1},pitch={-30,35},radius=.16},
+               {center={x,1,0},height=1.2,radius=.42,feather=.31})
     assert(math.abs(c.camera3D().eye[1]-p.eye[1])<.0001)
 end}
 )lua";
@@ -1304,6 +1310,12 @@ end}
     view.begin(c,.3f);
     const Vec3 rest(.4f,1,4);
     check(view.camera.eye==rest,"ignore initial pointer warp");
+    const auto window=render::sightline(c.world.camera3d);
+    check(window.axis==Vec4(-.4f,0,-4,.42f) && window.size.y==.31f && window.size.x==.6f,
+          "cutaway tracks a world point independently of the viewing axis");
+    auto ortho=c.world.camera3d;
+    ortho.ortho=true;
+    check(render::sightline(ortho).axis==Vec4(0),"no perspective cutaway in orthographic mode");
     c.input.move({200,0});
     view.begin(c,.7f);
     const auto goal=Vec3(Transform{{0,0,0},{0,20,0}}.matrix()*Vec4(rest,1));
@@ -1313,6 +1325,8 @@ end}
     check(glm::distance(view.camera.eye,goal)<1.e-5f,"preview is absolute, never accumulated twice");
     app.tick();
     view.begin(c,.04f);
+    check(view.camera.cutaway && std::abs(view.camera.cutaway->center.x-.04f*std::sin(glm::radians(20.f)))<1.e-5f,
+          "the cutaway follows the interpolated actor, independent of the pointer's presentation angle");
     check(glm::distance(view.camera.eye,goal)<1.e-5f && c.input.delta==Vec2(0) &&
           glm::distance(c.world.camera3d.eye,goal)<1.e-5f,"a consumed turn does not rewind at tick rollover");
     c.input.move({550,0});
@@ -1327,6 +1341,8 @@ end}
     c.input.key("Z",true);
     app.tick();
     check(!c.world.camera3d.pointer,"ordinary camera write ends tracking");
+    check(!c.world.camera3d.cutaway && render::sightline(c.world.camera3d).axis==Vec4(0),
+          "ordinary camera write ends cutaway");
 }
 void runtimeTests() {
     pointerViewTests();

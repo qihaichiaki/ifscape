@@ -67,6 +67,14 @@ class ModelNodes(unittest.TestCase):
             self.entity["mesh"]["nodes"] = bad
             self.assertTrue(any(p["path"].endswith("/mesh/nodes") for p in self.check()), bad)
 
+    def test_cutaway_is_opt_in_per_mesh(self):
+        mesh = self.entity["mesh"]
+        mesh["cutaway"] = True
+        self.assertFalse(self.check())
+        for bad in (1, "true", [], None):
+            mesh["cutaway"] = bad
+            self.assertIn("/cutaway", str(self.check()), bad)
+
     def test_near_fade_follows_a_shared_node_and_needs_an_axis(self):
         mesh = self.entity["mesh"]
         mesh.update(nearFade=1, nearFadeNode="Rack")

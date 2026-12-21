@@ -53,6 +53,8 @@ struct SceneData {
     float4 brushExtent, oldBrushExtent; // lower and upper XZ bounds of the trail
     float4 brushes[16];   // pairs of xyz/radius and horizontal motion/push
     float4 oldBrushes[16];
+    float4 cutaway;        // relative midpoint, clear radius
+    float4 cutawaySize;    // half height, feather, squared far bound
 };
 
 struct MotionData {
@@ -149,4 +151,5 @@ static const uint Transmissive = 256u, VolumeBoundary = 512u;
 static const uint Clustered = 1024u;
 static const uint Illustrated = 2048u;
 static const uint FiberAxis = 4096u;
+static const uint Cutaway = 8192u;
 static const uint Cel = 1u, Skin = 2u, Face = 3u, Hair = 4u, Eye = 5u, Foliage = 6u;

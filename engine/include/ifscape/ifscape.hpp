@@ -210,6 +210,8 @@ struct Mesh {
     // Optional animated midpoint of the fade axis, e.g. a seated pelvis.
     // The axis follows the actor's up direction, independent of bone roll.
     std::string nearFadeNode;
+    // Allow the camera to fade only the foreground blocking its subject.
+    bool cutaway = false;
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
     std::vector<MorphWeight3D> morphs;
@@ -383,6 +385,12 @@ struct PointerOrbit3D {
     std::string ignore;
     uint64_t lastMotion{}; // last tick that folded mouse movement into the view
 };
+// Vertical segment at the subject in world space. Camera rays through
+// its silhouette may remove foreground coverage on opted-in meshes.
+struct Cutaway3D {
+    Vec3 center{};
+    float height = 0, radius = .4f, feather = .24f;
+};
 struct Camera3D {
     Vec3 eye{0,4,8}, target{0,1,0}, up{0,1,0};
     float fov = 55, height = 12, nearPlane = .1f, farPlane = 150;
@@ -394,6 +402,7 @@ struct Camera3D {
     float focusRadius = 0; // D3D12 half-width in metres of an artistic in-focus interval.
     uint32_t shot = 0; // Render history continuity only. Not stored in scene files.
     std::optional<PointerOrbit3D> pointer; // runtime only, opt in on each camera write
+    std::optional<Cutaway3D> cutaway;      // likewise, independent of pointer control
     float focusDistance() const { return focus>0 ? focus : glm::distance(eye,target); }
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;

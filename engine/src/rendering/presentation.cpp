@@ -22,6 +22,13 @@ Camera3D blendCamera(const Camera3D& a, const Camera3D& b, float t) {
         out.focus = glm::mix(a.focusDistance(), b.focusDistance(), t);
     out.aperture = glm::mix(a.aperture, b.aperture, t);
     out.focusRadius = glm::mix(a.focusRadius, b.focusRadius, t);
+    if (a.cutaway && b.cutaway) {
+        auto& k = *out.cutaway;
+        k.center = glm::mix(a.cutaway->center, b.cutaway->center, t);
+        k.height = glm::mix(a.cutaway->height, b.cutaway->height, t);
+        k.radius = glm::mix(a.cutaway->radius, b.cutaway->radius, t);
+        k.feather = glm::mix(a.cutaway->feather, b.cutaway->feather, t);
+    }
     return out;
 }
 // A mouse sample can arrive between fixed steps. Keep the actor and pivot

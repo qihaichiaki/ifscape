@@ -190,7 +190,7 @@ void main() {
         uvec2 pixel=uvec2(gl_FragCoord.xy);
         int mask=fadeMask(abs(lodWeight),pixel);
         if (lodWeight<0.0) mask=~mask;
-        if (nearFade!=0.0)
+        if (nearFade!=0.0 || cutaway.w>0.0)
             mask&=fadeMask(nearCoverage(eye,world,nearFade),pixel.yx+uvec2(1u,0u));
         if ((mask&((1<<fadeSamples)-1))==0) discard;
         gl_SampleMask[0]=mask;
@@ -242,7 +242,8 @@ void main() {
         // a fractional coverage tap still had to be spatially distributed.
         float leftover=fract(abs(lodWeight)*float(fadeSamples));
         if (fadeSamples>1 && (min(leftover,1.0-leftover)>.001 ||
-                              nearFade<0.0 || (nearFade>0.0 && distance(eye,world)<nearFade)))
+                              nearFade<0.0 || (nearFade>0.0 && distance(eye,world)<nearFade) ||
+                              (cutaway.w>0.0 && nearCoverage(eye,world,nearFade)<1.0)))
             velocity.w=-velocity.w;
     }
 #endif
