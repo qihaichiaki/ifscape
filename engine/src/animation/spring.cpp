@@ -21,7 +21,8 @@ Vec3 rate(Vec3 displacement, float seconds, float limit) {
 }
 struct Particle {
     Vec3 source, target;          // interpolated animated segment
-    Vec3 pivot, tip, acceleration;
+    Vec3 pivot, tip, acceleration, axis;
+    float length;
     glm::quat swing;              // absolute swing from authored world orientation
 };
 struct Capsule {
@@ -54,6 +55,23 @@ bool separate(Particle& a, Particle& b, float fraction) {
     return true;
 }
 
+// Preserve the animated curvature. Interpolate displacement at the middle
+// joint using segment lengths, and share the correction among ALL movable
+// endpoints. A one-way correction from parent to child amplifies each tiny
+// swing down a long chain until the tail oscillates even under steady wind.
+void bend(Particle* a, Particle& b, Particle& c, float stiffness) {
+    const float t = b.length / (b.length + c.length);
+    const float s = a ? 1 - t : 0;
+    Vec3 residual = (b.tip - b.target) - t * (c.tip - c.target);
+    if (a)
+        residual -= s * (a->tip - a->target);
+    const Vec3 correction = residual * (stiffness / (1 + s * s + t * t));
+    if (a)
+        a->tip += s * correction;
+    b.tip -= correction;
+    c.tip += t * correction;
+}
+
 // A cone in animated space, not relative to gravity. It remains meaningful
 // when an authored curl points up, or a skirt is already raised by a knee.
 Vec3 direction(Vec3 candidate, Vec3 axis, const SpringProfile::Group& g) {
@@ -70,13 +88,9 @@ Vec3 direction(Vec3 candidate, Vec3 axis, const SpringProfile::Group& g) {
 }
 void project(Particle& p, const SpringProfile::Group& group, const std::vector<Capsule>& capsules,
              float radius, size_t& contacts) {
-    const Vec3 rest = p.target - p.source;
-    const float length = glm::length(rest);
-    if (!(length > 1.e-6f && length < 1.e6f))
-        throw std::invalid_argument("spring3D cannot orient a collapsed bone");
-    const Vec3 axis = rest / length;
+    const auto axis = p.axis;
     auto d = direction(p.tip - p.pivot, axis, group);
-    p.tip = p.pivot + length * d;
+    p.tip = p.pivot + p.length * d;
     for (auto index : group.colliders) {
         const auto& c = capsules[index];
         const Vec3 nearest = c.a + c.ab * std::clamp(glm::dot(c.ab, p.tip - c.a) * c.inv, 0.f, 1.f);
@@ -87,7 +101,7 @@ void project(Particle& p, const SpringProfile::Group& group, const std::vector<C
         ++contacts;
         const Vec3 normal = distance2 > eps2 ? separation / std::sqrt(distance2) : axis;
         d = direction(nearest + r * normal - p.pivot, axis, group);
-        p.tip = p.pivot + length * d;
+        p.tip = p.pivot + p.length * d;
     }
     // The cone excludes antipodes, so shortest-arc transport is continuous.
     p.swing = glm::normalize(glm::quat(1.f + glm::dot(axis, d), glm::cross(axis, d)));
@@ -189,10 +203,31 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             // may vanish, in which case prefer the current axis.
             if (length2(p.target - p.source) <= eps2)
                 p.target = p.source + (joint.target - joint.pivot);
+            p.length = glm::length(p.target - p.source);
+            if (!(p.length > 1.e-6f && p.length < 1.e6f))
+                throw std::invalid_argument("spring3D cannot orient a collapsed bone");
+            p.axis = (p.target - p.source) / p.length;
             const float k = g.omega * g.omega;
             const Vec3 velocity = (joint.velocity + h * (p.acceleration - k * joint.offset)) /
                                   (1 + h * (2 * g.damping * g.omega + g.drag + h * k));
             p.tip = p.target + joint.offset + h * velocity;
+        }
+
+        // One bending pass per substep. Do not couple a dangling accessory
+        // to an unrelated segment or a driver on a different branch.
+        for (size_t i = 0; i < n; ++i) {
+            const auto& link = spec.links[i];
+            const float strength = spec.groups[link.group].bend;
+            if (strength == 0 || !link.parent)
+                continue;
+            const auto& parent = spec.links[*link.parent];
+            if (parent.group != link.group || parent.child != link.node)
+                continue;
+            Particle* a = nullptr;
+            if (parent.parent && spec.links[*parent.parent].child == parent.node &&
+                spec.links[*parent.parent].group == link.group)
+                a = &particles[*parent.parent];
+            bend(a, particles[*link.parent], particles[i], strength);
         }
 
         size_t contacts = 0;
@@ -222,10 +257,6 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                 if (link.parent) {
                     const auto& parent = particles[*link.parent];
                     p.pivot = parent.pivot + parent.swing * (p.source - parent.source);
-                    // Preserve local curvature of styled strands and folds.
-                    // Apply this once per substep, not once per contact pass.
-                    if (iteration == 0 && g.bend > 0 && spec.links[*link.parent].group == link.group)
-                        p.tip = glm::mix(p.tip, p.pivot + parent.swing * (p.target - p.source), g.bend);
                 }
                 project(p, g, colliders, link.radius * scale, contacts);
             }

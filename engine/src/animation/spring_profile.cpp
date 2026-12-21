@@ -142,8 +142,6 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
                 drivers[link.node] = pending.size();
                 if (i + 1 < nodes.size()) {
                     link.child = node(nodes[i + 1]);
-                    if (rig.nodes[*link.child].parent != int(link.node))
-                        throw std::invalid_argument(name + ": expected direct parent of " + nodes[i + 1].dump());
                 } else {
                     link.tip = point(chain.at("tip"));
                     if (glm::dot(link.tip, link.tip) < 1.e-12f)
@@ -160,6 +158,20 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             }
             previous = start;
         }
+    }
+
+    // Exporters often insert many unweighted helpers between two skin
+    // joints. A single longer link may span them, but it may not skip an
+    // independently simulated driver. Validate after seeing every chain.
+    for (const auto& link : pending) {
+        if (!link.child)
+            continue;
+        int parent = rig.nodes[*link.child].parent;
+        while (parent >= 0 && !drivers[parent])
+            parent = rig.nodes[parent].parent;
+        if (parent != int(link.node))
+            throw std::invalid_argument("spring3D expected the nearest driven ancestor of #" +
+                                        std::to_string(*link.child));
     }
 
     // Solve parent before child, even when a stitched row or an accessory

@@ -99,22 +99,59 @@ void springTests() {
     check(report.reset && report.rmsSpeed == 0 && report.maxOffset < .00001f,
           "spring3D flutter has no energy without relative flow");
     auto control = mesh;
-    tick.wind = {4, 0, 0};
+    tick.wind = {.9f, 0, 0};
+    float transverse = 0;
     for (int i = 0; i < 20; ++i) {
         report = advanceSprings(rig, mesh, identity, hair, tick);
         advanceSprings(rig, control, identity, hair, tick);
+        transverse = std::max(transverse, std::abs(mesh.springs->joints[1].offset.z));
     }
     auto strand = rig.evaluate(mesh);
     const Vec3 root = strand.matrices[2][3], mid = strand.matrices[1][3], end = strand.matrices[0][3];
-    check(report.rmsSpeed > .001f && std::abs(end.z) > .001f && strand.matrices == rig.evaluate(control).matrices,
+    check(report.rmsSpeed > .001f && transverse > .001f && strand.matrices == rig.evaluate(control).matrices,
           "spring3D repeatable transverse motion under steady flow");
-    check(glm::length((mid - root) - (end - mid)) < 1.e-5f, "spring3D bend transports parent swing");
+    check(glm::length((mid - root) - (end - mid)) < .001f, "spring3D bend keeps the authored curvature");
+
+    Rig ribbon;
+    Json chain = Json::array();
+    for (int i = 0; i <= 18; ++i) {
+        auto& node = ribbon.nodes.emplace_back();
+        node.parent = i - 1;
+        ribbon.parents.push_back(i - 1);
+        node.translation = Vec3(0, -.044f, -.016f);
+        chain.push_back("#" + std::to_string(i));
+    }
+    ribbon.hierarchy.build(ribbon.nodes);
+    auto ribbonData = Json::parse(R"({
+        "schema":"ifscape.spring/1","substeps":3,"iterations":2,
+        "groups":[{"bend":0.06,"taper":1.2,"frequency":1.3,"damping":0.44,"drag":3,"limit":38}]
+    })");
+    ribbonData["groups"][0]["chains"] = Json::array({chain});
+    const auto tail = std::make_shared<const SpringProfile>(ribbon, mesh.model, ribbonData);
+    tick.wind = {1, 0, 0};
+    for (int i = 0; i < 240; ++i)
+        report = advanceSprings(ribbon, mesh, identity, tail, tick);
+    check(report.maxOffset > .015f && report.maxOffset < .08f && report.rmsSpeed < .001f,
+          "spring3D a long ribbon settles without runaway bend feedback");
+
+    auto sparse = layers;
+    sparse["groups"][0]["chains"] = Json::parse(R"([["l","l-tip"]])");
+    const auto guides = compile(sparse);
+    for (int i = 0; i < 24; ++i)
+        advanceSprings(rig, mesh, identity, guides, tick);
+    const auto coiffure = rig.evaluate(mesh);
+    const Vec3 helper = coiffure.matrices[1][3], tip = coiffure.matrices[0][3];
+    check(tip.x > root.x + .013f && glm::length((helper - root) - (tip - helper)) < 1.e-5f,
+          "spring3D helper between two selected guides shares the driven motion");
+    sparse["groups"][1]["chains"].push_back(Json::parse(R"(["l-mid","l-tip"])"));
+    rejects([&] { compile(sparse); }, "spring3D may not skip another driver");
 
     auto overlap = layers;
     overlap["groups"][0].update(Json::parse(R"({"bend":0,"flutter":0})"));
     const auto inner = compile(overlap);
     overlap["separations"] = Json::parse(R"([{"a":"l-mid","b":"r-mid","fraction":0.75}])");
     const auto outer = compile(overlap);
+    tick.wind = {4, 0, 0};
     for (int i = 0; i < 60; ++i) {
         advanceSprings(rig, control, identity, inner, tick);
         report = advanceSprings(rig, mesh, identity, outer, tick);
