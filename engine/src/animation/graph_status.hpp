@@ -32,6 +32,8 @@ inline Json frameStatus(const Mesh& mesh, const AnimationFrame3D& frame) {
     value["yawDelta"] = frame.yawDelta;
     value["duration"] = frame.duration;
     value["stride"] = frame.stride;
+    if (!frame.stance.empty())
+        value["stance"] = frame.stance;
     value["weight"] = mesh.blendWeight;
     value["events"] = eventsStatus(frame);
     return value;

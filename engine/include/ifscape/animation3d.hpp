@@ -38,6 +38,8 @@ struct AnimationFrame3D {
     Vec3 rootDelta{0};
     double yawDelta = 0;
     double stride = 0; // nominal travel per blended cycle
+    // Optional contact lengths starting at the sync markers, in common phase.
+    std::vector<double> stance;
 };
 
 // Samples one clip or the two adjacent speeds in a synchronized 1D blend.
@@ -50,7 +52,7 @@ class AnimationPlayer3D {
     void syncLayers(Mesh& mesh, size_t first, const AnimationBranch3D& branch) const;
     // Sample the unique active marker without firing events or consuming root motion.
     AnimationFrame3D seekEvent(Mesh& mesh, std::string_view name, double speed = 0) const;
-    size_t size() const { return clips_.size() * sync_.size() + events_.size(); }
+    size_t size() const { return clips_.size() * (sync_.size() + clips_.front().stance.size()) + events_.size(); }
 
   private:
     friend class MotionWarp3D;
@@ -63,6 +65,7 @@ class AnimationPlayer3D {
         std::vector<double> sync;
         std::shared_ptr<const animation::RootCurve> root;
         double strideCorrection = 0;
+        std::vector<double> stance;
     };
     struct Marker {
         std::string name, tag;

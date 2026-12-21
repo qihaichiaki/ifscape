@@ -54,6 +54,12 @@ class Gait(unittest.TestCase):
         self.assertTrue(all(0 < event["minSpeed"] < 0.975 for event in profile["events"]))
         for track, expected in zip(profile["clips"][1:], [[0.10, 0.60], [0.05, 0.55], [0.05, 0.60]]):
             np.testing.assert_allclose(track["sync"], expected, atol=0.012)
+        self.assertEqual(profile["clips"][0]["stance"], [1, 1])
+        for track, row in zip(profile["clips"][1:], output["clips"], strict=True):
+            for span, foot in zip(track["stance"], row["contacts"], strict=True):
+                self.assertGreater(span, 0)
+                self.assertLess(span, 1)
+                self.assertAlmostEqual(span, foot["end"] - foot["start"], places=5)
         for row in output["clips"]:
             self.assertEqual(row["speedSource"], "rootMotion")
             self.assertEqual(row["directionXZ"], [0, 1])

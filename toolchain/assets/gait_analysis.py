@@ -336,7 +336,7 @@ def analyze_rig(rig, feet, clips, idle, clearance, pace, *, nodes=None):
         if np.linalg.norm(stride) >= 0.02 or np.ptp(positions, axis=1).max() > 0.1:
             raise Problem("gait_idle", "Choose a stationary idle clip.", clip=idle)
     rows = sorted((cycle(body, nodes, feet, clip, clearance, pace) for clip in clips), key=lambda row: row["speed"])
-    tracks = [{"clip": idle, "speed": 0}] if idle else []
+    tracks = [{"clip": idle, "speed": 0, "stance": [1, 1]}] if idle else []
     for i, row in enumerate(rows):
         if np.dot(rows[0]["directionXZ"], row["directionXZ"]) < math.cos(math.radians(30)):
             raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
@@ -349,7 +349,13 @@ def analyze_rig(rig, feet, clips, idle, clearance, pace, *, nodes=None):
             rows[i - 1]["midpoint"] = fit
             if fit["accepted"]:
                 tracks[-1]["midStride"] = fit["fittedStride"]
-        tracks.append({"clip": row["clip"], "speed": row["speed"], "sync": [c["start"] for c in row["contacts"]]})
+        tracks.append({
+            "clip": row["clip"],
+            "speed": row["speed"],
+            "sync": [c["start"] for c in row["contacts"]],
+            # A contact can straddle phase zero. Keep its unwrapped span.
+            "stance": [rounded(c["end"] - c["start"]) for c in row["contacts"]],
+        })
     sync = [0, 0.5]
     threshold = {"minSpeed": rounded(rows[0]["speed"] * 0.25)} if idle else {}
     events = [{"phase": p, "name": "step", "tag": node, **threshold} for p, node in zip(sync, feet)]

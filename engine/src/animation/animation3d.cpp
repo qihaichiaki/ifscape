@@ -79,7 +79,7 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
         throw std::invalid_argument("expected 1..64 animation clips");
     const auto& rig = source(c, model);
     for (const auto& data : clips) {
-        fields(data, {"clip", "speed", "sync", "midStride"});
+        fields(data, {"clip", "speed", "sync", "midStride", "stance"});
         const auto& name = label(data, "clip");
         const auto speed = data.contains("speed") ? number(data.at("speed")) : 0.;
         if (!clips_.empty() && speed <= clips_.back().speed)
@@ -112,6 +112,15 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
             }
             clip.sync.push_back(clip.sync.front() + 1);
         }
+        if (data.contains("stance")) {
+            const auto& spans = data.at("stance");
+            if (!loop_ || speed < 0 || !spans.is_array() || spans.size() + 1 != sync_.size())
+                throw std::invalid_argument(name + ": expected one stance per marker on a non-negative loop");
+            for (const auto& span : spans)
+                clip.stance.push_back(unit(span, false));
+        }
+        if (!clips_.empty() && clip.stance.size() != clips_.front().stance.size())
+            throw std::invalid_argument("specify stance on every clip or none");
         clips_.push_back(std::move(clip));
     }
     for (size_t i = 0; i < clips_.size(); ++i) {
@@ -232,22 +241,34 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
             throw std::invalid_argument("animation3D distance and speed thresholds must be non-negative");
         if (frame.stride > 0) {
             delta = tick.seconds == 0 ? 0. : *tick.distance * tick.rate / frame.stride;
-            if (delta != 0 && sync_.size() > 2) {
-                // A longer left stance must consume more travel. Each clip's
-                // marker gaps retain its authored timing within the stride.
-                travel[0] = 0;
-                for (size_t i = 1; i < sync_.size(); ++i) {
-                    const double left = lengthA * (a.sync[i] - a.sync.front());
-                    const double right = lengthB * (b.sync[i] - b.sync.front());
-                    travel[i] = i + 1 == sync_.size() ? 1. : std::lerp(left, right, weight) / linear;
-                    if (!(travel[i] > travel[i - 1]))
-                        throw std::invalid_argument("animation3D distance markers are too close");
-                }
-                distances = {travel.data(), sync_.size()};
-            }
         } else if (tick.seconds > 0 && *tick.distance > 0)
             throw std::invalid_argument("animation3D travel requires a positive stride");
         // At rest the zero-speed idle continues on the ordinary clock.
+    }
+    const bool byDistance = tick.distance && linear > 0;
+    if (!a.stance.empty() || (byDistance && delta != 0 && sync_.size() > 2)) {
+        // Marker gaps share the same unit as support spans. A boot can
+        // remain planted for the same distance during a walk and a run,
+        // even when the two clips have very different stance fractions.
+        const auto mix = [&](double x, double y) {
+            return byDistance ? std::lerp(lengthA * x, lengthB * y, weight) / linear : std::lerp(x, y, weight);
+        };
+        travel[0] = 0;
+        for (size_t i = 1; i < sync_.size(); ++i) {
+            travel[i] = i + 1 == sync_.size() ? 1. : mix(a.sync[i] - a.sync.front(), b.sync[i] - b.sync.front());
+            if (!(travel[i] > travel[i - 1]))
+                throw std::invalid_argument("animation3D markers are too close");
+        }
+        const std::span<const double> path(travel.data(), sync_.size());
+        if (byDistance && sync_.size() > 2)
+            distances = path;
+        frame.stance.reserve(a.stance.size());
+        for (size_t i = 0; i < a.stance.size(); ++i) {
+            const double end = travel[i] + mix(a.stance[i], b.stance[i]);
+            // Unwrap a contact extending across the following marker or
+            // cycle seam. A full-cycle idle support remains exactly one.
+            frame.stance.push_back(std::clamp(remap(path, sync_, end) - sync_[i], 0., 1.));
+        }
     }
     if (!std::isfinite(delta) || (loop_ && std::abs(delta) > 64))
         throw std::invalid_argument("animation3D exceeds 64 cycles in one step");

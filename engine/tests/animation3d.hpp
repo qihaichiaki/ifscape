@@ -167,6 +167,30 @@ void animation3DTests() {
         a.layers.resize(1);
     }
     const double blendedStride = (2 * .61 + 4 * 1.44) / 2;
+    {
+        auto calibrated = profile;
+        calibrated["clips"][0]["stance"] = {1, 1};
+        rejects([&] { AnimationPlayer3D invalid(c, a.model, calibrated); }, "incomplete stance table");
+        calibrated["clips"][1]["stance"] = {.5, .2};
+        calibrated["clips"][2]["stance"] = {.28, .55};
+        const AnimationPlayer3D measured(c, a.model, calibrated);
+        const auto idle = measured.step(b, {.speed = 0, .distance = 0});
+        const auto glide = measured.step(b, {.speed = 4, .distance = 0});
+        check(idle.stance == std::vector<double>{1, 1} && near(glide.stance.at(0), .28 / .57 * .5) &&
+                  near(glide.stance.at(1), .5 + .12 / .57 * .5),
+              "idle, asymmetric support and toe-off beyond the cycle seam");
+        const auto travel = measured.step(b, {.speed = 3, .distance = .12});
+        const auto clock = measured.step(b, {.speed = 3});
+        check(near(travel.stance.at(0), .5 * (1.22 * .5 + 5.76 * .28) / (1.22 * .5 + 5.76 * .57)) &&
+                  near(clock.stance.at(0), .5 * (.5 + .28) / (.5 + .57)) && seek.stance.empty(),
+              "common stance spans use stride-weighted marker distances only on a travel clock");
+        calibrated["clips"][1]["stance"] = {.1};
+        rejects([&] { AnimationPlayer3D invalid(c, a.model, calibrated); }, "missing second stance");
+        calibrated["clips"][1]["stance"] = {1.001, .1};
+        rejects([&] { AnimationPlayer3D invalid(c, a.model, calibrated); }, "overlong stance");
+        calibrated["clips"][1]["stance"] = {.1, .2};
+        writeJsonFile(root / "assets/stance.motion.json", calibrated);
+    }
     const auto traveled = player.step(b, {.phase = .375, .speed = 3, .distance = seek.stride / 4});
     const double leftTravel = (2 * .61 * .5 + 4 * 1.44 * .57) / 2;
     check(near(seek.stride, blendedStride) && near(traveled.phase, .625) && traveled.events.size() == 1 &&
@@ -270,6 +294,8 @@ void animation3DTests() {
         local path="assets/gait.motion.json"
         local shot=c.animation3D("a",path,{phase=0.49,speed=3,distance=0.07})
         local idle=c.animation3D("b",path,{speed=0,phase=0.5})
+        local contact=c.animation3D("b","assets/stance.motion.json",{speed=4,phase=0.5,distance=0})
+        assert(shot.stance==nil and math.abs(contact.stance[2]-(0.5+0.12/0.57*0.5))<0.00001)
         c.syncLayers3D("b",1,path,{phase=shot.phase,speed=3.5,root="Arm1",exclude={},modelSpaceRotation=true})
         local layer=c.layer3D("b",2)
         assert(layer.animation=="glide" and layer.weight==0.75 and layer.root=="Arm1")
