@@ -1247,7 +1247,62 @@ void presentationTests(Audio& audio) {
     view.begin(c,-1);
     check(!view.active() && view.object(1,farAway)==farAway,"offline capture stays exact by default");
 }
+void pointerViewTests() {
+    const auto root = pathFromUtf8(TEST_OUTPUT) / "pointer";
+    writeJsonFile(root/"game.json",Json::parse(R"({"id":"pointer","width":640,"height":360,
+        "scene":"scenes/look.json","script":"assets/scripts/main.lua"})"));
+    writeJsonFile(root/"scenes/look.json",Json::parse(R"({"name":"look","entities":[
+        {"id":"column","position":[2.5,1,-0.4],"body3d":{"size":[0.3,4,0.4]}}]})"));
+    const std::string code=R"lua(
+local yaw=0
+return {update=function(c)
+    if c.held("POINTER_LOCK") and not c.pressed("POINTER_LOCK") then
+        yaw=yaw+math.rad(c.mouseDelta()[1]*.2)
+    end
+    local x,z=math.sin(yaw),math.cos(yaw)
+    local p={eye={.4*z+4*x,1,4*z-.4*x},target={.4*z,1,-.4*x}}
+    if c.held("Z") then c.camera3D(p) return end
+    c.camera3D(p,{pivot={0,1,0},sensitivity={.2,.1},pitch={-30,35},radius=.16})
+    assert(math.abs(c.camera3D().eye[1]-p.eye[1])<.0001)
+end}
+)lua";
+    writeBytes(root/"assets/scripts/main.lua",Bytes(code.begin(),code.end()));
+    Runtime app({root},{},true);
+    app.start();
+    auto& c=app.context();
+    render::Presentation view;
+    c.input.key("POINTER_LOCK",true);
+    c.input.move({100,0});
+    app.tick();
+    view.begin(c,.3f);
+    const Vec3 rest(.4f,1,4);
+    check(view.camera.eye==rest,"ignore initial pointer warp");
+    c.input.move({200,0});
+    view.begin(c,.7f);
+    const auto goal=Vec3(Transform{{0,0,0},{0,20,0}}.matrix()*Vec4(rest,1));
+    check(glm::distance(view.camera.eye,goal)<1.e-5f && c.world.camera3d.eye==rest &&
+          c.input.delta==Vec2(100,0),"an event between ticks orbits a shoulder without consuming input");
+    view.begin(c,.9f);
+    check(glm::distance(view.camera.eye,goal)<1.e-5f,"preview is absolute, never accumulated twice");
+    app.tick();
+    view.begin(c,.04f);
+    check(glm::distance(view.camera.eye,goal)<1.e-5f && c.input.delta==Vec2(0) &&
+          glm::distance(c.world.camera3d.eye,goal)<1.e-5f,"a consumed turn does not rewind at tick rollover");
+    c.input.move({550,0});
+    view.begin(c,1);
+    check(glm::distance(view.camera.eye,goal)<1.e-5f,"block a preview through a pillar");
+    c.input.move({200,500});
+    view.begin(c,1);
+    check(std::abs(view.camera.eye.y-1.f-4*std::sin(glm::radians(35.f)))<1.e-5f,"limit pointer elevation");
+    c.input.key("POINTER_LOCK",false);
+    view.begin(c,1);
+    check(glm::distance(view.camera.eye,goal)<1.e-5f,"release suppresses pending pointer motion");
+    c.input.key("Z",true);
+    app.tick();
+    check(!c.world.camera3d.pointer,"ordinary camera write ends tracking");
+}
 void runtimeTests() {
+    pointerViewTests();
     auto base=pathFromUtf8(TEST_OUTPUT)/"game";
     const auto file=base/"scenes/demo.json";
     writeJsonFile(base/"game.json",Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/demo.json","config":{"step":3}})"));

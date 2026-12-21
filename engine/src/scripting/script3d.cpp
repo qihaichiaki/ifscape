@@ -28,7 +28,6 @@ template<class T> Json optional(std::optional<T>& value,const Json& patch) {
     return value?scene::snapshot(*value):Json(nullptr);
 }
 } // namespace
-Json camera(World& w,const Json& patch) { return component(w.camera3d,patch); }
 Json environment(World& w,const Json& patch) { return component(w.environment,patch); }
 Json ocean(World& w,const Json& patch) { return optional(w.ocean,patch); }
 Json light(Entity& e,const Json& patch) { return optional(e.light,patch); }
@@ -114,6 +113,38 @@ Json surface(const ShapeHit3D& hit) {
 }
 } // namespace
 
+Json camera(Context& c, const Json& patch, const Json& pointer) {
+    auto& camera = c.world.camera3d;
+    std::optional<PointerOrbit3D> orbit;
+    if (!pointer.is_null()) {
+        if (patch.is_null())
+            throw std::invalid_argument("pointer orbit requires a camera write");
+        fields(pointer, {"pivot", "sensitivity", "pitch", "radius", "mask", "ignore"});
+        const auto pair = [](const Json& a) {
+            if (!a.is_array() || a.size() != 2)
+                throw std::invalid_argument("expected two numbers for pointer orbit");
+            return Vec2(number(a[0]), number(a[1]));
+        };
+        auto& o = orbit.emplace();
+        o.pivot = point(pointer.at("pivot"));
+        o.sensitivity = pair(pointer.at("sensitivity"));
+        if (pointer.contains("pitch"))
+            o.pitch = pair(pointer.at("pitch"));
+        o.radius = number(pointer, "radius", o.radius);
+        o.mask = mask(pointer);
+        o.ignore = pointer.value("ignore", "");
+        if (o.radius < 0 || o.pitch.x <= -90 || o.pitch.y >= 90 || o.pitch.y < o.pitch.x)
+            throw std::invalid_argument("invalid pointer orbit radius or pitch limits");
+        if (camera.pointer)
+            o.lastMotion = camera.pointer->lastMotion;
+        if (c.input.held("POINTER_LOCK") && !c.input.pressed("POINTER_LOCK") && c.input.delta != Vec2(0))
+            o.lastMotion = c.frame;
+    }
+    auto data = component(camera, patch);
+    if (!patch.is_null())
+        camera.pointer = std::move(orbit);
+    return data;
+}
 Json raycast(const Context& c, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask) {
     const auto hit = c.raycast(origin, direction, range, ignore, mask);
     return hit ? scene::raySurface(*hit) : Json(nullptr);

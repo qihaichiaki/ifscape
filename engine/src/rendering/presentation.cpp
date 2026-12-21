@@ -1,6 +1,7 @@
 #include "presentation.hpp"
 #include "camera_history.hpp"
 #include <glm/gtc/matrix_inverse.hpp>
+#include <ifscape/motion3d.hpp>
 
 namespace ifscape::render {
 namespace {
@@ -22,6 +23,49 @@ Camera3D blendCamera(const Camera3D& a, const Camera3D& b, float t) {
     out.aperture = glm::mix(a.aperture, b.aperture, t);
     out.focusRadius = glm::mix(a.focusRadius, b.focusRadius, t);
     return out;
+}
+// A mouse sample can arrive between fixed steps. Keep the actor and pivot
+// on the presentation clock, but use the latest *measured* bearing. When
+// the next tick consumes that sample, never blend back to the old bearing.
+glm::mat3 orbitFrame(const Camera3D& camera) {
+    const auto back = glm::normalize(camera.eye - camera.target);
+    const auto right = glm::normalize(glm::cross(camera.up, back));
+    return {right, glm::cross(back, right), back};
+}
+void pointerView(const Context& c, const Camera3D& a, uint64_t start, float t, Camera3D& out) {
+    const auto& b = c.world.camera3d;
+    if (!b.pointer || b.ortho || !c.input.held("POINTER_LOCK") || c.input.pressed("POINTER_LOCK") ||
+        c.input.cancelled() || a.up != Vec3(0, 1, 0) || b.up != a.up)
+        return;
+    const auto& o = *b.pointer;
+    const Vec2 delta = c.input.delta * o.sensitivity;
+    const bool consumed = o.lastMotion > start && t < 1;
+    if ((!consumed && delta == Vec2(0)) || !std::isfinite(delta.x) || !std::isfinite(delta.y))
+        return;
+    // The optical axis need not go through the pivot. Interpolate the
+    // shoulder offset and the arm length in their respective local frames.
+    if (!a.pointer && t < 1)
+        return;
+    const auto pivot = t < 1 ? glm::mix(a.pointer->pivot, o.pivot, t) : o.pivot;
+    Vec3 local = glm::transpose(orbitFrame(b)) * (b.eye - o.pivot);
+    if (t < 1)
+        local = glm::mix(glm::transpose(orbitFrame(a)) * (a.eye - a.pointer->pivot), local, t);
+    const auto back = orbitFrame(consumed ? b : out)[2];
+    const auto yaw = std::atan2(back.x, back.z) + glm::radians(delta.x);
+    const auto pitch = glm::radians(
+        glm::clamp(glm::degrees(std::asin(glm::clamp(back.y, -1.f, 1.f))) + delta.y, o.pitch.x, o.pitch.y));
+    const Vec3 right(std::cos(yaw), 0, -std::sin(yaw));
+    const Vec3 axis(-right.z * std::cos(pitch), std::sin(pitch), right.x * std::cos(pitch));
+    const Vec3 eye = pivot + glm::mat3(right, glm::cross(axis, right), axis) * local;
+    // Defer a blocked preview to the game's obstruction / shoulder solver.
+    CameraBoom probe;
+    probe.radius = o.radius;
+    probe.mask = o.mask;
+    if (glm::distance(probe.resolve(c, pivot, eye, o.ignore), eye) > .0001f)
+        return;
+    const auto reach = glm::mix(glm::distance(a.eye, a.target), glm::distance(b.eye, b.target), t);
+    out.eye = eye;
+    out.target = eye - reach * axis;
 }
 // Keep reflections on a consistent axis. A singular scale or shear does
 // not describe a rotating joint. In that case keep the authored endpoint.
@@ -97,6 +141,7 @@ void Presentation::begin(const Context& c, float fraction) {
     delay = span > 0 ? 1.f - std::min(fraction, 1.f) : 0.f;
     weight_ = span > 0 ? 1.f - delay / span : 1.f;
     camera = blendCamera(before_.camera, camera, weight_);
+    pointerView(c, before_.camera, before_.tick, weight_, camera);
     time = std::lerp(before_.time, time, double(weight_));
 }
 Mat4 Presentation::object(uint64_t id, const Mat4& current) {

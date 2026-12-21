@@ -52,6 +52,23 @@ local level = c.look3D(pose.position, pose.forward, {0, 1, 0})
 
 路径至少有两个点，闭合时至少三个。相邻点不能重合，转弯要给出空间。实现采用[向心 Catmull–Rom 参数化](https://www.cemyuksel.com/research/catmullrom_param/)，预积分弧长后做局部求逆。用[双反射法](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf)沿曲线传递朝向，闭环分摊接缝扭转。若希望地平线一直水平，用当前方向和世界上方向再做一次 `look3D`。三维姿态可能有多组等价的欧拉角，尤其穿过垂直段时。平滑方向向量可避免插值跨越 180° 的跳变。
 
+## 锁定鼠标环视
+
+开启 [Windows 显示插值](build.md#高刷新率下的-3d-运动) 后，鼠标可能在两个逻辑步之间移动。Y 向上的透视镜头可在每次写入时给出环视参数，让 D3D12 在绘制前使用已收到的位移。脚本仍需在逻辑步内读取 `c.mouseDelta()` 并完整更新方向。两边要使用相同灵敏度和俯仰范围。
+
+```lua
+-- pivot 是已解算的世界坐标支点，eye 和 target 来自本步的镜头控制器。
+local orbit = {
+    pivot=pivot, sensitivity={-.10,.08}, pitch={-55,80},
+    radius=.16, mask=27, ignore="actor"
+}
+c.camera3D({eye=eye, target=target},orbit)
+```
+
+两个灵敏度分别表示每像素绕 Y 轴的角度（从 +Z 向 +X 为正）和镜头眼位向上的角度。俯仰两端须在 −90° 和 90° 之间，默认 −89° 到 89°。显示时在各自的相机坐标系插值肩部偏移和臂长，并从支点向候选眼位做球扫。半径默认 0.18 米，设为零时改用射线。碰到遮挡时沿用原镜头。获得锁定的第一步、释放鼠标和取消输入时不抢先转动。狭窄空间、自动运镜或使用自定义加速度曲线时，写入相机时省略第二个参数即可关闭。
+
+环视参数只在运行时有效，不进入场景文件。读相机、射线、瞄准和回放状态都遵循逻辑步。需要核对实际眼位时，查看 `resources.gpu.stage.displayCamera`。可在两次带 `subframe` 的[采样](study.md)之间插入 `mouse` 操作，再前进一步，检查图像是否在交接时回摆。
+
 ## 在运行中调节
 
 使用多个走跑片段、脚步声或武器命中窗口时，参见[同步步态与动作事件](animation3d.md)。播放器可以直接驱动基础两轨，下文的动画层、约束与挂点仍可使用。

@@ -1134,7 +1134,8 @@ struct Script::Impl {
             const int arg = (op == "light3D" || op == "probe3D" || op == "decal3D") ? 2 : 1;
             check(!drawing || lua_isnoneornil(L,arg),"component writes are unavailable in draw");
             const auto patch=optionalData(arg,nullptr);
-            if (op=="camera3D") return result(script3d::camera(c.world,patch));
+            if (op == "camera3D")
+                return result(script3d::camera(c, patch, optionalData(2, nullptr)));
             if (op=="environment") return result(script3d::environment(c.world,patch));
             if (op=="ocean") return nullable(script3d::ocean(c.world,patch));
             if (op=="probe3D") return nullable(script3d::probe(c.world.get(str(1)),patch));

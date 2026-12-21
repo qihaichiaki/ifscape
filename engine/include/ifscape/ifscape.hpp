@@ -369,6 +369,17 @@ struct Camera2D {
     Vec2 center{640,360};
     float zoom = 1;
 };
+// Display-only orbit input for a Y-up camera with a locked pointer. The game
+// still consumes the full delta once per tick and owns the solved camera.
+struct PointerOrbit3D {
+    Vec3 pivot{0};
+    Vec2 sensitivity{0}; // signed degrees per pixel, yaw (+Z toward +X) and elevation
+    Vec2 pitch{-89,89};
+    float radius = .18f;
+    uint16_t mask = 0xffff;
+    std::string ignore;
+    uint64_t lastMotion{}; // last tick that folded mouse movement into the view
+};
 struct Camera3D {
     Vec3 eye{0,4,8}, target{0,1,0}, up{0,1,0};
     float fov = 55, height = 12, nearPlane = .1f, farPlane = 150;
@@ -379,6 +390,7 @@ struct Camera3D {
     float shutter = 0; // exposure angle in degrees at 60 Hz. D3D12, opaque and masked surfaces.
     float focusRadius = 0; // D3D12 half-width in metres of an artistic in-focus interval.
     uint32_t shot = 0; // Render history continuity only. Not stored in scene files.
+    std::optional<PointerOrbit3D> pointer; // runtime only, opt in on each camera write
     float focusDistance() const { return focus>0 ? focus : glm::distance(eye,target); }
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;

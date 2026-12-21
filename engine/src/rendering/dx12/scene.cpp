@@ -575,8 +575,12 @@ Json Scene::stats() const {
                    {"samples", 1},
                    {"morphUploadBytes", shapes.size() * 4}};
     poses_.describe(result);
-    if (display.active())
+    if (display.active()) {
         result["displayDelayTicks"] = display.delay;
+        const auto& v = display.camera;
+        result["displayCamera"] = {
+            {"eye", {v.eye.x, v.eye.y, v.eye.z}}, {"target", {v.target.x, v.target.y, v.target.z}}, {"fov", v.fov}};
+    }
     size_t probeBytes = dfg_ ? dfg_->bytes : 0;
     if (sheen_)
         probeBytes += sheen_->bytes;
