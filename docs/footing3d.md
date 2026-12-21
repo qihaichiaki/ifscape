@@ -90,6 +90,23 @@ end
 
 C++ 使用 `Foot3D::contact(c, id, query)`，返回 `std::optional<FootContact3D>`。命中信息在 `hit` 中，分层数据可读 `hit.surface.dominant()`。没有脚步事件时可以跳过该查询。
 
+## 沿弯道迈步
+
+同一段直走动作沿圆弧播放时，内脚走过的距离更短，外脚更长。若只转动整个模型，脚掌会横向擦过地面。可以传入可选的 `arc`，让求解器先沿弧线放置前掌，再按切线转动鞋子，从前掌反推脚踝位置。坡面、台阶和支撑锁定继续使用这次变换后的同一组鞋底探针，腿长取自动画原姿势。直线运动可省略此项。
+
+```lua
+local fit = c.footing3D("actor", feet, {
+    drop=s.drop, locks=s.locks, airborne=not actor.grounded,
+    arc={curvature=s.curvature, heading=s.heading, maxYaw=24, maxOffset=.18}
+})
+```
+
+- 约定角色站立时朝局部 +Z，世界 +Y 轴向上。曲率 `curvature` 为行进方向的有符号转角除以水平行程，单位为弧度每米。从 +Z 向 +X 转为正，半径两米时取 0.5。`heading` 是当前行进方向相对模型的偏角，单位为度，范围为 ±180°。两者默认 0。
+- `maxYaw` 限制每只鞋相对原动作的偏航，范围 0 到 90°，默认 24°。`maxOffset` 限制弯道修正产生的水平踝位移，默认 0.18 米。支撑锁定另受 `maxShift` 限制。每只需要转动的脚额外占用一条 `rotate` 约束，排在坡面倾斜和伸腿之前。
+- 在固定步长内扣除平台带动量，平滑输入的曲率。停下、急转或改用特定落点时逐渐退回零。腾空时求解器自动停用弧线。不要把原地转身的角度除以极小的行程。参见[运动模板的移动采样](../templates/locomotion/assets/scripts/drive.lua)和[足部姿势](../templates/locomotion/assets/scripts/pose.lua)。
+
+更多关于足部轨迹和曲线行走的讨论见 Rune Skovbo Johansen 的 [Automated Semi-Procedural Animation for Character Locomotion](https://runevision.com/thesis/rune_skovbo_johansen_thesis.pdf)。
+
 ## 锁住支撑脚的落点
 
 走跑混合、变速和转身时，脚掌可能贴着地面滑动。每只脚的 `plant` 默认为 0。在支撑期设为 1，脚掌会尝试保持首次接触时的世界 XZ 位置。接近离地时逐渐减至 0。该权重只影响水平方向，抬脚和根高度仍按地形计算。正常可达的锁定直接使用脚底探测结果。

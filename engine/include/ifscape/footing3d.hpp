@@ -69,6 +69,14 @@ struct FootLock3D {
     Vec2 shiftVelocity{0}; // world XZ correction rate carried into toe-off
 };
 
+// Bend a straight +Z stride along an osculating circle in the ground
+// plane. The caller smooths the signed curvature (radians/metre) and
+// the direction of travel relative to the visual model (degrees).
+struct FootArc3D {
+    float curvature = 0, heading = 0;
+    float maxYaw = 24, maxOffset = .18f; // degrees and world metres
+};
+
 struct FootingTuning3D {
     // Distances in world units. The visual root is at floor level unless
     // floorOffset is set (negative for an actor centred above the floor).
@@ -83,6 +91,7 @@ struct FootingTuning3D {
     bool airborne = false;  // release plants at lockSpeed, clear obstacles without lowering the root or feet
     Vec2 treadAxis{0};      // direction across flat tread edges for unplanned steps (XZ, zero disables)
     float releaseTime = 0;  // seconds to remove 90% of a stationary XZ correction after toe-off
+    std::optional<FootArc3D> arc{}; // applied to the stride before planting, only on the ground
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root

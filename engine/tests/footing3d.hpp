@@ -667,4 +667,49 @@ void footing3DTests() {
         crowd[i].ankle = "foot" + std::to_string(i);
     }
     check(rejected([&] { fit.solve(Mat4(1), crowd, slope); }), "report too many simultaneous slope controls");
+
+    // A turn bends the path of the ball, even when the ankle has no
+    // forward displacement in the source. Reconstruct the world point
+    // from the actual two controls, not from the uncorrected toe.
+    FootingTuning3D turn;
+    turn.arc = FootArc3D{2};
+    auto curve = [&](float k) {
+        fit = {};
+        turn.arc->curvature = k;
+        fit.solve(Mat4(1), std::span(&boot, 1), flat, turn);
+        check(fit.constraints.size() == 2 && fit.constraints[0].type == "rotate" &&
+                  fit.constraints[1].type == "reach", "steer a planted shoe with one ankle solve");
+        const auto angle = glm::radians(fit.constraints[0].target.y);
+        const auto actual = fit.constraints[1].target + Vec3(std::sin(angle) * boot.ball.z, -.08f,
+                                                             std::cos(angle) * boot.ball.z);
+        const auto theta = k * boot.ball.z;
+        check(near(actual, {(1 - std::cos(theta)) / k, 0, std::sin(theta) / k}),
+              "ball rolls along a signed circular path");
+        check(std::abs(angle - theta) < .00001f, "forefoot turns along the tangent");
+    };
+    curve(2);
+    curve(-2);
+    rays = 0;
+    fit = {};
+    fit.solve(Mat4(1), std::span(&f, 1), slope, turn);
+    check(fit.constraints.size() == 3 && fit.constraints[0].type == "rotate" &&
+              fit.constraints[1].type == "aim" && fit.constraints[2].type == "reach" &&
+              near(fit.constraints[1].target - f.joint, normal) && rays == alignedRays,
+          "steer first, then fit the ground normal at the source ankle without extra probes");
+    fit = {};
+    turn.arc->curvature = 0;
+    fit.solve(Mat4(1), std::span(&boot, 1), flat, turn);
+    check(fit.constraints.empty(), "straight stride is an identity");
+    turn.arc = FootArc3D{7, 12, 9, .025f};
+    fit.solve(Mat4(1), std::span(&boot, 1), flat, turn);
+    check(fit.constraints.size() == 2 && std::abs(fit.constraints[0].target.y - 9) < .0001f &&
+              std::abs(glm::distance(fit.constraints[1].target, boot.joint) - .025f) < .0001f,
+          "limit both reach and ankle twist in a tight bend");
+    turn.airborne = true;
+    fit.solve(Mat4(1), std::span(&boot, 1), flat, turn);
+    check(fit.constraints.empty(), "a flight keeps the authored foot trajectory");
+    turn.airborne = false;
+    check(rejected([&] { fit.solve(Mat4(1), crowd, flat, turn); }), "respect the turn control budget");
+    turn.arc->curvature = INFINITY;
+    check(rejected([&] { fit.solve(Mat4(1), std::span(&boot, 1), flat, turn); }), "reject infinite curvature");
 }

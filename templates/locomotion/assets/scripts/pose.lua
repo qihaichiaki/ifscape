@@ -142,7 +142,12 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     -- the lower side of a slope. The regular step filter resumes next tick.
     local dropSpeed = lag<-.001 and 3 or 1.5
     if s.actor.landed then dropSpeed = math.max(dropSpeed,math.min(6.5,s.fallSpeed or 0)) end
+    local arc
+    if not feetAt and not air and math.abs(s.curvature or 0)>.005 then
+        arc = {curvature=s.curvature, heading=s.heading}
+    end
     local fit = c.footing3D("actor", feet, {
+        arc=arc,
         drop=s.drop, locks=s.locks, support=platform, velocity=not feetAt and s.actor.velocity or nil,
         above=.34+extra, maxLift=math.max(.26,c.config.motion.stepHeight or 0)+extra,
         dropSpeed=dropSpeed, softness=softness,

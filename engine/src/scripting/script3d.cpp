@@ -286,7 +286,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     fields(options,
            {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed", "softness",
             "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne", "treadAxis",
-            "releaseTime"});
+            "releaseTime", "arc"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -299,6 +299,15 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     t.softness=number(options,"softness",t.softness);
     t.lockSpeed = number(options, "lockSpeed", t.lockSpeed);
     t.releaseTime = number(options, "releaseTime", t.releaseTime);
+    if (options.contains("arc")) {
+        const auto& path = options.at("arc");
+        fields(path, {"curvature", "heading", "maxYaw", "maxOffset"});
+        auto& arc = t.arc.emplace();
+        arc.curvature = number(path, "curvature", arc.curvature);
+        arc.heading = number(path, "heading", arc.heading);
+        arc.maxYaw = number(path, "maxYaw", arc.maxYaw);
+        arc.maxOffset = number(path, "maxOffset", arc.maxOffset);
+    }
     t.nearPlant = number(options, "nearPlant", t.nearPlant);
     t.minStance = number(options, "minStance", t.minStance);
     if (options.contains("velocity"))

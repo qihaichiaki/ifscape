@@ -11,6 +11,7 @@ function drive.start(c, s)
     s.walkSpeed, s.jogSpeed = clips[2].speed, clips[3].speed
     s.actor = {feet=actor.position}
     s.yaw, s.speed = actor.rotation[2], 0
+    s.curvature, s.heading = 0, 0
 end
 
 function drive.input(c, s, a, pad)
@@ -44,6 +45,7 @@ function drive.step(c, s, dt)
     local x, z = actor.feet[1]-before[1]-actor.carried[1], actor.feet[3]-before[3]-actor.carried[3]
     s.distance = math.sqrt(x*x+z*z)
     s.speed = s.distance / dt
+    local curve, heading = 0, 0
     if s.speed > 0.14 then
         local target = math.deg(math.atan(x, z)) -- This model faces +Z.
         local delta = (target - s.yaw + 180) % 360 - 180
@@ -56,8 +58,18 @@ function drive.step(c, s, dt)
         -- Keep the airborne turn rate at contact, then regain full speed.
         local ground = actor.grounded and math.min(1,(s.landingAge or 1)/.15) or 0
         local turn = (540 + 400*ground)*dt
-        s.yaw = (s.yaw + math.max(-turn, math.min(turn, delta * 0.32))) % 360
+        local step = math.max(-turn, math.min(turn, delta * 0.32))
+        s.yaw = (s.yaw + step) % 360
+        -- Bend the stride on a sustained arc. A reversal, a spin on
+        -- the platform or a sudden stop should not predict a tiny circle.
+        if actor.grounded and s.speed>.4 and math.abs(delta)<19 then
+            curve = math.max(-3,math.min(3,math.rad(step)/s.distance))
+            heading = delta-step
+        end
     end
+    local blend = 1-math.exp(-16*dt)
+    s.curvature = s.curvature + (curve-s.curvature)*blend
+    s.heading = s.heading + (heading-s.heading)*blend
     return support
 end
 

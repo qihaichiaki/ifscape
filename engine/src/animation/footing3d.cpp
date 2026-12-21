@@ -29,6 +29,12 @@ void validate(const FootingTuning3D& t) {
         throw std::invalid_argument("footing nearPlant must be in 0..1");
     if (!(t.releaseTime >= 0 && t.releaseTime <= 1))
         throw std::invalid_argument("footing releaseTime must be in 0..1 seconds");
+    if (t.arc) {
+        const auto& a = *t.arc;
+        if (!std::isfinite(a.curvature) || !(std::abs(a.heading) <= 180 && a.maxYaw >= 0 && a.maxYaw <= 90) ||
+            !(a.maxOffset >= 0 && std::isfinite(a.maxOffset)))
+            throw std::invalid_argument("invalid footing arc curvature, heading, yaw limit or offset");
+    }
     if (!std::isfinite(t.floorOffset) || !(t.slope>=0 && t.slope<90))
         throw std::invalid_argument("invalid footing reference or slope");
     for (const float n : {t.above, t.below, t.maxLift, t.maxDrop, t.dropSpeed, t.maxShift, t.softness, t.lockSpeed})
@@ -183,6 +189,7 @@ struct Fit {
     float heelPenetration = -INFINITY;
     bool planted = false, tracking = false;
     Vec3 shift{0}, base{0};
+    Vec3 source{0}; // unwarped ankle for measuring shin length and the original bend
     Vec2 previous{0}, shiftVelocity{0};
     std::optional<float> lift{};
     Vec3 pivot{0}, aim{0}, pitch{0};
@@ -197,6 +204,50 @@ struct Fit {
 Vec2 limited(Vec2 v, float maximum) {
     const float length = glm::length(v);
     return length > maximum ? v * (maximum / length) : v;
+}
+
+// Integrate the tangent over the forefoot's signed distance along the
+// straight clip. Inside footsteps describe a smaller circle. Reconstruct
+// the ankle from the rotated ball so a long shoe need not skid sideways.
+Vec3 bend(FootPose3D& f, const FootArc3D& arc, const Mat4& model, const Mat4& inverse, float stanceWidth) {
+    const auto origin = flat(Vec3(model[3]));
+    auto forward = flat(Vec3(model[2]));
+    if (glm::length(forward) < epsilon)
+        return Vec3(0);
+    forward = glm::normalize(forward);
+    const Vec2 lateral{forward.y, -forward.x};
+    const double x = glm::dot(flat(f.ball) - origin, lateral);
+    const double z = glm::dot(flat(f.ball) - origin, forward);
+    const double k = arc.curvature;
+    // Beyond a quarter turn the projected foot would start travelling
+    // backwards. Sharp pivots should transfer to a turn-in-place clip.
+    const auto quarter = .5 * std::numbers::pi;
+    const auto angle = std::clamp(k * z, -quarter, quarter);
+    const auto lead = glm::radians(double(arc.heading));
+    const auto yaw = std::clamp(angle + lead, -glm::radians(double(arc.maxYaw)), glm::radians(double(arc.maxYaw)));
+    const auto axis = glm::normalize(glm::mat3(inverse) * up);
+    const auto world = glm::mat3(model) * glm::mat3_cast(glm::angleAxis(float(yaw), axis)) * glm::mat3(inverse);
+    // 2 sin²(a/2) avoids cancellation when the path straightens.
+    const auto half = std::sin(.5 * angle);
+    const auto across = k == 0 ? x : x + (1 / k - x) * (2 * half * half);
+    const auto along = k == 0 ? z : (1 / k - x) * std::sin(angle);
+    const auto ball = origin + lateral * float(across * std::cos(lead) + along * std::sin(lead)) +
+                      forward * float(along * std::cos(lead) - across * std::sin(lead));
+    const auto ankle = f.joint;
+    auto delta = ball - flat(ankle + world * (f.ball - ankle));
+    const float hip = glm::dot(flat(f.hip) - origin, lateral);
+    if (stanceWidth > 0 && std::abs(hip) > epsilon) {
+        const auto side = hip < 0 ? -lateral : lateral;
+        const auto minimum = std::min(0.f, stanceWidth * .5f - glm::dot(flat(ankle) - origin, side));
+        delta += side * std::max(0.f, minimum - glm::dot(delta, side));
+    }
+    f.joint += level(limited(delta, arc.maxOffset));
+    const auto move = [&](Vec3 p) { return f.joint + world * (p - ankle); };
+    f.heel = move(f.heel);
+    f.ball = move(f.ball);
+    f.tip = move(f.tip);
+    f.side = world * f.side;
+    return axis * float(glm::degrees(yaw));
 }
 
 Vec2 approach(Vec2 from, Vec2 to, const FootingTuning3D& t) {
@@ -411,7 +462,7 @@ void settle(Fit& fit, const Surface& surface, const FootPose3D& f) {
     const auto bShift = flat(fit.shift) + dir * (right - lo);
     // The nearer tread can lie beyond full extension of the leg even
     // after lowering the hips. Prefer the reachable side of that edge.
-    const float span = glm::distance(f.hip, f.knee) + glm::distance(f.knee, f.joint);
+    const float span = glm::distance(f.hip, f.knee) + glm::distance(f.knee, fit.source);
     const float sole = std::min({f.heel.y, f.ball.y, f.tip.y});
     const auto cost = [&](Vec2 correction, float height) {
         const auto v = f.joint + level(correction) - f.hip + up * (height - sole + t.maxDrop);
@@ -429,13 +480,15 @@ void settle(Fit& fit, const Surface& surface, const FootPose3D& f) {
     fit.shift = level(approach(fit.previous, flat(fit.shift) + adjustment, t));
 }
 
-Fit anchoring(const Surface& surface, const FootPose3D& f, const Mat4& model, std::span<const FootLock3D> locks) {
+Fit anchoring(const Surface& surface, const FootPose3D& f, Vec3 source, const Mat4& model,
+              std::span<const FootLock3D> locks) {
     if (f.ankle.empty() || !finite(f.hip) || !finite(f.knee) || !finite(f.joint) ||
         !finite(f.heel) || !finite(f.ball) || !finite(f.tip) || !finite(f.side))
         throw std::invalid_argument("invalid footing joint or sole point");
     if (!(f.clearance >= 0 && std::isfinite(f.clearance)))
         throw std::invalid_argument(f.ankle + ": clearance must be finite and nonnegative");
     Fit fit;
+    fit.source = source;
     const auto& t=surface.tuning;
     if (!t.airborne)
         fit.shift = surface.horizontal(f);
@@ -601,7 +654,7 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
     fit.pivot.y = 0;
     // Solve intersection with the straight leg's sphere in model space.
     // Clamping world Y, rather than total reach, keeps a planted foot's XZ.
-    const Vec3 a=point(inverse,f.hip), b=point(inverse,f.knee), c=point(inverse,f.joint);
+    const Vec3 a=point(inverse,f.hip), b=point(inverse,f.knee), c=point(inverse,fit.source);
     const float upper=glm::length(a-b), lower=glm::length(b-c);
     if (!(upper>epsilon && lower>epsilon)) throw std::invalid_argument(f.ankle+": degenerate leg");
     const auto v = point(inverse, f.joint + fit.shift + fit.pivot) - a;
@@ -652,6 +705,7 @@ void relax(Fit& fit, const Surface& surface, const FootPose3D& f, const Mat4& mo
         return;
     const auto& t = surface.tuning;
     Fit retry;
+    retry.source = fit.source;
     retry.shift = level(approach(fit.previous, flat(glm::mix(fit.shift, fit.base, fraction)), t));
     if (t.minStance > 0)
         stance(retry, f, model, t.minStance);
@@ -733,11 +787,22 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
     float need=0,room=t.maxDrop;
     bool supported = false, contact = false;
     size_t controls = feet.size();
+    const auto input = feet;
+    std::optional<std::array<FootPose3D, capacity>> bent;
+    std::array<Vec3, capacity> turns;
+    if (!t.airborne && t.arc && (t.arc->curvature != 0 || t.arc->heading != 0)) {
+        auto& poses = bent.emplace();
+        for (size_t i = 0; i < input.size(); ++i) {
+            poses[i] = input[i];
+            turns[i] = bend(poses[i], *t.arc, model, inverse, t.minStance);
+        }
+        feet = std::span(poses).first(input.size());
+    }
     for (size_t i=0;i<feet.size();++i) {
         const auto& f=feet[i];
         for (size_t j=0;j<i;++j)
             if (f.ankle==feet[j].ankle) throw std::invalid_argument("duplicate footing joint "+f.ankle);
-        const auto anchor = anchoring(surface, f, model, state.locks);
+        const auto anchor = anchoring(surface, f, input[i].joint, model, state.locks);
         const auto& fit = fits[i] = placement(anchor, surface, f, model, inverse);
         if (!fit.hit) continue;
         supported=true;
@@ -755,6 +820,8 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
     for (size_t i = 0; i < feet.size(); ++i) {
         if (!t.airborne)
             relax(fits[i], surface, feet[i], model, inverse, next);
+        if (bent && fits[i].hit && turns[i] != Vec3(0) && ++controls > capacity)
+            throw std::invalid_argument("footing turn and reaches need more than 16 pose constraints");
         if (fits[i].aim != Vec3(0) && ++controls > capacity)
             throw std::invalid_argument("footing alignment and reaches need more than 16 pose constraints");
     }
@@ -803,11 +870,17 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
             if (fit.planted && t.nearPlant > 0 && !t.airborne && y - drop - fit.heelPenetration < releaseHeight)
                 state.locks.back().heel = flat(f.heel + fit.shift);
         }
+        if (bent && turns[i] != Vec3(0)) {
+            auto& rotate = constraints.emplace_back();
+            rotate.type = "rotate";
+            rotate.node = f.ankle;
+            rotate.target = turns[i];
+        }
         if (fit.aim != Vec3(0)) {
             auto& aim = constraints.emplace_back();
             aim.node = f.ankle;
             aim.axis = f.upInAnkle;
-            aim.target = point(inverse, f.joint) + fit.aim;
+            aim.target = point(inverse, fit.source) + fit.aim;
         }
         if (fit.pitch != Vec3(0)) {
             auto& rotate = constraints.emplace_back();
@@ -816,7 +889,7 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
             rotate.target = fit.pitch;
         }
         const auto shift = fit.shift + fit.pivot;
-        if (y > -.0021f && y < .0001f && glm::length(shift) < epsilon)
+        if (y > -.0021f && y < .0001f && glm::length(shift + (f.joint - fit.source)) < epsilon)
             continue;
         auto& reach=constraints.emplace_back();
         reach.type="reach";
