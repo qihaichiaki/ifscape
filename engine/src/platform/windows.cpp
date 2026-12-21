@@ -331,7 +331,16 @@ public:
         });
         glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
         int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
-        if (!hidden) glfwShowWindow(w);
+        // Compile the first scene and set up the swap chain before starting
+        // the simulation clock. No hidden controls or replay ticks here.
+        if (!hidden) {
+            const bool warm = direct_ && runtime.active() && fw > 0 && fh > 0;
+            if (warm)
+                runtime.realtime(0);
+            glfwShowWindow(w);
+            if (warm)
+                direct_->present();
+        }
         if (hidden) makeTimer();
         runtime.activateAudio(hidden);
 #ifndef IFSCAPE_RELEASE

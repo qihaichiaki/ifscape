@@ -249,6 +249,16 @@ void Device::submit(bool wait) {
     }
     validate();
 }
+void Device::releasePreloadPages() {
+    // A large preload can occupy hundreds of MiB of mapped upload heaps.
+    // Free them before play, not on the first rotation through the frame
+    // ring. Ordinary draw and stream submissions remain asynchronous.
+    auto& frame = frames_[current_];
+    if (frame.bytes <= pageBytes)
+        return;
+    waitFor(frame.ready);
+    frame.pages.clear();
+}
 void Device::cancel() noexcept {
     ++cancellations_;
     if (active_)

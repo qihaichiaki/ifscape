@@ -72,6 +72,7 @@ class Device final : public Host {
     void begin(FrameSample* sample = nullptr);
     void mark(const char* label);
     void submit(bool wait = false);
+    void releasePreloadPages();
     void cancel() noexcept;
     void idle();
     void retire(std::shared_ptr<void> asset);

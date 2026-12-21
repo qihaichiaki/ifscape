@@ -81,6 +81,7 @@ class Renderer final : public FrameRenderer {
             if (cmd.kind == UI::Command::Image)
                 images_.get(cmd.content);
         upload.finish();
+        d_.releasePreloadPages();
     }
     void trim(const Assets::Names& keep) override {
         if (stage_)

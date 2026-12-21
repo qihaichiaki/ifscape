@@ -22,6 +22,8 @@ python ifscape.py run $p --renderer d3d12
 
 模型解码、动作求值、地形、实例文件、光照探针、文字排版和截图编码由引擎共用。D3D12 将几何和实例留在显存，使用[动态资源索引](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html)、反向深度和线性 HDR。显卡按视锥和距离筛选每个实例，再[生成并执行绘制参数](https://learn.microsoft.com/en-us/windows/win32/direct3d12/indirect-drawing)。半透明物件先按远近排序。
 
+载入场景时，大于一页的预加载批次在 GPU 复制完成后立即归还上传缓冲。这样大纹理的回收成本计入载入时间，避免在前几帧轮换缓冲时停顿。可见的 D3D12 窗口在模拟计时开始前绘制初始场景并建立交换链。正常绘制和流式加载仍然异步提交。
+
 不同 GLB 即使改过名称、层级或材质，也可以复用相同的顶点、索引与内嵌图片。几何按解码后的数据及分段布局匹配，图片按原始编码匹配。内容标识由 [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcrypthash) 生成。路径、材料、动画和编辑目标分别保留。分区回收时，最后一个使用者离开后才回收对应的几何和静态光追加速结构。
 
 快照里的 `stage.modelCount` 统计模型名，`geometryPages` 统计独立的模型缓冲区，`geometryBytesSaved` 是省下的几何数据量。实际分配和对齐看[显存诊断](frame-profile.md)。角色使用相同几何且本帧整套骨骼矩阵逐字节相同时，可在角色局部坐标下共享一份变形加速结构。世界矩阵、颜色与各自的时间进度仍独立。世界风动、变形目标和地形过渡保留独立求值。用 `stage.dxr.sharedPoses` 查看本帧省下的构建次数，按网格分段统计。
