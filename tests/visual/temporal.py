@@ -158,6 +158,17 @@ def main():
         last = f
     steps.append(capture("repeat"))
     full = run("full", steps, 1)
+    # An exception after a reset must still publish exactly the earlier
+    # frames, with the same pixels as uninterrupted temporal playback.
+    partial = dict(
+        steps=[capture(0), advance(1), capture(1), dict(op="reset"),
+               dict(op="set", path="/bad", value=1), capture(2)],
+        windowsRenderer=args.renderer, renderHistory=1,
+    )
+    failed = execute(project, "windows", binary, partial, reports / "partial", render=True, timeout=90)
+    require(not failed["ok"] and "step 4:" in str(failed["errors"]), failed["errors"])
+    require([c["sha256"] for c in failed["captures"]] == [c["sha256"] for c in full["captures"][:2]],
+            "lost or reordered earlier captures on failure")
     stage = stages(full)
     require(stage[24]["temporal"]["samples"] == 25, stage[24])
     if args.renderer == "d3d12":

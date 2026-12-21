@@ -57,6 +57,8 @@ python ifscape.py study templates/locomotion --script course.json --at 24,25,82,
 
 `screenshot` 和带截图的 `inspect` 也接受 `--history 1..32`。可在回放根部设置 `renderHistory`。每个时刻只输出要求的图片，相邻区间共用已绘制的步骤。游戏的 `draw` 应只提交画面。历史长度和抖动相位依赖实际绘制的帧，做逐像素比较时应固定平台、帧选取和预热长度。此功能用于离线采样，和 `--pace`、基准步骤互斥。
 
+Windows 离线回放使用 `renderHistory` 连续取图时，最多并行编码 8 张 PNG，待编码的原始像素共用 64 MiB 预算。显卡读回、写文件和报告的顺序始终与脚本一致。超出预算会先等待前面的任务，不跳过画面。单张大于预算的图片和表面采样仍同步处理。
+
 | 选项 | 用法 |
 |---|---|
 | `--script route.json` | 读取指定路径或工程 `tests/` 下的回放。传 `-` 可从标准输入读取。省略时以无输入运行，默认观察两秒。 |

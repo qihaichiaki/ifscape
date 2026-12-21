@@ -4,10 +4,14 @@
 #include "runtime/gamepads.hpp"
 #ifndef __EMSCRIPTEN__
 #include "wave.hpp"
+#include <deque>
+#include <future>
+#include <thread>
 #endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -119,6 +123,36 @@ struct RenderHistory {
     std::vector<uint64_t> targets;
     size_t index{};
     uint64_t tick{}, draws{}, previous{};
+    size_t step{};
+#ifndef __EMSCRIPTEN__
+    // Only copied RGBA buffers go to workers. File I/O and the report
+    // stay ordered on the replay thread, even across a scene reset.
+    struct Capture {
+        size_t step;
+        uint64_t bytes;
+        Json item;
+        std::future<Bytes> png;
+    };
+    std::deque<Capture> queue;
+    uint64_t buffered{};
+    static constexpr uint64_t budget = 64ull * 1024 * 1024;
+    const unsigned workers = std::clamp(std::thread::hardware_concurrency(), 1u, 9u) - 1;
+    void flush(Json& report, const fs::path& output, uint64_t reserve = 0) {
+        while (!queue.empty() && (!reserve || queue.size() >= workers || buffered + reserve > budget)) {
+            auto& frame = queue.front();
+            try {
+                publishCapture(frame.item, frame.png.get(), output);
+                report["captures"].push_back(std::move(frame.item));
+            } catch (...) {
+                step = frame.step;
+                queue.clear();
+                throw;
+            }
+            buffered -= frame.bytes;
+            queue.pop_front();
+        }
+    }
+#endif
     explicit RenderHistory(const Json& script) : previous(count(script, "renderHistory")) {
         if (previous < 1 || previous > 32 || script.contains("pace"))
             throw std::invalid_argument("use 1..32 renderHistory ticks with an unpaced replay");
@@ -333,6 +367,8 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
         else if (step.contains("_surfaces")) {
             if (!live_->graphics || pending)
                 throw std::invalid_argument("surface capture requires an offline game view");
+            if (history)
+                history->flush(report, output);
             captureKey(step);
             const auto& points = step.at("_surfaces");
             if (!points.is_array() || points.size() > 16)
@@ -366,6 +402,21 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
             }
         }
         if (pending) ++pending->synchronous;
+#ifndef __EMSCRIPTEN__
+        if (history) {
+            if (history->targets.size() > 1 && history->workers && bytes <= history->budget &&
+                !step.contains("_surfaces")) {
+                history->flush(report, output, bytes);
+                if (auto encode = live_->graphics->deferPng()) {
+                    auto png = std::async(std::launch::async | std::launch::deferred, std::move(encode));
+                    history->queue.push_back({history->step, bytes, std::move(item), std::move(png)});
+                    history->buffered += bytes;
+                    return;
+                }
+            }
+            history->flush(report, output);
+        }
+#endif
         publishCapture(item,live_->graphics->capture(),output);
         report["captures"].push_back(std::move(item));
     } else if (op == "benchmark") {
@@ -502,12 +553,29 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
 #ifndef __EMSCRIPTEN__
         if (mix && script.value("_wave",false)) mix->wave.open(output);
 #endif
-        for (const auto& step:script.at("steps")) {
-            apply(step, report, output, trace.get(), nullptr, mix ? &*mix : nullptr, history ? &*history : nullptr);
-            ++index;
+        std::exception_ptr failure;
+        try {
+            for (const auto& step : script.at("steps")) {
+                if (history)
+                    history->step = index;
+                apply(step, report, output, trace.get(), nullptr, mix ? &*mix : nullptr, history ? &*history : nullptr);
+                ++index;
+            }
+        } catch (...) {
+            failure = std::current_exception();
         }
+#ifndef __EMSCRIPTEN__
+        // A later bad command must not lose already requested frames or
+        // conceal an earlier PNG failure.
         if (history)
+            history->flush(report, output);
+#endif
+        if (failure)
+            std::rethrow_exception(failure);
+        if (history) {
+            history->step = index;
             report["renderHistory"] = {{"previous", history->previous}, {"warmupDraws", history->draws}};
+        }
 #ifndef __EMSCRIPTEN__
         if (mix && script.value("_wave",false)) {
             mix->wave.finish(Sound::rate);
@@ -527,7 +595,7 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
 #endif
     } catch (const std::exception& e) {
         report["ok"]=false;
-        report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
+        report["errors"].push_back("step "+std::to_string(history ? history->step : index)+": "+e.what());
     }
     if (mix) report["audioMix"]=mix->result();
     endReplay(report);
