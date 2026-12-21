@@ -168,7 +168,7 @@ Program::Program(const Program& base,PickShader kind) {
         void main() {
             float alpha=texture(albedoMap,uv).a*factor.a*vertex.a;
             if (alpha<alphaCutoff || (blendMode && alpha<1.0/255.0)) discard;
-            if (nearFade>0.0 && distance(eye,world)<.75*nearFade) discard;
+            if (nearFade<-.5 || (nearFade>0.0 && distance(eye,world)<.75*nearFade)) discard;
             frag=entityId;
             // WebGL cannot read a depth texture using glReadPixels. Write the
             // depth of this very fragment, including skinning and alpha tests.

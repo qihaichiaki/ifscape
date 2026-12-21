@@ -14,8 +14,10 @@ bool lodVisible() {
     float threshold=coverageThreshold(uvec2(gl_FragCoord.xy));
     return lodWeight<0.0 ? threshold>=-lodWeight : threshold<lodWeight;
 }
+float nearCoverage(vec3 view,vec3 point,float range) {
+    if (range<=0.0) return 1.0+range;
+    return smoothstep(.5,1.0,distance(view,point)/range);
+}
 bool nearVisible(vec3 view,vec3 point,float range) {
-    if (range<=0.0) return true;
-    float proximity=distance(view,point)/range;
-    return proximity>=1.0 || smoothstep(.5,1.0,proximity)>=coverageThreshold(uvec2(gl_FragCoord.yx));
+    return range==0.0 || nearCoverage(view,point,range)>=coverageThreshold(uvec2(gl_FragCoord.yx));
 }

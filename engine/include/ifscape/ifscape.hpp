@@ -204,6 +204,9 @@ struct Mesh {
     // World-space eye distance for full coverage. Hidden inside half that
     // distance. Only affects the main view. Zero disables proximity fading.
     float nearFade = 0;
+    // Positive local height measures to the entire actor axis, keeping
+    // clothing, face and eyes on the same coverage mask.
+    float nearFadeHeight = 0;
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
     std::vector<MorphWeight3D> morphs;

@@ -1,4 +1,5 @@
 #include "stage.hpp"
+#include "proximity.hpp"
 #include "physics/cloth/surface.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -199,6 +200,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
 #endif
                   &s,    base,  palette, morph, world, box, distance, transition, transparent, mirrored, {}, owner};
         item.terrainWeight = terrainWeight;
+        item.nearFade = proximityFade(mesh,matrix,eye);
         if (stream)
             place(*stream, item, matrix, pose->matrices[p.node], far);
         else
@@ -364,7 +366,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             return !p.terrainTarget && !other.stream && other.geometry == &p && other.palette == item.palette &&
                    other.morph == item.morph && other.base == item.base && other.mirrored == item.mirrored &&
                    (other.surface == &s || *other.surface == s) && n.doubleSided == m.doubleSided &&
-                   (shadow || mirror || n.nearFade == m.nearFade) &&
+                   (shadow || mirror || other.nearFade == item.nearFade) &&
                    (shadow || (other.probes == item.probes && n.metallic == m.metallic && n.roughness == m.roughness &&
                                n.emissive == m.emissive && n.unlit == m.unlit && n.receiveShadow == m.receiveShadow)) &&
                    (!track || !item.palette || temporal_->compatibleSkin(other.owner, p.drawOrder));
@@ -423,7 +425,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         program.set("skinned", int(item.palette != nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",focus?std::max(.4f,mat.cutoff):mat.cutoff);
-        if (!shadow) program.set("nearFade",mirror?0.f:m.nearFade);
+        if (!shadow) program.set("nearFade",mirror?0.f:item.nearFade);
         const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
         if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));

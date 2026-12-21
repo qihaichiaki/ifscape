@@ -84,13 +84,17 @@ float threshold(uint2 p) {
     }
     return (float(rank) + .5) / 64.0;
 }
+float proximityCoverage(float3 world, float fade) {
+    if (fade <= 0) return 1 + fade;
+    return smoothstep(.5, 1.0, distance(world, frame.eyeTime.xyz) / fade);
+}
 void coverage(Vertex i, DrawData item) {
     if (i.weight < 1) {
         float test = threshold(uint2(i.clip.xy));
         if (i.weight < 0 ? test < -i.weight : test >= i.weight) discard;
     }
-    if (item.detail.x > 0) {
-        float v = smoothstep(.5, 1.0, distance(i.world, frame.eyeTime.xyz) / item.detail.x);
+    if (item.detail.x != 0) {
+        float v = proximityCoverage(i.world, item.detail.x);
         if (v < threshold(uint2(i.clip.yx))) discard;
     }
 }

@@ -26,6 +26,7 @@
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
 #include "rendering/pose_pool.hpp"
+#include "rendering/proximity.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
@@ -305,6 +306,14 @@ return {
     check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
 }
 void motionTests() {
+    Mesh actor;
+    actor.nearFade = 1;
+    const Mat4 root = Transform{{3,2,1}, {0,0,90}, {1,2,1}}.matrix();
+    check(render::proximityFade(actor,root,{2,2,1}) == 1, "default near fade remains per fragment");
+    actor.nearFadeHeight = 1;
+    check(render::proximityFade(actor,root,{2,2,1}) == -1, "inside rotated actor");
+    check(std::abs(render::proximityFade(actor,root,{1,2,1.75f})+.5f)<1.e-5f, "whole actor coverage");
+    check(render::proximityFade(actor,root,{-1,2,1}) == 0, "above the scaled end of the actor");
     Ocean sea;
     sea.height=2.f; sea.waveHeight=.85f; sea.waveScale=.8f; sea.speed=.72f;
     const Vec2 xz{2.1f,-3.76f};

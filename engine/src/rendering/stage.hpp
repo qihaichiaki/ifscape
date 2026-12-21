@@ -55,6 +55,7 @@ private:
         int first{}, count{1};
         Vec4 band{};
         float terrainWeight{};
+        float nearFade{};
     };
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;

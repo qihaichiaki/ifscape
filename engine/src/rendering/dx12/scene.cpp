@@ -1,6 +1,7 @@
 #include "scene.hpp"
 #include "physics/cloth/surface.hpp"
 #include "rendering/frame_data.hpp"
+#include "rendering/proximity.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <algorithm>
@@ -186,6 +187,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
     if (stream && (animated || !mesh.occluders.empty()))
         throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");
     const Pose& pose = animated && !(distant && src.clips().empty()) ? poses_.get(src, mesh, distant) : src.bindPose;
+    const auto nearFade = proximityFade(mesh, matrix, Vec3(state.eyeTime));
     for (const auto& section : src.sections) {
         if (!mask_.empty() && !mask_[section.node])
             continue;
@@ -220,7 +222,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             clusterCount += section.clusterCount;
             clusterCommands += section.clusterCommands;
         }
-        item.detail = {mesh.nearFade, weight, terrainWeight, section.material.groundHeightBlend};
+        item.detail = {nearFade, weight, terrainWeight, section.material.groundHeightBlend};
         item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
         item.trace = uint4(0, 0, NoOffset, NoOffset);
         const Box shift = section.morph ? shape(item, *section.morph, pose) : Box{};

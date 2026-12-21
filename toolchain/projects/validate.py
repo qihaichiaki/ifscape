@@ -35,7 +35,7 @@ def vector(value, size):
 
 SIMPLE_MESH = frozenset(
     "model color texture castShadow receiveShadow unlit doubleSided metallic roughness emissive "
-    "lodModel lodDistance cullDistance fadeDistance nearFade".split()
+    "lodModel lodDistance cullDistance fadeDistance nearFade nearFadeHeight".split()
 )
 
 
@@ -703,12 +703,15 @@ class Check:
             mesh,
             flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
             numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
-            "fadeSeconds lodDistance cullDistance fadeDistance nearFade",
+            "fadeSeconds lodDistance cullDistance fadeDistance nearFade nearFadeHeight",
             colors="color",
         )
         self.ranges(
-            where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight"
+            where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade nearFadeHeight",
+            unit="blendWeight",
         )
+        if mesh.get("nearFadeHeight") and mesh.get("instances"):
+            self.issue(where + "/nearFadeHeight", "axis fade requires an individual mesh")
         self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
         if "morphs" in mesh:
             self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
