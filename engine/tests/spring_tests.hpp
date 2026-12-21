@@ -84,6 +84,8 @@ void springTests() {
     const Vec3 displaced(rig.evaluate(mesh).matrices[1][3]);
     check(glm::distance(displaced, Vec3(-.06f, -.18f, .01f)) >= .0295f,
           "spring3D animated sphere excludes an overlapping tip");
+    for (const auto& joint : mesh.springs->joints)
+        check(joint.velocity == Vec3(0), "spring3D initialization resolves contact without a launch impulse");
     collision["groups"][1]["stitch"] = 0;
     collision["substeps"] = 1;
     collision["colliders"]["ball"]["contactHalfLife"] = tick.seconds;

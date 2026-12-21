@@ -278,7 +278,10 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             auto& joint = next->joints[i];
             const auto& p = particles[i];
             const Vec3 offset = p.tip - p.target;
-            joint.velocity = rate(offset - joint.offset, h, 20);
+            // A new or teleported actor may start inside several of its
+            // colliders. Let the garment settle onto the body without
+            // launching the tips at the depenetration speed.
+            joint.velocity = prior ? rate(offset - joint.offset, h, 20) : Vec3(0);
             joint.offset = offset;
             if (step == spec.substeps) {
                 joint.swing = glm::normalize(glm::conjugate(rotation) * p.swing * rotation);
