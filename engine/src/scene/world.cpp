@@ -1463,8 +1463,8 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 check(used.emplace(v.node, v.target).second, "duplicate morph override");
             }
         }
-        check(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
-              "expected up to 8 animation layers on a glTF model");
+        check(m.layers.size() <= AnimationLayer3D::limit && (m.layers.empty() || !m.model.starts_with("@")),
+              "expected up to 12 animation layers on a glTF model");
         for (const auto& layer : m.layers) {
             try {
                 layer.validate();

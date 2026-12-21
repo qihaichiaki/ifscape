@@ -145,6 +145,27 @@ void animation3DTests() {
     check(a.layers.size() == 1 && a.layers.front().time == dt && a.fadeSeconds == 0 && c.socket("a", "Knee1") == foot &&
               c.socket("a", "Arm1") != arm,
           "the automatic clock advances independent overlays only");
+    {
+        const auto before = a.layers.front();
+        player.syncLayers(a, 1, {.phase = .5, .speed = 2.5, .root = "Arm1", .modelSpaceRotation = true});
+        check(a.layers.size() == 3 && a.layers[0] == before && a.layers[1].animation == "run" &&
+                  near(a.layers[1].time, .3 * .61) && near(a.layers[2].time, .72 * 1.44) &&
+                  a.layers[1].weight == 1 && a.layers[2].weight == .25f && a.layers[2].root == "Arm1" &&
+                  a.layers[1].modelSpaceRotation && a.layers[2].modelSpaceRotation && a.layers[2].speed == 0 &&
+                  c.socket("a", "Knee1") == foot && a.blendWeight == .5f,
+              "a masked overlay changes mix without touching the stride, other layers or leg");
+        player.syncLayers(a, 1, {.phase = 1, .speed = 2, .root = "Arm1"});
+        const auto keep = a.layers;
+        rejects([&] { player.syncLayers(a, 1, {.phase = NAN}); }, "invalid mask phase");
+        rejects([&] { player.syncLayers(a, 2, {}); }, "do not replace half a pair");
+        rejects([&] { player.syncLayers(a, 4, {}); }, "cannot skip slots");
+        rejects([&] { player.syncLayers(a, 1, {.modelSpaceRotation = true}); }, "missing mask root");
+        check(a.layers == keep && near(a.layers[1].time, .8 * .61) && a.layers[2].weight == 0,
+              "wrapped phase, stale clip clears and failed edits have no side effects");
+        player.syncLayers(a, 1, {.phase = .14, .speed = 3.25, .root = "Arm1", .enabled = false});
+        check(a.layers[1].weight == 0 && a.layers[2].weight == 0, "disable both branch slots");
+        a.layers.resize(1);
+    }
     const double blendedStride = (2 * .61 + 4 * 1.44) / 2;
     const auto traveled = player.step(b, {.phase = .375, .speed = 3, .distance = seek.stride / 4});
     const double leftTravel = (2 * .61 * .5 + 4 * 1.44 * .57) / 2;
@@ -249,6 +270,10 @@ void animation3DTests() {
         local path="assets/gait.motion.json"
         local shot=c.animation3D("a",path,{phase=0.49,speed=3,distance=0.07})
         local idle=c.animation3D("b",path,{speed=0,phase=0.5})
+        c.syncLayers3D("b",1,path,{phase=shot.phase,speed=3.5,root="Arm1",exclude={},modelSpaceRotation=true})
+        local layer=c.layer3D("b",2)
+        assert(layer.animation=="glide" and layer.weight==0.75 and layer.root=="Arm1")
+        assert(c.layer3D("b",1).speed==0)
         assert(math.abs(shot.stride-3.49)<0.00001 and idle.stride==0)
         c.state.phase=shot.phase
         c.state.count=#shot.events

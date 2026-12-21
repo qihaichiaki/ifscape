@@ -195,7 +195,7 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
     Hierarchy fallback;
     if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
     const auto& tree=fallback.order.empty()?hierarchy:fallback;
-    if (mesh.layers.size()>8) throw std::invalid_argument(mesh.model+": too many animation layers");
+    if (mesh.layers.size()>AnimationLayer3D::limit) throw std::invalid_argument(mesh.model+": too many animation layers");
     for (const auto& layer:mesh.layers) {
         // The resolved flags are only live after this pose is composed.
         const layers::Mask mask(*this, tree, layer, mesh.model, work.resolved);

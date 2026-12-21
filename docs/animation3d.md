@@ -53,6 +53,23 @@ end
 
 可将 `c.post` 换成[声音事件](soundbank.md)的 `c.cue("step", {floor=s.actor.floorId, emitter="hero"})`。实际速度建议从扣除移动平台位移的地面运动求得，撞墙停下时不应继续踩出脚步。急停、加速和转向的平滑由玩法控制。同步只控制采样时刻，复杂地形仍需[足部 IK](footing3d.md)。
 
+### 让肩臂和脚步共用节拍
+
+角色在两三步之间换挡时，可以让双腿立刻改变步幅，肩臂稍晚展开。接上例，假设 `dt` 为本步时长，预留第 1、2 层给上身，其它动作从第 3 层开始。
+
+```lua
+local blend=1-math.exp(-12*dt)
+s.swing=(s.swing or speed)*(1-blend)+speed*blend
+c.syncLayers3D("hero",1,"assets/gait.motion.json",{
+    phase=f.phase, speed=s.swing, root="spine_01", modelSpaceRotation=true,
+    enabled=math.abs(s.swing-speed)>.002
+})
+```
+
+`phase` 必填，范围 0 到 1，`speed` 默认为 0。播放器按该速度选相邻片段，各自依据同步点映射相位。两条[普通叠层](motion3d.md)的时钟停在映射后的位置，调用时不会修改基础轨、触发事件或累加根运动。后续每步都要传入新相位。两层都支持 `root`、`exclude` 和 `modelSpaceRotation`，使用相同的遮罩。第一层覆盖有轨道的通道，第二层再按速度权重混合。建议两片段具备一致的目标通道。停用时传一次 `enabled=false`，保留层位并将两层权重置零。
+
+起始层号为 1 至 11，必须覆盖两个已有层或从末尾追加一对。不会插入或挪动其它层。C++ 使用 `AnimationPlayer3D::syncLayers(mesh, first, branch)`，`first` 从 0 开始，`AnimationBranch3D` 与 Lua 参数同名。遮罩节点按每套实际求值的骨架解析，使用 LOD 时也要保留这些节点。
+
 ### 用实际行程推进脚步
 
 角色追随控制器时，可在 `afterPhysics` 传入本步的 `distance`。下面的 `old` 是调用 `c.character3D` 前记录的脚下位置，`a` 是调用结果。`dt` 是本步秒数。保留短暂的动作混合过渡，可避免撞墙时跑姿瞬间跳到待机。

@@ -165,17 +165,59 @@ AnimationFrame3D AnimationPlayer3D::seekEvent(Mesh& mesh, std::string_view name,
     return step(mesh, {.phase = selected->phase, .speed = speed, .seconds = 0});
 }
 
+AnimationPlayer3D::Pair AnimationPlayer3D::pair(double speed) const {
+    const auto next = std::upper_bound(clips_.begin(), clips_.end(), speed,
+                                       [](double value, const Clip& clip) { return value < clip.speed; });
+    const auto& a = next == clips_.begin() ? *next : *std::prev(next);
+    const auto& b = next == clips_.end() ? a : *next;
+    return {a, b, &a == &b ? 0 : (speed - a.speed) / (b.speed - a.speed)};
+}
+
+float AnimationPlayer3D::sampleTime(const Clip& clip, double phase) const {
+    double p = mapped(clip, phase);
+    if (loop_ && p >= 1)
+        p -= 1;
+    return float(p * clip.duration);
+}
+
+void AnimationPlayer3D::syncLayers(Mesh& mesh, size_t first, const AnimationBranch3D& branch) const {
+    if (model_ != mesh.model)
+        throw std::invalid_argument("syncLayers3D model changed");
+    if (first > mesh.layers.size() || first > AnimationLayer3D::limit - 2 || first + 1 == mesh.layers.size())
+        throw std::invalid_argument("syncLayers3D requires two consecutive slots or a clean append");
+    if (!(branch.phase >= 0 && branch.phase <= 1) || !std::isfinite(branch.speed))
+        throw std::invalid_argument("syncLayers3D requires phase in [0,1] and finite speed");
+    const auto [a, b, weight] = pair(branch.speed);
+    const auto make = [&](const Clip& clip, float amount) {
+        AnimationLayer3D layer;
+        layer.root = branch.root;
+        layer.exclude = branch.exclude;
+        layer.modelSpaceRotation = branch.modelSpaceRotation;
+        layer.loop = loop_;
+        layer.speed = 0;
+        layer.animation = clip.name;
+        layer.time = sampleTime(clip, loop_ && branch.phase == 1 ? 0 : branch.phase);
+        layer.weight = branch.enabled ? amount : 0;
+        layer.validate();
+        return layer;
+    };
+    // The low clip fully replaces keyed channels in the mask. Applying
+    // (1-weight) here would leak the primary pose into the middle of the mix.
+    auto left = make(a, 1);
+    auto right = make(b, float(weight));
+    if (first == mesh.layers.size())
+        mesh.layers.resize(first + 2);
+    mesh.layers[first] = std::move(left);
+    mesh.layers[first + 1] = std::move(right);
+}
+
 AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick) const {
     if (model_ != mesh.model)
         throw std::invalid_argument("animation3D model changed");
     if (!(tick.phase >= 0 && tick.phase <= 1 && tick.seconds >= 0) || !std::isfinite(tick.speed) ||
         !std::isfinite(tick.seconds) || !std::isfinite(tick.rate))
         throw std::invalid_argument("expected phase in [0,1], non-negative seconds and finite playback values");
-    const auto next = std::upper_bound(clips_.begin(), clips_.end(), tick.speed,
-                                       [](double speed, const Clip& clip) { return speed < clip.speed; });
-    const auto& a = next == clips_.begin() ? *next : *std::prev(next);
-    const auto& b = next == clips_.end() ? a : *next;
-    const double weight = &a == &b ? 0 : (tick.speed - a.speed) / (b.speed - a.speed);
+    const auto [a, b, weight] = pair(tick.speed);
     AnimationFrame3D frame;
     frame.duration = 1 / std::lerp(1 / a.duration, 1 / b.duration, weight);
     const double lengthA = a.speed * a.duration, lengthB = b.speed * b.duration;
@@ -285,22 +327,16 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
             frame.rootDelta.y = float(weight > 0 ? std::lerp(rise(a), rise(b), weight) : rise(a));
         }
     }
-    const auto time = [&](const Clip& clip) {
-        double p = mapped(clip, frame.phase);
-        if (loop_ && p >= 1)
-            p -= 1;
-        return float(p * clip.duration);
-    };
     // Runtime::animate still advances independent layers, never these clocks.
     mesh.graph.reset();
     mesh.animation = a.name;
-    mesh.time = time(a);
+    mesh.time = sampleTime(a, frame.phase);
     mesh.loop = mesh.blendLoop = loop_;
     mesh.speed = mesh.blendSpeed = mesh.fadeSeconds = 0;
     mesh.blendWeight = float(weight);
     if (weight > 0) {
         mesh.blendAnimation = b.name;
-        mesh.blendTime = time(b);
+        mesh.blendTime = sampleTime(b, frame.phase);
     } else {
         mesh.blendAnimation.clear();
         mesh.blendTime = 0;

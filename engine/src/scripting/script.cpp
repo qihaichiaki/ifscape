@@ -1056,7 +1056,7 @@ struct Script::Impl {
             auto& e=c.world.get(str(1));
             check(e.mesh && !e.mesh->model.starts_with("@"),"pose controls require a glTF mesh");
             const int slot=integer(2);
-            check(slot>=1 && slot<=(op=="layer3D"?8:16),"invalid animation slot");
+            check(slot>=1 && slot<=(op=="layer3D"?AnimationLayer3D::limit:16),"invalid animation slot");
             const auto i=size_t(slot-1);
             const auto edit=[&]<class T>(std::vector<T>& list) {
                 if (lua_isnoneornil(L,3))
@@ -1362,6 +1362,11 @@ struct Script::Impl {
         }
         if (op == "animation3D")
             return result(animations.step(c, str(1), resource(2, "assets/", {".json"}), optionalData(3)));
+        if (op == "syncLayers3D") {
+            check(!drawing, "pose writes are unavailable in draw");
+            animations.syncLayers(c, str(1), integer(2), resource(3, "assets/", {".json"}), json(4));
+            return 0;
+        }
         if (op == "spring3D") {
             if (lua_isboolean(L, 2) && !lua_toboolean(L, 2)) {
                 auto& mesh = c.world.get(str(1)).mesh;
@@ -1549,7 +1554,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "footContact3D","morph3D",    "animation3D",
-                  "spring3D",
+                  "syncLayers3D",  "spring3D",
                   "nodes3D", "nodeVisible3D", "cloth3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",

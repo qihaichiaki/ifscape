@@ -98,6 +98,7 @@ struct Occluder3D {
 // Ordered overlays above the primary cross-fade. A root selects that node and
 // all descendants (empty = entire model). Exclusions cut off entire branches.
 struct AnimationLayer3D {
+    static constexpr int limit = 12;
     std::string animation, root;
     std::vector<std::string> exclude;
     float time=0, speed=1, weight=1;

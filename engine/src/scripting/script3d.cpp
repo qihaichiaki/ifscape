@@ -596,6 +596,27 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
     return animation::frameStatus(mesh, load(c, mesh, path, players_).step(mesh, tick));
 }
 
+void Animations::syncLayers(Context& c, const std::string& id, int slot, const std::string& path, const Json& options) {
+    fields(options, {"phase", "speed", "root", "exclude", "modelSpaceRotation", "enabled"});
+    auto& mesh = c.world.get(id).mesh;
+    if (!mesh || slot < 1 || slot >= AnimationLayer3D::limit)
+        throw std::invalid_argument(id + ": syncLayers3D requires a mesh and two consecutive animation slots");
+    if (!options.at("phase").is_number() || (options.contains("speed") && !options.at("speed").is_number()))
+        throw std::invalid_argument("syncLayers3D expects numeric phase and speed");
+    AnimationBranch3D branch;
+    branch.phase = options.at("phase").get<double>();
+    branch.speed = options.value("speed", 0.);
+    branch.root = options.value("root", "");
+    branch.modelSpaceRotation = options.value("modelSpaceRotation", false);
+    branch.enabled = options.value("enabled", true);
+    if (options.contains("exclude")) {
+        const auto& values = options.at("exclude");
+        if (!values.is_object() || !values.empty())
+            branch.exclude = values.get<std::vector<std::string>>();
+    }
+    load(c, *mesh, path, players_).syncLayers(*mesh, size_t(slot - 1), branch);
+}
+
 Json Animations::spring(Context& c, const std::string& id, const std::string& path, const Json& options) {
     fields(options, {"seconds", "wind", "reset", "obstacles"});
     SpringTick3D tick;
@@ -698,7 +719,7 @@ Json Animations::approach(Context& c, const Json& mover, const Json& target, con
             for (const auto& value : values)
                 scene::patch(controls.emplace_back(), value);
         };
-        read("layers", mesh.layers, 8);
+        read("layers", mesh.layers, AnimationLayer3D::limit);
         read("constraints", mesh.constraints, 16);
         sample.pose = &mesh;
         return sample;
