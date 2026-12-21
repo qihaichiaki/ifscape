@@ -173,7 +173,7 @@ void scriptTests() {
     auto manifest=Json::parse(R"({"id":"test","width":320,"height":180,"scene":"scenes/main.json",
         "script":"assets/scripts/main.lua","config":{"nested":{"step":4},"step":3}})");
     manifest["config"]["walker"] = {{"feet", {1, 2, 3}}, {"velocity", {1, 0, 0}}};
-    manifest["config"]["walkOptions"] = {{"speed", 3}, {"mask", 1}, {"turnWithSupport", true}};
+    manifest["config"]["walkOptions"] = {{"speed", 3}, {"mask", 1}, {"turnWithSupport", true}, {"flatBase", true}};
     writeJsonFile(root/"game.json",manifest);
     writeJsonFile(root / "scenes/main.json", Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}},
         {"id":"ground","position":[0,-0.1,0],"body3d":{"size":[16,0.2,16]}}]})"));
@@ -267,6 +267,7 @@ return {
           "c.character3D({feet={1,2,3},supportInstance=9007199254740992,supportLocal={0,0,0},supportWorld={0,0,0}})",
           "c.character3D(c.config.walker,{move={1,0,0}})",
           "c.character3D(c.config.walker,nil,{mask=-1})",
+          "c.character3D(c.config.walker,nil,{flatBase=1})",
           "c.character3D(c.config.walker,nil,{maxSpeed=4})",
           "c.character3D(c.config.walker,{jump=1})",
           "local a={feet={1,2,3}} a.x=a c.character3D(a)",

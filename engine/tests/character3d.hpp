@@ -36,8 +36,9 @@ void character3DTests() {
         c.tuning={}; c.tuning.stepHeight=-1;
         rejects([&]{c.step();},"invalid step");
     }
-    for (float input:{1.f,.1f}) for (float height:{.25f,.32f,.33f}) {
+    for (bool flat : {false,true}) for (float input:{1.f,.1f}) for (float height:{.25f,.32f,.33f}) {
         Course c; c.ground();
+        c.tuning.flatBase = flat;
         c.box("step",{2,height*.5f,0},{2,height,4});
         c.walk(input==1?20:165,input);
         const auto& a=c.actor;
@@ -53,8 +54,9 @@ void character3DTests() {
         c.walk(45);
         check(c.actor.floorId=="floor" && c.actor.feet.x<.7f && !c.actor.stuck,"stair requires head clearance");
     }
-    for (float degrees:{30.f,48.f,49.f}) {
+    for (bool flat : {false,true}) for (float degrees:{30.f,48.f,49.f}) {
         Course c; c.ground();
+        c.tuning.flatBase = flat;
         c.box("ramp",{3,-.5f,0},{10,.8f,10}).rotation.z=degrees;
         c.walk(60);
         const auto& a=c.actor;
@@ -91,6 +93,29 @@ void character3DTests() {
         c.tuning.mask=2;
         c.step();
         check(!c.actor.grounded() && c.actor.sensors.empty(),"controller mask");
+    }
+    for (float speed : {1.35f,3.65f,6.45f}) {
+        Course c;
+        c.box("pier",{-2,-.5f,0},{4,1,4});
+        c.box("deck",{2,-1.32f,0},{2,1,4});
+        c.tuning.speed=speed;
+        c.tuning.flatBase=true;
+        c.tuning.snap=.27f;
+        c.tuning.radius=.31f;
+        auto& a=c.actor;
+        a.feet={-.95f,0,0};
+        c.step();
+        int edges=0;
+        for (int i=0; i<80 && a.grounded(); ++i) {
+            c.walk(1);
+            check(std::abs(a.feet.y-c.tuning.skin)<.0001f && a.floorNormal.y>.9999f,
+                  "a rounded collider must not roll the feet down a level lip");
+            if (a.grounded() && a.feet.x>.09f) ++edges;
+        }
+        check(edges>0 && !a.grounded() && !a.stuck && a.grace>0 && std::abs(a.velocity.x-speed)<.001f,
+              "walk off a pier once, without braking or losing jump grace");
+        c.step({{1,0},true});
+        check(a.jumped && a.velocity.y>0,"jump from the end of the flat support");
     }
     auto apex=[](int release) {
         Course c; c.ground(); c.step();

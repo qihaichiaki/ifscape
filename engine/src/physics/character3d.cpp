@@ -76,18 +76,38 @@ struct Move {
     // At the outer edge of a stair the rounded foot initially touches the
     // top along an almost horizontal normal. Check the actual surface just
     // inside that edge before allowing slow movement to step up.
-    bool ledge(ShapeHit3D& hit) const {
-        if (walkable(hit.normal)) return true;
-        if (hit.normal.y<=0) return false;
+    std::optional<ShapeHit3D> rim(const ShapeHit3D& hit) const {
         const float width=std::min(.01f,t.radius*.1f);
         const Vec3 test=hit.point+width*(up*4.f-glm::normalize(flat(hit.normal))*2.f);
         const auto top=scene.sweep(Capsule3D::sphere(test,width),-up*(8.f*width),solid);
-        if (!top || top->id!=hit.id || !walkable(top->normal)) return false;
+        if (!top || top->id!=hit.id || !walkable(top->normal)) return {};
+        return top;
+    }
+    bool ledge(ShapeHit3D& hit) const {
+        if (walkable(hit.normal)) return true;
+        if (hit.normal.y<=0) return false;
+        const auto top=rim(hit);
+        if (!top) return false;
         hit.normal=top->normal;
         return true;
     }
     std::optional<ShapeHit3D> floor(float reach,bool allowEdge) const {
         auto hit=cast(actor.feet,-up*reach);
+        // On a convex lip the rounded bottom finds an increasingly
+        // steep normal even though the supporting face is still flat.
+        // Keep following that plane until the downward sweep misses.
+        // Never project the actor upwards onto a new obstacle.
+        if (hit && allowEdge && t.flatBase && hit->normal.y>0 && hit->normal.y<.9999f) {
+            if (const auto top=rim(*hit)) {
+                const auto n=top->normal;
+                const float drop=(glm::dot(actor.feet-top->point,n)-t.radius*(1-n.y))/n.y;
+                if (drop>=0 && drop<=hit->distance && glm::dot(hit->normal,n)<.9999f) {
+                    hit->distance=drop;
+                    hit->normal=n;
+                    return hit;
+                }
+            }
+        }
         if (hit && (walkable(hit->normal) || (allowEdge && ledge(*hit)))) return hit;
         return {};
     }

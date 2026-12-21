@@ -16,6 +16,7 @@ struct CharacterTuning3D {
     int coyote=5, buffer=6;
     uint16_t mask=0xffff;
     bool turnWithSupport = false; // rotate ground velocity before applying world-space input
+    bool flatBase = false; // continue along the supporting plane at convex lips
 };
 
 // Fixed-step, upright kinematic capsule. The game owns the state and may

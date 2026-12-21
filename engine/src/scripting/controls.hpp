@@ -93,6 +93,8 @@ int character(auto& io, const Context& c) {
             t.inherit = io.scalar(-1);
         else if (key == "turnWithSupport")
             t.turnWithSupport = io.flag(-1);
+        else if (key == "flatBase")
+            t.flatBase = io.flag(-1);
         else if (key == "coyote")
             t.coyote = int(io.natural(key, 3600));
         else if (key == "buffer")
