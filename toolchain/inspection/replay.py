@@ -422,12 +422,16 @@ def compose(project: Project, args, file: Path | None) -> dict:
             raise Problem("bad_mix", "Use --mix-audio on Windows without --pace or benchmark steps.")
         script["mixAudio"] = True
     if pace is not None:
-        match = re.fullmatch(r"([0-9]{1,10}):([0-9]{1,10})", pace)
+        match = re.fullmatch(r"([0-9]{1,10}):([0-9]{1,10})(?:@([0-9]{1,3}))?", pace)
         if not match or not 1 <= int(match[1]) <= int(match[2]) <= 2**31 - 1:
             raise Problem("bad_pace", "Expected --pace FIRST:LAST with 1 <= FIRST <= LAST <= 2147483647.")
         if any(s["op"] == "benchmark" for s in script["steps"]):
             raise Problem("bad_pace", "A benchmark cannot run during a paced replay.")
         script["pace"] = {"start": int(match[1]), "end": int(match[2])}
+        if match[3]:
+            if args.platform != "windows" or not 24 <= int(match[3]) <= 360:
+                raise Problem("bad_pace", "Use @HZ on Windows with a draw rate in 24..360 Hz.")
+            script["pace"]["hz"] = int(match[3])
     script.update(diagnostics(args, script))
     if args.seed is not None:
         script["seed"] = args.seed

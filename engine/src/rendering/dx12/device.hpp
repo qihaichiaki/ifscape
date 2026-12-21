@@ -68,7 +68,8 @@ class Device final : public Host {
     ~Device() override;
     std::unique_ptr<Graphics> renderer(Assets&) override;
     size_t renderers() const override { return clients; }
-    void present() override;
+    void waitForFrame() override;
+    void present(bool lowLatency) override;
     void begin(FrameSample* sample = nullptr);
     void mark(const char* label);
     void submit(bool wait = false);
@@ -145,6 +146,7 @@ class Device final : public Host {
     std::array<Flip, inFlight> back_;
     ComPtr<ID3D12GraphicsCommandList> flip_;
     ComPtr<IDXGISwapChain3> swap_;
+    HANDLE frameReady_{};
     int width_{}, height_{};
     FrameSample* sample_{};
     Clock::time_point stamp_;
@@ -154,7 +156,7 @@ class Device final : public Host {
     bool debug_{};
     void select(bool automatic);
     void signature();
-    void resize(int w, int h);
+    void resize(int w, int h, bool lowLatency);
     void waitFor(uint64_t value);
     uint64_t execute(ID3D12CommandList*);
     void timing();

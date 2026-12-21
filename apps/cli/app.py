@@ -160,8 +160,8 @@ def parser(active=None):
                 help="bake 3D navigation into a new project asset at the last frame or navBake3D step",
             )
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
-            sub.add_argument("--pace", metavar="FIRST:LAST",
-                             help="render these 1-based replay ticks at normal speed with muted audio monitoring")
+            sub.add_argument("--pace", metavar="FIRST:LAST[@HZ]",
+                             help="time 1-based replay ticks with muted audio monitoring (optional Windows draw rate)")
             sub.add_argument("--mix-audio", action="store_true",
                              help="measure unclamped stereo peaks and clipping at 48 kHz without playback (Windows)")
             sub.add_argument("--capture-at", metavar="TICKS", action="append",

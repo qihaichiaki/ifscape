@@ -7,7 +7,8 @@ namespace ifscape::render::dx12 {
 struct Host {
     virtual ~Host() = default;
     virtual std::unique_ptr<Graphics> renderer(Assets&) = 0;
-    virtual void present() = 0;
+    virtual void waitForFrame() = 0;
+    virtual void present(bool lowLatency) = 0;
     virtual size_t renderers() const = 0;
 };
 // Automatic selection returns an empty host when no suitable ray-tracing

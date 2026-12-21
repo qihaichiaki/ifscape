@@ -558,8 +558,9 @@ class ProjectTests(unittest.TestCase):
         result = inspect("2:8")
         self.assertTrue(needs_render(result))
         self.assertEqual(result["pace"], {"start":2, "end":8})
+        self.assertEqual(inspect("2:8@144")["pace"], {"start":2, "end":8, "hz":144})
         self.assertEqual(file.read_bytes(), original)
-        for span in ("0:1","30:1","1","1:8.0","2:2147483648","1:2:3"):
+        for span in ("0:1","30:1","1","1:8.0","2:2147483648","1:2:3","2:8@23","2:8@361","2:8@"):
             with self.subTest(span=span), self.assertRaises(Problem):
                 inspect(span)
         file = self.temp / "timing.json"

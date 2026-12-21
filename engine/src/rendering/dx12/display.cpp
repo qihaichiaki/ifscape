@@ -3,7 +3,7 @@
 namespace ifscape::render::dx12 {
 // Scripted captures never need a desktop swap chain. Keeping the scene
 // result separate also makes captures reliable after a flip or window resize.
-void Device::resize(int w, int h) {
+void Device::resize(int w, int h, bool lowLatency) {
     if (swap_ && width_ == w && height_ == h)
         return;
     if (!swap_) {
@@ -17,11 +17,22 @@ void Device::resize(int w, int h) {
         desc.Scaling = DXGI_SCALING_STRETCH;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        if (lowLatency)
+            desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         ComPtr<IDXGISwapChain1> chain;
         check(factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd_, &desc, nullptr, nullptr, &chain),
               "create window swap chain");
         check(factory_->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER), "disable DXGI Alt+Enter");
         check(chain.As(&swap_), "use DXGI swap chain");
+        if (lowLatency) {
+            // Keep CPU simulation and GPU raster work overlapped, but never
+            // spend a third frame in the queue with stale input.
+            check(swap_->SetMaximumFrameLatency(2), "limit queue latency");
+            frameReady_ = swap_->GetFrameLatencyWaitableObject();
+            if (!frameReady_)
+                throw std::runtime_error("DXGI frame latency waitable object unavailable");
+            waitForFrame();
+        }
         check(gpu->CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE,
                                       IID_PPV_ARGS(&flip_)),
               "presentation list");
@@ -32,17 +43,23 @@ void Device::resize(int w, int h) {
         idle();
         for (auto& slot : back_)
             slot.color.Reset();
-        check(swap_->ResizeBuffers(inFlight, w, h, ldrFormat, 0), "resize window back buffers");
+        const UINT flags = frameReady_ ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
+        check(swap_->ResizeBuffers(inFlight, w, h, ldrFormat, flags), "resize window back buffers");
     }
     for (unsigned i = 0; i < inFlight; i++)
         check(swap_->GetBuffer(i, IID_PPV_ARGS(&back_[i].color)), "access window back buffer");
     width_ = w;
     height_ = h;
 }
-void Device::present() {
+void Device::waitForFrame() {
+    // Never block the event pump indefinitely if a window is obscured.
+    if (frameReady_ && WaitForSingleObject(frameReady_, 80) == WAIT_FAILED)
+        throw std::runtime_error("DXGI frame latency wait failed");
+}
+void Device::present(bool lowLatency) {
     if (!latest)
         return;
-    resize(latest->width, latest->height);
+    resize(latest->width, latest->height, lowLatency);
     auto& slot = back_[swap_->GetCurrentBackBufferIndex()];
     waitFor(slot.ready);
     check(slot.allocator->Reset(), "recycle presentation allocator");

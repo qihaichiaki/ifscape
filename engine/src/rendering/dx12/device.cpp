@@ -197,6 +197,8 @@ Device::~Device() {
     }
     for (auto& frame : frames_)
         frame.retired.clear();
+    if (frameReady_)
+        CloseHandle(frameReady_);
     if (event_)
         CloseHandle(event_);
 }

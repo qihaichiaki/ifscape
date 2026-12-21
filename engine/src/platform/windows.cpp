@@ -101,7 +101,7 @@ std::string keyName(int key) {
 class Window {
     WindowControls controls_;
     RelativeMouse mouse_;
-    bool relativeMouse_{}, signedModules_{};
+    bool relativeMouse_{}, signedModules_{}, smooth3D_{};
     std::unique_ptr<render::dx12::Host> direct_;
     Runtime* running_{};
 public:
@@ -131,6 +131,7 @@ public:
         controls_.setup(config,photos);
         const auto player = config.value("player", Json::object());
         relativeMouse_ = player.value("relativeMouse", false);
+        smooth3D_ = player.value("smooth3D", false);
         signedModules_ = player.value("windowsMicrosoftSignedOnly", false);
         if (path.empty())
             path = player.value("windowsRenderer", "auto");
@@ -206,6 +207,8 @@ public:
 #ifndef IFSCAPE_RELEASE
     Json pace(Runtime& runtime,const Json& script,const fs::path& output) {
         if (!handle) throw std::invalid_argument("pace requires a graphics host");
+        const auto hz=script.at("pace").value("hz",60);
+        if (hz<24 || hz>360) throw std::invalid_argument("pace.hz must be in [24,360]");
         makeTimer();
         PacedReplay playback(runtime,script,output);
         const double startupMs=std::chrono::duration<double,std::milli>(
@@ -213,7 +216,7 @@ public:
         double last=glfwGetTime(), deadline=last;
         bool more=true;
         while (more) {
-            deadline=std::max(deadline+FixedClock::period,last);
+            deadline=std::max(deadline+1./hz,last);
             waitUntil(deadline);
             glfwPollEvents();
             const double now=glfwGetTime();
@@ -224,6 +227,7 @@ public:
         }
         auto result=playback.finish();
         result["pace"]["nativeStartupMs"]=startupMs;
+        result["pace"]["targetHz"]=hz;
         return result;
     }
 #endif
@@ -339,7 +343,7 @@ public:
                 runtime.realtime(0);
             glfwShowWindow(w);
             if (warm)
-                direct_->present();
+                direct_->present(smooth3D_);
         }
         if (hidden) makeTimer();
         runtime.activateAudio(hidden);
@@ -353,6 +357,8 @@ public:
         bool presented = false;
 #endif
         while (!glfwWindowShouldClose(w) && runtime.active()) {
+            if (direct_ && smooth3D_ && !hidden && !glfwGetWindowAttrib(w, GLFW_ICONIFIED))
+                direct_->waitForFrame();
             glfwPollEvents();
 #ifndef IFSCAPE_RELEASE
             live.poll(runtime);
@@ -401,7 +407,7 @@ public:
             last=now;
             if (direct_) {
                 if (!hidden)
-                    direct_->present();
+                    direct_->present(smooth3D_);
             } else
                 glfwSwapBuffers(w);
             if (hidden) {
