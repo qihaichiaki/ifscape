@@ -8,7 +8,7 @@ struct SpringProfile {
     struct Capsule {
         size_t first{}, last{};
         Vec3 a{0}, b{0};
-        float radius{};
+        float radius{}, contactHalfLife{};
     };
     struct Group {
         float omega{}, damping{}, inertia{}, velocityHalfLife{}, drag{}, gravity{}, wind{}, flutter{}, bend{};

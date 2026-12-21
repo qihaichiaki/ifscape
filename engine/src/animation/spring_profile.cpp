@@ -57,7 +57,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         if (!it->is_object() || it->size() > 64)
             throw std::invalid_argument("spring3D expected up to 64 named colliders");
         for (const auto& [name, item] : it->items()) {
-            fields(item, {"nodeA", "nodeB", "a", "b", "radius"});
+            fields(item, {"nodeA", "nodeB", "a", "b", "radius", "contactHalfLife"});
             indices.emplace(name, capsules.size());
             auto& c = capsules.emplace_back();
             c.first = node(item.at("nodeA"));
@@ -65,6 +65,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             c.a = item.contains("a") ? point(item.at("a")) : Vec3(0);
             c.b = item.contains("b") ? point(item.at("b")) : (item.contains("nodeB") ? Vec3(0) : c.a);
             c.radius = number(item, "radius", 0, 0, 100);
+            c.contactHalfLife = number(item, "contactHalfLife", 0, 0, .5f);
             if (name.empty() || c.radius <= 0)
                 throw std::invalid_argument("spring3D expected a collider name and positive radius");
         }

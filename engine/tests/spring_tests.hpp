@@ -84,6 +84,19 @@ void springTests() {
     const Vec3 displaced(rig.evaluate(mesh).matrices[1][3]);
     check(glm::distance(displaced, Vec3(-.06f, -.18f, .01f)) >= .0295f,
           "spring3D animated sphere excludes an overlapping tip");
+    collision["groups"][1]["stitch"] = 0;
+    collision["substeps"] = 1;
+    collision["colliders"]["ball"]["contactHalfLife"] = tick.seconds;
+    for (const int iterations : {1, 4, 8}) {
+        collision["iterations"] = iterations;
+        advanceSprings(rig, mesh, identity, compile(collision), tick);
+        const Vec3 soft(rig.evaluate(mesh).matrices[1][3]);
+        const float gap = glm::distance(soft, Vec3(-.06f, -.18f, .01f));
+        check(std::abs(gap - .02618f) < .0001f,
+              "spring3D gentle contacts share a half-life across all projection iterations");
+    }
+    collision["colliders"]["ball"]["contactHalfLife"] = -.1;
+    rejects([&] { compile(collision); }, "spring3D rejects negative contact half-lives");
 
     const auto layers = Json::parse(R"({
         "schema":"ifscape.spring/1", "iterations":5,

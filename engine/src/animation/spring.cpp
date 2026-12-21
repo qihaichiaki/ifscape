@@ -27,7 +27,7 @@ struct Particle {
 };
 struct Capsule {
     Vec3 a, ab;
-    float inv, radius;
+    float inv, radius, stiffness;
 };
 
 // Two overlapping travelling waves approximate the unsteady part of the
@@ -100,7 +100,7 @@ void project(Particle& p, const SpringProfile::Group& group, const std::vector<C
             continue;
         ++contacts;
         const Vec3 normal = distance2 > eps2 ? separation / std::sqrt(distance2) : axis;
-        d = direction(nearest + r * normal - p.pivot, axis, group);
+        d = direction(glm::mix(p.tip, nearest + r * normal, c.stiffness) - p.pivot, axis, group);
         p.tip = p.pivot + p.length * d;
     }
     // The cone excludes antipodes, so shortest-arc transport is continuous.
@@ -186,6 +186,14 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         particles[i].acceleration = link.response * (Vec3(0, -9.81f * g.gravity, 0) + g.drag * air);
     }
     const float h = tick.seconds / float(spec.substeps);
+    for (size_t i = 0; i < colliders.size(); ++i) {
+        const auto& shape = spec.capsules[i];
+        colliders[i].radius = shape.radius * scale;
+        // Give soft contacts (e.g. fingertips brushing hair) a short
+        // response time. Distribute closure across all solver iterations.
+        colliders[i].stiffness = shape.contactHalfLife > 0
+            ? 1 - std::exp2(-h / (shape.contactHalfLife * float(spec.iterations))) : 1;
+    }
     for (int step = 1; h > 0 && step <= spec.substeps; ++step) {
         const auto t = float(step) / float(spec.substeps);
         for (size_t i = 0; i < colliders.size(); ++i) {
@@ -195,7 +203,6 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             c.a = glm::mix(begin.a, end.a, t);
             c.ab = glm::mix(begin.b, end.b, t) - c.a;
             c.inv = 1 / std::max(length2(c.ab), eps2);
-            c.radius = spec.capsules[i].radius * scale;
         }
         for (size_t i = 0; i < n; ++i) {
             const auto& g = spec.groups[spec.links[i].group];
