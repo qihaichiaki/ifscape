@@ -508,6 +508,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("nearFade", v.nearFade);
         if (reading || v.nearFadeHeight != 0)
             a("nearFadeHeight", v.nearFadeHeight);
+        if (reading || !v.nearFadeNode.empty())
+            a("nearFadeNode", v.nearFadeNode);
         if (reading || !v.layers.empty())
             a("layers", v.layers);
         if (reading || !v.constraints.empty())
@@ -1481,6 +1483,8 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
         check(m.nearFadeHeight >= 0 && std::isfinite(m.nearFadeHeight) &&
                   (!m.nearFadeHeight || m.instances.empty()),
               "nearFadeHeight requires a nonnegative height and an individual mesh");
+        check(m.nearFadeNode.empty() || (m.nearFadeHeight > 0 && m.nearFadeNode != "*" &&
+              m.nearFadeNode.find('\0') == std::string::npos), "nearFadeNode requires an axis and a node name");
         check(m.occluders.size() <= 64, "too many indirect shadow capsules");
         for (const auto& v : m.occluders)
             check(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&

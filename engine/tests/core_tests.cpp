@@ -317,6 +317,20 @@ void motionTests() {
     check(render::proximityFade(actor,root,{2,2,1}) == -1, "inside rotated actor");
     check(std::abs(render::proximityFade(actor,root,{1,2,1.75f})+.5f)<1.e-5f, "whole actor coverage");
     check(render::proximityFade(actor,root,{-1,2,1}) == 0, "above the scaled end of the actor");
+    {
+        actor.nearFadeNode = "Hip";
+        animation::Rig rig;
+        rig.parents = {-1};
+        rig.nodeNames.emplace("Hip",0);
+        animation::Pose pose;
+        pose.matrices = {Transform{{0,.5f,-1.2f},{0,0,90},{1,1,1}}.matrix()};
+        const auto fade = [&](Vec3 eye) { return render::proximityFade(actor,root,eye,rig,pose,"figure.glb"); };
+        check(fade({2,2,1}) == 0, "proximity leaves the control capsule with the animated hip");
+        check(fade({1,2,-.2f}) == -1, "the actor axis ignores the animated joint's roll");
+        check(std::abs(fade({3,2,.55f}) + .5f) < 1.e-5f, "the fade segment is centred on the posed hip");
+        actor.nearFadeNode = "unknown";
+        rejects([&] { fade({0,0,0}); }, "missing proximity joint");
+    }
     Ocean sea;
     sea.height=2.f; sea.waveHeight=.85f; sea.waveScale=.8f; sea.speed=.72f;
     const Vec2 xz{2.1f,-3.76f};

@@ -207,6 +207,9 @@ struct Mesh {
     // Positive local height measures to the entire actor axis, keeping
     // clothing, face and eyes on the same coverage mask.
     float nearFadeHeight = 0;
+    // Optional animated midpoint of the fade axis, e.g. a seated pelvis.
+    // The axis follows the actor's up direction, independent of bone roll.
+    std::string nearFadeNode;
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
     std::vector<MorphWeight3D> morphs;

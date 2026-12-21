@@ -174,6 +174,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
                 lights_.occlude(*a, *b, scale * v.radius, v.strength * transition * mesh.color.a);
         }
     }
+    const float fade = proximityFade(mesh, matrix, eye, model, *pose, file);
     const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
     for (const auto& p:model.geometry) {
         if (!visible(p))
@@ -200,7 +201,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
 #endif
                   &s,    base,  palette, morph, world, box, distance, transition, transparent, mirrored, {}, owner};
         item.terrainWeight = terrainWeight;
-        item.nearFade = proximityFade(mesh,matrix,eye);
+        item.nearFade = fade;
         if (stream)
             place(*stream, item, matrix, pose->matrices[p.node], far);
         else

@@ -712,6 +712,13 @@ class Check:
         )
         if mesh.get("nearFadeHeight") and mesh.get("instances"):
             self.issue(where + "/nearFadeHeight", "axis fade requires an individual mesh")
+        anchor = mesh.get("nearFadeNode", "")
+        if not isinstance(anchor, str) or anchor == "*" or "\0" in anchor:
+            self.issue(where + "/nearFadeNode", "expected a glTF node name or #index")
+        elif anchor:
+            if not mesh.get("nearFadeHeight"):
+                self.issue(where + "/nearFadeNode", "a fade anchor requires nearFadeHeight")
+            self.nodes(where + "/nearFadeNode", {anchor: True}, mesh.get("model"), mesh.get("lodModel"))
         self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
         if "morphs" in mesh:
             self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))

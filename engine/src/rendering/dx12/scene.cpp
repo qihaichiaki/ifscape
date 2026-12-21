@@ -189,7 +189,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
     const bool sample = animated && !(distant && src.clips().empty());
     const Pose& fixed = sample ? poses_.get(src, mesh, distant) : src.bindPose;
     const Pose& pose = sample && !mesh.deformation ? display.pose(owner_, distant, src, fixed) : fixed;
-    const auto nearFade = proximityFade(mesh, matrix, Vec3(state.eyeTime));
+    const auto nearFade = proximityFade(mesh, matrix, Vec3(state.eyeTime), src, pose, file);
     for (const auto& section : src.sections) {
         if (!mask_.empty() && !mask_[section.node])
             continue;

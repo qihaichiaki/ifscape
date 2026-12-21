@@ -67,6 +67,20 @@ class ModelNodes(unittest.TestCase):
             self.entity["mesh"]["nodes"] = bad
             self.assertTrue(any(p["path"].endswith("/mesh/nodes") for p in self.check()), bad)
 
+    def test_near_fade_follows_a_shared_node_and_needs_an_axis(self):
+        mesh = self.entity["mesh"]
+        mesh.update(nearFade=1, nearFadeNode="Rack")
+        self.assertIn("/nearFadeNode", str(self.check()))
+        mesh.update(nearFadeHeight=1.5)
+        self.assertFalse(self.check())
+        for key in ("#5", "Missing", "OffScene", "*", 7):
+            mesh["nearFadeNode"] = key
+            self.assertIn("/nearFadeNode", str(self.check()), key)
+        mesh.pop("lodModel")
+        mesh.pop("lodDistance")
+        mesh["nearFadeNode"] = "#5"
+        self.assertFalse(self.check())
+
     def test_capsules_bind_only_to_active_primary_nodes(self):
         mesh = self.entity["mesh"]
         capsule = {"nodeA": "#5", "nodeB": "Rack", "radius": 0.1}
