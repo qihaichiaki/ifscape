@@ -85,9 +85,54 @@ void springTests() {
     check(glm::distance(displaced, Vec3(-.06f, -.18f, .01f)) >= .0295f,
           "spring3D animated sphere excludes an overlapping tip");
 
+    const auto layers = Json::parse(R"({
+        "schema":"ifscape.spring/1", "iterations":5,
+        "groups":[
+          {"chains":[["l","l-mid","l-tip"]], "bend":1, "gravity":0, "flutter":0.7,
+           "rootRadius":0.003, "radius":0.017, "windScale":2, "drag":4, "frequency":1.8},
+          {"chains":[["r","r-mid","r-tip"]], "gravity":0, "windScale":0}
+        ]
+    })");
+    const auto hair = compile(layers);
+    check(hair->links[0].radius == .003f && hair->links[1].radius == .017f, "spring3D graduated radius");
+    report = advanceSprings(rig, mesh, identity, hair, tick);
+    check(report.reset && report.rmsSpeed == 0 && report.maxOffset < .00001f,
+          "spring3D flutter has no energy without relative flow");
+    auto control = mesh;
+    tick.wind = {4, 0, 0};
+    for (int i = 0; i < 20; ++i) {
+        report = advanceSprings(rig, mesh, identity, hair, tick);
+        advanceSprings(rig, control, identity, hair, tick);
+    }
+    auto strand = rig.evaluate(mesh);
+    const Vec3 root = strand.matrices[2][3], mid = strand.matrices[1][3], end = strand.matrices[0][3];
+    check(report.rmsSpeed > .001f && std::abs(end.z) > .001f && strand.matrices == rig.evaluate(control).matrices,
+          "spring3D repeatable transverse motion under steady flow");
+    check(glm::length((mid - root) - (end - mid)) < 1.e-5f, "spring3D bend transports parent swing");
+
+    auto overlap = layers;
+    overlap["groups"][0].update(Json::parse(R"({"bend":0,"flutter":0})"));
+    const auto inner = compile(overlap);
+    overlap["separations"] = Json::parse(R"([{"a":"l-mid","b":"r-mid","fraction":0.75}])");
+    const auto outer = compile(overlap);
+    for (int i = 0; i < 60; ++i) {
+        advanceSprings(rig, control, identity, inner, tick);
+        report = advanceSprings(rig, mesh, identity, outer, tick);
+    }
+    const auto gap = [&](const Pose& p) { return p.matrices[3][3].x - p.matrices[0][3].x; };
+    check(gap(rig.evaluate(control)) < 0 && gap(rig.evaluate(mesh)) > .059f && report.separations == 1,
+          "spring3D opposing layers keep their signed clearance");
+    for (const auto pair : {R"({"a":"l","b":"#2"})", R"({"a":"r-mid","b":"#1"})", R"({"a":"l","b":"body"})",
+                            R"({"a":"l","b":"r","fraction":1.2})"}) {
+        auto invalid = overlap;
+        invalid["separations"].push_back(Json::parse(pair));
+        rejects([&] { compile(invalid); }, "spring3D rejects invalid or duplicate layer pair");
+    }
+
     moved[0][0] = 2;
     rejects([&] { advanceSprings(rig, mesh, moved, profile, tick); }, "nonuniform spring3D actors rejected");
     for (const auto patch : {R"({"closed":true})", R"({"taper":5})", R"({"collide":["missing"]})",
+                              R"({"flutter":-1})", R"({"bend":1.5})", R"({"rootRadius":-1})",
                               R"({"chains":[["l","r-mid"]]})", R"({"chains":[["l","l-mid"],["l","l-mid"]]})"}) {
         auto invalid = source;
         invalid["groups"][1].update(Json::parse(patch));

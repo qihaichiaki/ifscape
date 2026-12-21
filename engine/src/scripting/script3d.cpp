@@ -500,7 +500,8 @@ Json Animations::spring(Context& c, const std::string& id, const std::string& pa
     if (!mesh)
         throw std::invalid_argument(id + ": spring3D requires a mesh");
     const auto r = load(c, *mesh, path, springs_).step(c, id, tick);
-    return {{"joints", r.joints}, {"maxOffset", r.maxOffset}, {"contacts", r.contacts}, {"reset", r.reset}};
+    return {{"joints", r.joints}, {"maxOffset", r.maxOffset}, {"contacts", r.contacts}, {"reset", r.reset},
+            {"rmsSpeed", r.rmsSpeed}, {"separations", r.separations}};
 }
 
 template <typename T>

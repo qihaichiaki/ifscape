@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <set>
 #include <stdexcept>
 
 namespace ifscape {
@@ -43,7 +44,7 @@ Vec3 point(const Json& value) {
 } // namespace
 
 SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json& source) : model(path) {
-    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups"});
+    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations"});
     if (source.at("schema") != "ifscape.spring/1")
         throw std::invalid_argument("spring3D expected schema ifscape.spring/1");
     substeps = count(source, "substeps", 2);
@@ -77,7 +78,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         throw std::invalid_argument("spring3D expected 1..64 groups");
     for (const auto& item : list) {
         fields(item, {"name", "frequency", "damping", "inertia", "drag", "gravity", "windScale", "radius",
-                      "limit", "collide", "stitch", "closed", "chains", "taper"});
+                      "limit", "collide", "stitch", "closed", "chains", "taper", "rootRadius", "bend", "flutter"});
         const auto name = item.value("name", std::string("spring3D"));
         const auto index = groups.size();
         auto& group = groups.emplace_back();
@@ -87,7 +88,10 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         group.drag = number(item, "drag", 1.5f, 0, 50);
         group.gravity = number(item, "gravity", .15f, -4, 4);
         group.wind = number(item, "windScale", 1, 0, 10);
-        group.radius = number(item, "radius", 0, 0, 100);
+        group.flutter = number(item, "flutter", 0, 0, 3);
+        group.bend = number(item, "bend", 0, 0, 1);
+        const auto radius = number(item, "radius", 0, 0, 100);
+        const auto rootRadius = number(item, "rootRadius", radius, 0, 100);
         const auto angle = glm::radians(number(item, "limit", 30, 0, 175));
         group.limitCos = std::cos(angle);
         group.limitSin = std::sin(angle);
@@ -132,6 +136,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
                 link.node = node(nodes[i]);
                 link.group = index;
                 link.response = std::pow(float(i + 1) / float(n), taper);
+                link.radius = n == 1 ? radius : glm::mix(rootRadius, radius, float(i) / float(n - 1));
                 if (drivers[link.node])
                     throw std::invalid_argument(name + ": repeated spring3D driver " + nodes[i].dump());
                 drivers[link.node] = pending.size();
@@ -178,6 +183,22 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
     for (auto& s : stitches) {
         s.a = sorted[s.a];
         s.b = sorted[s.b];
+    }
+
+    // A sparse set of opposed layer pairs avoids an all-pairs proximity
+    // test. Resolve driver identities after sorting, including numeric aliases.
+    if (const auto it = source.find("separations"); it != source.end()) {
+        if (!it->is_array() || it->size() > links.size() * 4)
+            throw std::invalid_argument("spring3D expected up to four separations per driven node on average");
+        std::set<std::pair<size_t, size_t>> seen;
+        for (const auto& pair : *it) {
+            fields(pair, {"a", "b", "fraction"});
+            const auto a = drivers.at(node(pair.at("a")));
+            const auto b = drivers.at(node(pair.at("b")));
+            if (!a || !b || a == b || !seen.emplace(std::min(*a, *b), std::max(*a, *b)).second)
+                throw std::invalid_argument("spring3D separations require distinct, unrepeated driver pairs");
+            separations.push_back({sorted[*a], sorted[*b], number(pair, "fraction", .5f, 0, 1)});
+        }
     }
 }
 } // namespace animation

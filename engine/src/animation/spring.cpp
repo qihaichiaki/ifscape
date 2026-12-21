@@ -1,6 +1,7 @@
 #include "spring.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 namespace ifscape::animation {
@@ -27,6 +28,31 @@ struct Capsule {
     Vec3 a, ab;
     float inv, radius;
 };
+
+// Two overlapping travelling waves approximate the unsteady part of the
+// airflow over a garment. Use one continuous field for neighbouring panels.
+// Both lateral and vertical components vanish with horizontal relative air.
+Vec3 flutter(Vec3 air, Vec3 p, float phase) {
+    const float a = 7.5f * p.x + 5.f * p.y - 3.f * p.z + 109.f * phase;
+    const float b = -13.f * p.x + 11.f * p.y + 8.f * p.z + 197.f * phase;
+    const float side = .68f * std::sin(a) + .32f * std::sin(b);
+    const float up = .52f * std::cos(a) - .24f * std::cos(b);
+    return Vec3(air.z * side, std::sqrt(air.x * air.x + air.z * air.z) * up, -air.x * side);
+}
+
+// Keep a fraction of the animated gap along the animated separation axis.
+// An unsigned distance constraint would preserve an already inverted layer.
+bool separate(Particle& a, Particle& b, float fraction) {
+    const Vec3 gap = b.target - a.target;
+    const float n = length2(gap);
+    const float shortfall = fraction * n - glm::dot(b.tip - a.tip, gap);
+    if (shortfall <= 0 || n < eps2)
+        return false;
+    const auto correction = gap * (.5f * shortfall / n);
+    a.tip -= correction;
+    b.tip += correction;
+    return true;
+}
 
 // A cone in animated space, not relative to gravity. It remains meaningful
 // when an authored curl points up, or a skirt is already raised by a knee.
@@ -105,6 +131,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     const Vec3 delta = prior ? origin - prior->origin : Vec3(0);
     auto next = std::make_shared<SpringPose>();
     next->origin = origin;
+    next->time = (prior ? prior->time : 0.) + tick.seconds;
+    const auto phase = float(std::fmod(next->time, 100.) * (2 * std::numbers::pi / 100.));
     next->profile = profile;
     next->joints.resize(n);
     auto& report = next->report;
@@ -133,8 +161,10 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         }
         // A clamped strand has almost no travel at its root. Tapering the
         // forcing avoids a sharp hinge at the first segment of a long skirt.
-        particles[i].acceleration = link.response * (Vec3(0, -9.81f * g.gravity, 0) +
-                                    g.drag * (tick.wind * g.wind - joint.targetVelocity));
+        Vec3 air = tick.wind * g.wind - joint.targetVelocity;
+        if (g.flutter > 0)
+            air += g.flutter * flutter(air, joint.target, phase);
+        particles[i].acceleration = link.response * (Vec3(0, -9.81f * g.gravity, 0) + g.drag * air);
     }
     const float h = tick.seconds / float(spec.substeps);
     for (int step = 1; h > 0 && step <= spec.substeps; ++step) {
@@ -168,6 +198,7 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         size_t contacts = 0;
         for (int iteration = 0; iteration < spec.iterations; ++iteration) {
             contacts = 0;
+            report.separations = 0;
             for (const auto& stitch : spec.stitches) {
                 auto& a = particles[stitch.a];
                 auto& b = particles[stitch.b];
@@ -179,6 +210,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                 a.tip += correction;
                 b.tip -= correction;
             }
+            for (const auto& pair : spec.separations)
+                report.separations += separate(particles[pair.a], particles[pair.b], pair.fraction);
             // Parent first, exact bone length at every pass. A descendant
             // separated by static helper nodes inherits its parent's swing.
             for (size_t i = 0; i < n; ++i) {
@@ -189,8 +222,12 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                 if (link.parent) {
                     const auto& parent = particles[*link.parent];
                     p.pivot = parent.pivot + parent.swing * (p.source - parent.source);
+                    // Preserve local curvature of styled strands and folds.
+                    // Apply this once per substep, not once per contact pass.
+                    if (iteration == 0 && g.bend > 0 && spec.links[*link.parent].group == link.group)
+                        p.tip = glm::mix(p.tip, p.pivot + parent.swing * (p.target - p.source), g.bend);
                 }
-                project(p, g, colliders, g.radius * scale, contacts);
+                project(p, g, colliders, link.radius * scale, contacts);
             }
         }
         report.contacts = contacts;
@@ -203,9 +240,12 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
             if (step == spec.substeps) {
                 joint.swing = glm::normalize(glm::conjugate(rotation) * p.swing * rotation);
                 report.maxOffset = std::max(report.maxOffset, glm::length(offset));
+                if (prior)
+                    report.rmsSpeed += length2(rate(offset - prior->joints[i].offset, tick.seconds, 20));
             }
         }
     }
+    report.rmsSpeed = std::sqrt(report.rmsSpeed / float(n));
     mesh.springs = std::move(next);
     return report;
 }

@@ -11,18 +11,22 @@ struct SpringProfile {
         float radius{};
     };
     struct Group {
-        float omega{}, damping{}, inertia{}, drag{}, gravity{}, wind{}, radius{}, limitCos{}, limitSin{};
+        float omega{}, damping{}, inertia{}, drag{}, gravity{}, wind{}, flutter{}, bend{}, limitCos{}, limitSin{};
         std::vector<size_t> colliders;
     };
     struct Link {
         size_t node{}, group{};
         std::optional<size_t> child, parent;
         Vec3 tip{0};
-        float response = 1;
+        float response = 1, radius{};
     };
     struct Stitch {
         size_t a{}, b{};
         float stiffness{};
+    };
+    struct Separation {
+        size_t a{}, b{};
+        float fraction{};
     };
     struct Binding {
         size_t node{}, link{};
@@ -34,6 +38,7 @@ struct SpringProfile {
     std::vector<Group> groups;
     std::vector<Link> links;
     std::vector<Stitch> stitches;
+    std::vector<Separation> separations;
     std::vector<Binding> bindings; // nearest driver for each affected node including unkeyed tips
     SpringProfile(const Rig& rig, const std::string& model, const Json& source);
 };
@@ -49,6 +54,7 @@ struct SpringPose {
     struct Segment { Vec3 a, b; };
     std::vector<Segment> colliders;
     Vec3 origin{0};
+    double time{};
     SpringReport3D report;
 };
 

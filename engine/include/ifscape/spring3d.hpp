@@ -18,6 +18,8 @@ struct SpringReport3D {
     size_t joints{}, contacts{};
     float maxOffset{}; // largest tip displacement from the animated pose, in world metres
     bool reset{};
+    float rmsSpeed{};     // RMS speed relative to the animated tips across this tick, m/s
+    size_t separations{}; // active ordered layer constraints on the last projection
 };
 
 // An immutable profile may drive multiple actors. Each Mesh holds its own
