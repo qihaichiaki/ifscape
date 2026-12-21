@@ -435,6 +435,51 @@ void footing3DTests() {
     fit.solve(Mat4(1), std::span(&f, 1), stairs, flight);
     check(fit.locks.empty() && target().y > f.joint.y + .14f, "an airborne toe can still clear the next obstacle");
 
+    {
+        auto step = boot;
+        step.ball.y = .018f;
+        FootingTuning3D settings;
+        settings.nearPlant = 1;
+        Footing3D leg;
+        const auto solveLeg = [&] { leg.solve(Mat4(1), std::span(&step, 1), flat, settings); };
+        solveLeg();
+        check(leg.locks.empty(), "a descending forefoot cannot grab the floor a frame early");
+        step.ball.y = .003f;
+        solveLeg();
+        check(leg.locks.size() == 1, "intercept the actual contact");
+        settings.nearPlant = 0;
+        settings.releaseTime = .15f;
+        settings.lockSpeed = 4;
+        leg.locks[0].shift = {.1f, 0};
+        for (int tick = 1; tick <= 9; ++tick) {
+            solveLeg();
+            const float t = 3.88972f * tick / 9;
+            check(leg.locks.size() == 1 && leg.locks[0].swing &&
+                      std::abs(leg.locks[0].shift.x - .1f * (1 + t) * std::exp(-t)) < 1.e-5f,
+                  "release the correction at the specified time without holding the ball");
+        }
+        for (int i = 0; i < 36; ++i)
+            solveLeg();
+        check(leg.locks.empty(), "quiet swings retire the correction");
+        step.plant = 1;
+        solveLeg();
+        step.ball.x -= .01f;
+        solveLeg();
+        check(std::abs(leg.locks.at(0).shiftVelocity.x - .6f) < 1.e-5f, "measure rate on support");
+        leg.carry({}, {}, 90);
+        check(glm::distance(leg.locks.at(0).shiftVelocity, Vec2(0, -.6f)) < 1.e-5f,
+              "moving support rotates release velocity without translating it");
+        step.plant = 0;
+        settings.airborne = true;
+        leg.solve(Mat4(1), std::span(&step, 1), miss, settings);
+        check(leg.locks.at(0).shift.y < -.01f, "keep launch velocity when taking off over empty space");
+        settings.releaseTime = -dt;
+        rejects(solveLeg, "negative footing release time");
+        settings.releaseTime = 0;
+        leg.locks[0].shiftVelocity.x = NAN;
+        rejects(solveLeg, "invalid footing shift velocity");
+    }
+
     band = {};
     band.nearPlant = 1;
     f = boot;

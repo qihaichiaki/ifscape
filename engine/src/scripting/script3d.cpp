@@ -285,7 +285,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         throw std::invalid_argument("expected 1..16 foot definitions");
     fields(options,
            {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed", "softness",
-            "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne", "treadAxis"});
+            "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne", "treadAxis",
+            "releaseTime"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -297,6 +298,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     t.dropSpeed=number(options,"dropSpeed",t.dropSpeed);
     t.softness=number(options,"softness",t.softness);
     t.lockSpeed = number(options, "lockSpeed", t.lockSpeed);
+    t.releaseTime = number(options, "releaseTime", t.releaseTime);
     t.nearPlant = number(options, "nearPlant", t.nearPlant);
     t.minStance = number(options, "minStance", t.minStance);
     if (options.contains("velocity"))
@@ -335,9 +337,11 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (!locks.is_object() || locks.size() > 16)
             throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
         for (const auto& [ankle, lock] : locks.items()) {
-            fields(lock, {"position", "shift", "heel", "swing", "lift"});
+            fields(lock, {"position", "shift", "heel", "swing", "lift", "shiftVelocity"});
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
             fit.locks.back().swing = lock.value("swing", false);
+            if (lock.contains("shiftVelocity"))
+                fit.locks.back().shiftVelocity = xz(lock.at("shiftVelocity"));
             if (lock.contains("lift"))
                 fit.locks.back().lift = number(lock.at("lift"));
             if (lock.contains("heel"))
@@ -360,6 +364,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
             record["heel"] = {lock.heel->x, lock.heel->y};
         if (lock.swing)
             record["swing"] = true;
+        if (lock.shiftVelocity != Vec2(0))
+            record["shiftVelocity"] = {lock.shiftVelocity.x, lock.shiftVelocity.y};
         if (lock.lift)
             record["lift"] = *lock.lift;
     }

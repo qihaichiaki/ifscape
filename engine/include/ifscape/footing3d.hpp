@@ -66,6 +66,7 @@ struct FootLock3D {
     std::optional<Vec2> heel{}; // world XZ for transferring an existing nearPlant lock through heel roll
     bool swing = false; // carry the previous stride inset without anchoring a foot in mid-air
     std::optional<float> lift{}; // ankle correction relative to the incoming animation on stairs
+    Vec2 shiftVelocity{0}; // world XZ correction rate carried into toe-off
 };
 
 struct FootingTuning3D {
@@ -81,6 +82,7 @@ struct FootingTuning3D {
     Vec3 velocity{0};       // actual world velocity relative to the support, horizontal components only
     bool airborne = false;  // release plants at lockSpeed, clear obstacles without lowering the root or feet
     Vec2 treadAxis{0};      // direction across flat tread edges for unplanned steps (XZ, zero disables)
+    float releaseTime = 0;  // seconds to remove 90% of a stationary XZ correction after toe-off
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root

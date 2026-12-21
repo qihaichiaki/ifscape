@@ -24,7 +24,7 @@ void footLockReplay(Context& c) {
         int intervals = 0;
         std::vector<Vec3> displayed;
     };
-    const auto run = [&](Course course, bool lock, int interval, bool align = false) {
+    const auto run = [&](Course course, bool lock, int interval, bool align = false, float releaseTime = 0) {
         const auto ground = [&](Vec2 p) -> float {
             if (course == Uphill || course == Downhill)
                 return p.y * (course == Uphill ? .24f : -.24f);
@@ -37,6 +37,7 @@ void footLockReplay(Context& c) {
         Footing3D fit;
         FootingTuning3D tuning;
         tuning.maxShift = .11f;
+        tuning.releaseTime = releaseTime;
         tuning.maxDrop = .09f;
         tuning.maxLift = .26f;
         Vec2 position{0};
@@ -106,6 +107,11 @@ void footLockReplay(Context& c) {
         check(planted.slide < free.slide * (course >= Accelerate ? .8 : .05),
               "plant reduces slip on level ground, ramps, steps and during changes of speed or heading");
         const auto aligned = run(course, true, 1, true);
+        if (course == Level || course == Blend || course == Accelerate || course == Uphill || course == DownSteps) {
+            const auto released = run(course, true, 1, true, .14f);
+            check(released.intervals == free.intervals && released.slide < free.slide,
+                  "easing the swing preserves support on a second rig and varying terrain");
+        }
         if (course == Uphill || course == Downhill || course == CrossSlope) {
             check(aligned.gap < planted.gap * .2 && aligned.slide < .001,
                   "pitch and roll around the planted ball reduce sole clearance without adding sliding");

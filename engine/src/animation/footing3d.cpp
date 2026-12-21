@@ -27,6 +27,8 @@ void validate(const FootingTuning3D& t) {
         throw std::invalid_argument("footing minStance must be finite and non-negative");
     if (!(t.nearPlant >= 0 && t.nearPlant <= 1))
         throw std::invalid_argument("footing nearPlant must be in 0..1");
+    if (!(t.releaseTime >= 0 && t.releaseTime <= 1))
+        throw std::invalid_argument("footing releaseTime must be in 0..1 seconds");
     if (!std::isfinite(t.floorOffset) || !(t.slope>=0 && t.slope<90))
         throw std::invalid_argument("invalid footing reference or slope");
     for (const float n : {t.above, t.below, t.maxLift, t.maxDrop, t.dropSpeed, t.maxShift, t.softness, t.lockSpeed})
@@ -181,7 +183,7 @@ struct Fit {
     float heelPenetration = -INFINITY;
     bool planted = false, tracking = false;
     Vec3 shift{0}, base{0};
-    Vec2 previous{0};
+    Vec2 previous{0}, shiftVelocity{0};
     std::optional<float> lift{};
     Vec3 pivot{0}, aim{0}, pitch{0};
     float requested = 0, minimum = 0, influence = 0, radius = 0;
@@ -215,9 +217,12 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // a slope cannot itself trigger the lock. A missed cast drops it.
     const auto prior =
         std::find_if(locks.begin(), locks.end(), [&](const auto& lock) { return lock.ankle == f.ankle; });
+    // A downhill swing can cover much of a stride in the last few
+    // centimetres. Catch close to the surface, allow more travel on roll-off.
+    const float proximityHeight = prior == locks.end() || prior->swing ? .008f : releaseHeight;
     const auto proximity = [&](float y) {
         const float height = std::max(f.clearance, y - surface.floor);
-        return t.nearPlant * (1 - glm::smoothstep(.004f, releaseHeight, height));
+        return t.nearPlant * (1 - glm::smoothstep(.004f, proximityHeight, height));
     };
     // Backward steps often finish on the heel with the toe lifted high.
     // Transfer a stance that has already settled. Catching the heel on
@@ -242,12 +247,27 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // Changing gait or direction can move a predicted touchdown to the
     // opposite side of a riser. Rate-limit that change, but never catch
     // the previous airborne ball position on the first frame of support.
-    const auto desired = prior->swing ? base : glm::mix(base, target, weight);
+    const float hold = prior->swing ? 0.f : weight;
     fit.previous = prior->shift;
     fit.lift = prior->lift;
+    auto released = base;
+    if (t.releaseTime > 0) {
+        // Release the offset, not the world ankle. A swinging foot keeps
+        // its recorded arc, and the new gait is free to change step length.
+        // (1+x) exp(-x) = .1 at x = 3.88972. Carry the rate accumulated
+        // during support so the last held sample need not start at rest.
+        const auto u = fit.previous - base;
+        const auto v = limited(prior->shiftVelocity, t.lockSpeed);
+        const float w = 3.88972f / std::max(.001f, t.releaseTime);
+        const auto j = v + w * u;
+        const float decay = std::exp(-w * dt);
+        released += (u + dt * j) * decay;
+        fit.shiftVelocity = glm::mix((v - w * dt * j) * decay, (target - fit.previous) / dt, hold);
+    }
+    const auto desired = glm::mix(released, target, hold);
     const auto shift = approach(fit.previous, desired, t);
     if (!fit.planted && glm::length(shift - base) > epsilon) {
-        fit.tracking = fit.tracking || prior->swing;
+        fit.tracking = fit.tracking || prior->swing || t.releaseTime > 0;
         fit.planted = !fit.tracking;
     }
     fit.shift = level(shift);
@@ -699,7 +719,8 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         const auto& lock = state.locks[i];
         if (lock.lift && !std::isfinite(*lock.lift))
             throw std::invalid_argument("invalid vertical foot correction");
-        if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift) || (lock.heel && !finite(*lock.heel)))
+        if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift) || !finite(lock.shiftVelocity) ||
+            (lock.heel && !finite(*lock.heel)))
             throw std::invalid_argument("invalid foot lock");
         for (size_t j = 0; j < i; ++j)
             if (state.locks[j].ankle == lock.ankle)
@@ -768,6 +789,13 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         if (fit.planted || fit.tracking) {
             state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
             state.locks.back().swing = fit.tracking;
+            if (t.releaseTime > 0) {
+                const auto actual = flat(fit.shift);
+                auto rate = fit.shiftVelocity;
+                if (glm::length(actual) >= t.maxShift - epsilon && glm::dot(rate, actual) > 0)
+                    rate = (actual - fit.previous) / dt;
+                state.locks.back().shiftVelocity = limited(rate, t.lockSpeed);
+            }
             if (steps && (!t.airborne || y > epsilon))
                 state.locks.back().lift = y - drop;
             // A slope, a tread edge or insufficient leg length can lift
@@ -871,6 +899,7 @@ void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {
         if (lock.heel)
             *lock.heel = origin + offset + rotate(*lock.heel - origin);
         lock.shift = rotate(lock.shift);
+        lock.shiftVelocity = rotate(lock.shiftVelocity);
     }
 }
 
