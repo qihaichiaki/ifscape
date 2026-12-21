@@ -10,6 +10,7 @@ namespace ifscape {
 struct FootStride3D {
     Vec2 from{0}, to{0};
     float swing=0;
+    float margin=0; // extra room between the sole and a discrete riser, in world metres
 };
 
 // A sampled chain in world space. The side vector extends from the sole's
@@ -63,6 +64,7 @@ struct FootLock3D {
     std::string ankle;
     Vec2 position{0}, shift{0}; // last corrected ball and correction, world XZ
     std::optional<Vec2> heel{}; // world XZ for transferring an existing nearPlant lock through heel roll
+    bool swing = false; // carry the previous stride inset without anchoring a foot in mid-air
 };
 
 struct FootingTuning3D {

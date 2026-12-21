@@ -181,6 +181,33 @@ void footing3DTests() {
     const auto next=[](Vec2 p)->std::optional<float>{ return p.y>.295f?.15f:0.f; };
     solve(f,next);
     check(target().y>f.joint.y+.08f,"swing clears a riser before the tip hits it");
+    f.stride->swing = .02f;
+    solve(f, next);
+    check(fit.constraints.empty() || target().y < f.joint.y + .009f, "a new swing does not pop to full lift");
+    f.stride->swing = .93f;
+    solve(f, next);
+    check(target().y > f.joint.y + .08f, "keep the last riser clear until the approaching foot is on top");
+    f.stride->to.y = .1f;
+    f.stride->swing = .98f;
+    solve(f, next);
+    check(fit.constraints.empty() || target().y < f.joint.y + .006f, "ignore the tread beyond the planned landing");
+    f.stride->to.y = .25f;
+    solve(f, next);
+    check(fit.locks.size() == 1 && fit.locks[0].swing && target().z > .019f && target().z < .021f,
+          "rate-limit a change of landing tread during swing");
+    // A horizontal advance on the last swing frame must not become a lock.
+    f = boot;
+    f.plant = 1;
+    for (auto* p : {&f.hip, &f.knee, &f.joint, &f.heel, &f.ball, &f.tip})
+        p->x += .09f;
+    solve(f, flat);
+    check(fit.locks.size() == 1 && !fit.locks[0].swing && fit.constraints.empty(),
+          "touchdown anchors the current ball instead of the last airborne one");
+    fit = {};
+    f = boot;
+    f.stride = FootStride3D{{0, .07f}, {0, 1.44f}, 0, .07f};
+    solve(f, [](Vec2 p) -> std::optional<float> { return p.y >= .24f ? .16f : 0.f; });
+    check(target().z < -.04f && target().z > -.06f, "reserve space at a riser for the changing shoe pitch");
     f.stride.reset();
     solve(f,next);
     check(fit.constraints.empty(),"no predicted stride leaves distant obstacles alone");
@@ -261,6 +288,9 @@ void footing3DTests() {
           "reject non-finite footing velocity");
     check(rejected([&] { solve(f,[](Vec2)->std::optional<float>{return INFINITY;}); }),
           "reject non-finite ground heights");
+    f.stride->margin = -.01f;
+    check(rejected([&] { solve(f, flat); }), "reject negative stair margin");
+    f.stride->margin = 0;
     f.stride->swing=1.01f;
     check(rejected([&] { solve(f,flat); }),"reject invalid step progress");
     check(rejected([&] {

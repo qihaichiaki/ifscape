@@ -53,7 +53,8 @@ struct Surface {
 
     // Locate a riser along the planned stride, without needing a stair mesh
     // or a table of step sizes. A continuous incline has no flat neighbour.
-    float inset(Vec2 centre,Vec2 direction,float reach) const {
+    float inset(Vec2 centre, Vec2 direction, float shoe, float margin) const {
+        const float reach = shoe + std::min(margin, tuning.maxShift);
         const auto middle=sample(centre,true);
         if (!middle) return 0;
         const auto a=sample(centre-direction*reach,true), b=sample(centre+direction*reach,true);
@@ -73,7 +74,7 @@ struct Surface {
         }
         // Near an up-step, place the foot on top. Otherwise pull its
         // overhanging edge back so the sole rests on a single tread.
-        const float shift=rise>0 && hi<.46f*reach?hi+reach:lo-reach;
+        const float shift = rise > 0 && hi < .46f * shoe ? hi + reach : lo - reach;
         return sign*std::clamp(shift,-tuning.maxShift,tuning.maxShift);
     }
 
@@ -149,7 +150,7 @@ struct Surface {
     Vec3 horizontal(const FootPose3D& f) const {
         if (!f.stride) return {};
         const auto& s=*f.stride;
-        if (!(s.swing>=0 && s.swing<=1) || !finite(s.from) || !finite(s.to))
+        if (!(s.swing>=0 && s.swing<=1) || !(s.margin>=0 && std::isfinite(s.margin)) || !finite(s.from) || !finite(s.to))
             throw std::invalid_argument("invalid footing stride");
         const float length=glm::length(s.to-s.from);
         if (!std::isfinite(length)) throw std::invalid_argument("invalid footing stride length");
@@ -159,8 +160,8 @@ struct Surface {
         const float half=.5f*(glm::length(f.heel-f.ball)+glm::length(f.ball-f.tip));
         const float reach=std::max(half+.22f*width,width)+.01f;
         const float blend=glm::smoothstep(.02f,.947f,s.swing);
-        const float current=blend<1?inset(s.from,direction,reach):0;
-        const float next=blend>0?inset(s.to,direction,reach):0;
+        const float current=blend<1?inset(s.from,direction,reach,s.margin):0;
+        const float next=blend>0?inset(s.to,direction,reach,s.margin):0;
         return level(direction*glm::mix(current,next,blend));
     }
 };
@@ -168,7 +169,7 @@ struct Surface {
 struct Fit {
     bool hit=false;
     float heelPenetration = -INFINITY;
-    bool planted = false;
+    bool planted = false, tracking = false;
     Vec3 shift{0}, base{0};
     Vec2 previous{0};
     Vec3 pivot{0}, aim{0}, pitch{0};
@@ -196,7 +197,7 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     const auto& t = surface.tuning;
     if (!(f.plant >= 0 && f.plant <= 1))
         throw std::invalid_argument(f.ankle + ": plant must be in 0..1");
-    if ((!f.plant && !t.nearPlant && locks.empty()) || t.maxShift == 0 || t.lockSpeed == 0)
+    if (t.maxShift == 0 || t.lockSpeed == 0)
         return;
     // A blended support marker can decay before the toe rolls off. Use
     // the uncorrected sole relative to the reference floor so traversing
@@ -211,9 +212,10 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // Transfer a stance that has already settled. Catching the heel on
     // its approach would pull the knee forward before the shoe lands.
     const float ball = t.airborne ? 0 : std::max(f.plant, proximity(f.ball.y));
-    const float heel = prior != locks.end() && prior->heel && !t.airborne ? proximity(f.heel.y) : 0;
+    const float heel = prior != locks.end() && !prior->swing && prior->heel && !t.airborne ? proximity(f.heel.y) : 0;
     const float weight = std::max(ball, heel);
     fit.planted = weight > 0;
+    fit.tracking = !fit.planted && !t.airborne && f.stride && f.stride->swing > 0;
     if (prior == locks.end())
         return;
     const auto base = flat(fit.shift);
@@ -226,10 +228,16 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // of any outstanding correction which still needs a smooth release.
     if (glm::length(target - prior->shift) > std::max(.5f, 3 * t.maxShift))
         return;
-    const auto desired = glm::mix(base, target, weight);
+    // Changing gait or direction can move a predicted touchdown to the
+    // opposite side of a riser. Rate-limit that change, but never catch
+    // the previous airborne ball position on the first frame of support.
+    const auto desired = prior->swing ? base : glm::mix(base, target, weight);
     fit.previous = prior->shift;
     const auto shift = approach(fit.previous, desired, t);
-    fit.planted = fit.planted || glm::length(shift - base) > epsilon;
+    if (!fit.planted && glm::length(shift - base) > epsilon) {
+        fit.tracking = fit.tracking || prior->swing;
+        fit.planted = !fit.tracking;
+    }
     fit.shift = level(shift);
 }
 
@@ -446,17 +454,34 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
         incline(fit, f, t, samples, model, inverse, penetration, highest);
     fit.contactLift = penetration + fit.pivot.y;
     const float swing = f.stride && !t.airborne ? std::sin(std::numbers::pi_v<float> * f.stride->swing) : 0;
-    if (swing>.04f) {
+    if (swing>0) {
         const Vec2 travel=f.stride->to-f.stride->from;
         const float length=glm::length(travel);
         if (length>epsilon) {
             const Vec2 dir=travel/length;
             Vec2 front=flat(f.tip+fit.shift), back=flat(f.heel+fit.shift);
             if (glm::dot(dir,front-back)<0) std::swap(front,back);
-            const float reach=std::min(.32f,length*.2f)*glm::smoothstep(.04f,.71f,swing);
+            // Fade the height, not the distance. Growing the probe from
+            // zero can reveal a whole riser within a single frame when
+            // the toe starts its swing just behind a tread edge.
+            const float reach = std::min(.40f, length * .295f);
             const float ahead=surface.clearance(front,dir,reach,highest);
             const float behind=surface.clearance(back,-dir,reach,highest);
-            const float envelope=std::max(ahead,behind);
+            // A final riser needs full clearance right up to touchdown.
+            // Fade only an edge beyond the planned tread during approach.
+            const auto forecast = [&](float height, Vec2 landing, float phase, float span) {
+                if (height <= highest)
+                    return highest;
+                float weight = glm::smoothstep(0.f, span, phase);
+                if (phase > .62f) {
+                    const auto y = surface.sample(landing + flat(fit.shift), true);
+                    height = glm::mix(height, std::clamp(y.value_or(highest), highest, height),
+                                      glm::smoothstep(.62f, .98f, phase));
+                }
+                return glm::mix(highest, height, weight);
+            };
+            const auto envelope = std::max(forecast(ahead, f.stride->to, f.stride->swing, .28f),
+                                           forecast(behind, f.stride->from, 1 - f.stride->swing, .15f));
             if (envelope>highest) penetration=std::max(penetration,envelope-sole);
         }
     }
@@ -652,17 +677,18 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         const auto& fit=fits[i];
         // A lift-off can outlive the probe range. Finish removing the
         // horizontal correction without anchoring to empty space.
-        if (!fit.hit && !(t.airborne && fit.planted))
+        if (!fit.hit && !(t.airborne && (fit.planted || fit.tracking)))
             continue;
         const float margin = std::min(fit.swingLift(f) + drop, fit.reserveLift);
         const float desired =
             std::min(fit.requested + drop, std::max({fit.preferredLift, fit.contactLift + drop, margin}));
         const float y = std::min(t.maxLift, std::max(fit.minimum, desired));
-        if (fit.planted) {
+        if (fit.planted || fit.tracking) {
             state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
+            state.locks.back().swing = fit.tracking;
             // A slope, a tread edge or insufficient leg length can lift
             // the fitted heel clear even with a low authored position.
-            if (t.nearPlant > 0 && !t.airborne && y - drop - fit.heelPenetration < releaseHeight)
+            if (fit.planted && t.nearPlant > 0 && !t.airborne && y - drop - fit.heelPenetration < releaseHeight)
                 state.locks.back().heel = flat(f.heel + fit.shift);
         }
         if (fit.aim != Vec3(0)) {

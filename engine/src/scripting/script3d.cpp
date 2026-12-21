@@ -254,8 +254,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         foot.align = number(data, "align", 0);
         if (data.contains("stride")) {
             const auto& s=data.at("stride");
-            fields(s,{"from","to","swing"});
-            foot.stride=FootStride3D{xz(s.at("from")),xz(s.at("to")),number(s,"swing",0)};
+            fields(s,{"from","to","swing","margin"});
+            foot.stride=FootStride3D{xz(s.at("from")),xz(s.at("to")),number(s,"swing",0),number(s,"margin",0)};
         }
     }
     Footing3D fit;
@@ -266,8 +266,9 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (!locks.is_object() || locks.size() > 16)
             throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
         for (const auto& [ankle, lock] : locks.items()) {
-            fields(lock, {"position", "shift", "heel"});
+            fields(lock, {"position", "shift", "heel", "swing"});
             fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
+            fit.locks.back().swing = lock.value("swing", false);
             if (lock.contains("heel"))
                 fit.locks.back().heel = xz(lock.at("heel"));
         }
@@ -286,6 +287,8 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         record = {{"position", {lock.position.x, lock.position.y}}, {"shift", {lock.shift.x, lock.shift.y}}};
         if (lock.heel)
             record["heel"] = {lock.heel->x, lock.heel->y};
+        if (lock.swing)
+            record["swing"] = true;
     }
     return result;
 }
