@@ -20,7 +20,7 @@ float distance2(Vec3 p, Vec3 a, Vec3 edge) {
 // impulse. Unless finite joint inertias are supplied the boundary is kinematic.
 class SkinPressure final : public articulation::Surface {
     struct Weight {
-        int body;
+        int body, motor;
         float value;
         bool free;
         Vec3 start, change;
@@ -41,7 +41,7 @@ class SkinPressure final : public articulation::Surface {
         std::vector<Vec3> positions, moves, probes, deltas;
         std::vector<articulation::SkinShape::Hit> hits;
         std::vector<articulation::SkinShape::Bounds> bounds;
-        float radius{}, thickness{}, friction{};
+        float radius{}, thickness{}, friction{}, stiffness{}, dissipation{};
         std::optional<Vec3> inside;
         bool reverse{};
         Vec3 motion{0};
@@ -91,6 +91,10 @@ class SkinPressure final : public articulation::Surface {
         // Cache contact levers in body space. Interpolate changing weights'
         // offsets (e.g. keyed descendants) and animated boundary samples.
         const auto& samples = profile.samples;
+        const auto count = prior ? prior->rigid->surfaceOffsets.size() : samples.influences.size();
+        weights.reserve(count);
+        pose.surfaceOffsets.reserve(count);
+        patches.reserve(samples.supports.size());
         const auto cache = [&](const auto& c) {
             const Range range{weights.size(), c.count};
             for (size_t j = c.first; j < c.first + c.count; ++j) {
@@ -103,7 +107,8 @@ class SkinPressure final : public articulation::Surface {
                     offset = glm::conjugate(f.rotation) * (offset - f.center);
                 }
                 const auto from = prior ? prior->rigid->surfaceOffsets.at(weights.size()) : offset;
-                weights.push_back({attached ? d : -1, w.weight, w.link.has_value(), from, offset - from});
+                const int motor = drives && !attached ? rig.driveOf[w.node] : -1;
+                weights.push_back({attached ? d : -1, motor, w.weight, w.link.has_value(), from, offset - from});
                 pose.surfaceOffsets.push_back(offset);
             }
             return range;
@@ -123,6 +128,8 @@ class SkinPressure final : public articulation::Surface {
                 p.radius = c.radius * scale;
                 p.thickness = c.thickness * scale;
                 p.friction = c.friction;
+                p.stiffness = c.stiffness;
+                p.dissipation = c.dissipation;
                 if (c.inside) {
                     const auto current = point(*c.inside, c.insideOffset);
                     p.inside = prior ? prior->rigid->inside.at(pose.inside.size()) : current;
@@ -130,6 +137,8 @@ class SkinPressure final : public articulation::Surface {
                     p.reverse = c.reverse;
                     pose.inside.push_back(current);
                 }
+                p.vertices.reserve(c.vertices.size());
+                p.samples.reserve(c.samples.size());
                 for (const auto& vertex : c.vertices)
                     p.vertices.push_back(cache(vertex));
                 for (const auto& probe : c.samples)
@@ -152,7 +161,7 @@ class SkinPressure final : public articulation::Surface {
             Range range;
             Vec3 position, move;
         };
-        std::vector<Contact> contacts(loads.size());
+        std::vector<Contact> contacts(loads.size() + (drives ? drives->count() : 0));
         for (size_t i = 0; i < patch.samples.size(); ++i)
             std::tie(patch.probes[i], patch.deltas[i]) = evaluate(patch.samples[i]);
         auto inside = patch.inside;
@@ -167,13 +176,21 @@ class SkinPressure final : public articulation::Surface {
                 continue;
             int body = -1;
             float strongest = 0;
-            for (auto j = sample.first; j < sample.first + sample.count; ++j) {
-                const auto& w = weights[j];
-                if (w.free && w.value > strongest) {
-                    body = w.body;
-                    strongest = w.value;
+            const auto consider = [&](Range span, float factor) {
+                for (auto j = span.first; j < span.first + span.count; ++j) {
+                    const auto& w = weights[j];
+                    const auto share = factor * w.value;
+                    if ((w.body >= 0 || w.motor >= 0) && share > strongest) {
+                        body = w.body >= 0 ? w.body : int(loads.size()) + w.motor;
+                        strongest = share;
+                    }
                 }
-            }
+            };
+            consider(sample, 1);
+            // Animated points may instead load a deformable support.
+            if (body < 0)
+                for (int k = 0; k < 3; ++k)
+                    consider(patch.vertices[hit.face[k]], hit.barycentric[k]);
             if (body >= 0 && hit.depth > contacts[body].hit.depth)
                 contacts[body] = {hit, sample, patch.probes[i], patch.deltas[i]};
         }
@@ -182,10 +199,19 @@ class SkinPressure final : public articulation::Surface {
             if (hit.depth <= 0)
                 continue;
             const size_t first = shares.size();
+            const auto at = c.position + hit.normal * (.5f * (hit.depth - patch.radius));
+            const auto slot = loads.size() + pairs.size();
+            bool tracked = false;
             const auto add = [&](Range span, float value) {
                 for (size_t j = span.first; j < span.first + span.count; ++j) {
                     const auto& w = weights[j];
-                    if (w.body < 0 || (value > 0 && !w.free) || value * w.value == 0)
+                    if (w.motor >= 0 && value * w.value != 0) {
+                        // A tracked probe is on the positive side of the
+                        // Jacobian. The boundary API acts on the other side.
+                        drives->addMotor(slot, w.motor, at, -value * w.value);
+                        tracked = true;
+                    }
+                    if (w.body < 0 || value * w.value == 0)
                         continue;
                     size_t k = first;
                     while (k < shares.size() && shares[k].body != size_t(w.body))
@@ -202,8 +228,12 @@ class SkinPressure final : public articulation::Surface {
                 move += patch.moves[i] * hit.barycentric[k];
                 add(patch.vertices[i], -hit.barycentric[k]);
             }
-            const auto at = c.position + hit.normal * (.5f * (hit.depth - patch.radius));
-            pairs.push_back({first, shares.size() - first, at, hit.normal, move / h, hit.depth, patch.friction});
+            pairs.push_back({first, shares.size() - first, at, hit.normal, move / h, hit.depth, patch.friction,
+                             patch.stiffness, patch.dissipation});
+            if (tracked) {
+                drives->normalize(slot, 1);
+                pairs.back().tracked = slot;
+            }
         }
     }
 
@@ -217,8 +247,10 @@ class SkinPressure final : public articulation::Surface {
             Vec3 point(0), dp(0);
             for (size_t j = p.first; j < p.first + p.count; ++j) {
                 const auto& w = weights[j];
-                const auto at = w.start + w.change * t;
-                const auto move = w.change * fraction;
+                auto at = w.start + w.change * t;
+                auto move = w.change * fraction;
+                if (w.motor >= 0)
+                    drives->movePoint(w.motor, at, move);
                 if (w.body < 0) {
                     point += at * w.value;
                     dp += move * w.value;

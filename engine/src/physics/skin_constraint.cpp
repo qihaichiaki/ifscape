@@ -2,6 +2,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
 #include <numbers>
+#include <limits>
 
 namespace ifscape::articulation {
 using jolt::fromJolt;
@@ -19,7 +20,7 @@ JPH::Ref<JPH::ConstraintSettings> SkinConstraint::GetConstraintSettings() const 
 void SkinConstraint::BuildIslands(JPH::uint32 index, JPH::IslandBuilder& islands, JPH::BodyManager&) {
     // Sleeping is disabled in the character solver. The angular drives
     // are shared across contacts, so the entire patch belongs to one island.
-    const auto first = terms.front().body->GetIndexInActiveBodiesInternal();
+    const auto first = owner->GetIndexInActiveBodiesInternal();
     for (const auto& term : terms) {
         JPH_ASSERT(term.body->IsDynamic() && term.body->IsActive());
         const auto next = term.body->GetIndexInActiveBodiesInternal();
@@ -30,7 +31,7 @@ void SkinConstraint::BuildIslands(JPH::uint32 index, JPH::IslandBuilder& islands
 }
 
 JPH::uint SkinConstraint::BuildIslandSplits(JPH::LargeIslandSplitter& splitter) const {
-    JPH::uint split = 0;
+    JPH::uint split = terms.empty() ? splitter.AssignToNonParallelSplit(owner) : 0;
     for (const auto& term : terms)
         split = splitter.AssignToNonParallelSplit(term.body);
     return split;
@@ -75,15 +76,24 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
     rows.clear();
     boundary = surface.boundary;
     const auto omega = 2 * std::numbers::pi_v<float> * surface.frequency;
-    const auto commit = [&](Row& r, float depth, float share) {
+    const auto commit = [&](Row& r, float depth, float share, float stiffness = 0, float dissipation = 0) {
         const auto inv = inverse(r, r.normal);
-        if (inv <= 1.e-10f || share <= 0 || omega <= 0) {
+        const auto damping = stiffness * depth * dissipation;
+        if (inv <= 1.e-10f || share <= 0 || omega <= 0 ||
+            (stiffness && h * damping < std::numeric_limits<float>::min())) {
             terms.resize(r.start);
             rows.pop_back();
             return;
         }
-        r.spring.CalculateSpringPropertiesWithMassNormalizedStiffnessAndDamping(
-            h, inv, 0, -depth, share * omega * omega, 2 * share * omega, r.mass);
+        if (stiffness) {
+            // Hunt-Crossley point contact. Sample indentation now and
+            // solve the dissipation term implicitly with Jolt. The normal
+            // force k x (1 + d v_close) goes to zero at first touch, even
+            // on a massive driven limb approaching an animated support.
+            r.spring.CalculateSpringPropertiesWithStiffnessAndDamping(h, inv, -1 / dissipation, 0, 0, damping, r.mass);
+        } else
+            r.spring.CalculateSpringPropertiesWithMassNormalizedStiffnessAndDamping(
+                h, inv, 0, -depth, share * omega * omega, 2 * share * omega, r.mass);
         r.u = r.normal.GetNormalizedPerpendicular();
         r.v = r.normal.Cross(r.u);
         if (r.friction > 0) {
@@ -111,7 +121,7 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
         auto& row = rows.emplace_back();
         row.start = terms.size();
         row.count = p.count;
-        row.tracked = untracked;
+        row.tracked = p.tracked;
         row.paired = true;
         row.normal = toJolt(p.normal);
         row.velocity = toJolt(p.closing);
@@ -124,7 +134,17 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
             terms.push_back({body, weight, lever});
             row.velocity += body->GetPointVelocityCOM(lever) * weight;
         }
-        commit(row, p.depth, 1);
+        commit(row, p.depth, 1, p.stiffness, p.dissipation);
+    }
+    // A driven limb can touch an entirely animated part of the support.
+    // Schedule that row on an active island even when the only finite
+    // inertia in the batch is the limb. The owner receives no impulse.
+    owner = terms.empty() ? nullptr : terms.front().body;
+    if (!owner && !rows.empty()) {
+        const auto i = std::find_if(bodies.begin(), bodies.end(), [](auto* b) { return b->IsDynamic(); });
+        if (i == bodies.end())
+            throw std::invalid_argument("skin constraint needs an active island");
+        owner = *i;
     }
 }
 

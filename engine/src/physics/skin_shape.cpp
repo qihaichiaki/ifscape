@@ -54,19 +54,22 @@ SkinShape::SkinShape(std::span<const Vec3> rest, std::span<const Face> faces) : 
 void SkinShape::refit(std::span<const Vec3> points, std::vector<Bounds>& bounds) const {
     if (points.size() != vertices)
         throw std::invalid_argument("skin support vertex count");
+    // Keep the entire tree in Jolt SIMD bounds. A moving sheet is
+    // refitted again on each contact pass, including internal nodes.
     bounds.resize(nodes.size());
     for (size_t i = nodes.size(); i-- > 0;) {
         const auto& n = nodes[i];
         if (!n.count) {
             const auto& a = bounds[i + 1];
             const auto& b = bounds[n.right];
-            bounds[i] = {glm::min(a.low, b.low), glm::max(a.high, b.high)};
+            bounds[i] = a;
+            bounds[i].Encapsulate(b);
         } else {
             JPH::AABox box;
             for (auto j = n.first; j < n.first + n.count; ++j)
                 for (auto index : triangles[j])
                     box.Encapsulate(toJolt(points[index]));
-            bounds[i] = {fromJolt(box.mMin), fromJolt(box.mMax)};
+            bounds[i] = box;
         }
     }
 }
@@ -108,7 +111,7 @@ SkinShape::Hit SkinShape::project(std::span<const Vec3> points, std::span<const 
     for (unsigned i = 0; i < nodes.size();) {
         const auto& n = nodes[i];
         const auto& b = bounds[i];
-        if (JPH::RayAABox(p, inv, toJolt(b.low), toJolt(b.high)) >= best) {
+        if (JPH::RayAABox(p, inv, b.mMin, b.mMax) >= best) {
             i = n.skip;
             continue;
         }
@@ -146,7 +149,7 @@ SkinShape::Hit SkinShape::contact(std::span<const Vec3> points, std::span<const 
     for (unsigned i = 0; i < nodes.size();) {
         const auto& n = nodes[i];
         const auto& b = bounds[i];
-        if (JPH::AABox(toJolt(b.low), toJolt(b.high)).GetSqDistanceTo(p) >= best) {
+        if (b.GetSqDistanceTo(p) >= best) {
             i = n.skip;
             continue;
         }

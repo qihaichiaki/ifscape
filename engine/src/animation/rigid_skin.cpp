@@ -88,7 +88,7 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     struct Sheet {
         const SpringProfile::Support* patch{};
         std::vector<Sample> vertices, probes;
-        std::vector<Vec3> mesh, points;
+        std::vector<Vec3> mesh, points, outer;
         std::vector<articulation::SkinShape::Bounds> bounds;
         std::vector<articulation::SkinShape::Hit> hits;
     };
@@ -98,12 +98,22 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         if (c.inside) {
             auto& sheet = sheets.emplace_back();
             sheet.patch = &c;
+            sheet.vertices.reserve(c.vertices.size());
+            sheet.probes.reserve(c.samples.size());
+            sheet.outer.reserve(c.outerFit.size());
             sheet.mesh.resize(c.vertices.size());
             sheet.points.resize(c.samples.size());
             for (const auto& [first, count] : c.vertices)
                 prepare(sheet.vertices.emplace_back(), first, count, 0, false, false);
             for (const auto& [first, count] : c.samples)
                 prepare(sheet.probes.emplace_back(), first, count, c.compliance, false, false);
+            // The driven envelope follows the final joint poses. It
+            // resolves the visual skin only, never a second contact load.
+            for (const auto& [first, count] : c.outerFit) {
+                Sample v;
+                prepare(v, first, count, 0, false, false);
+                sheet.outer.push_back(v.posed);
+            }
             continue;
         }
         std::vector<Vec3> mesh;
@@ -116,11 +126,16 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         }
         c.shape->refit(mesh, bounds);
         std::vector<Vec3> probes;
+        probes.reserve(c.samples.size());
         const auto start = supported.size();
+        supported.reserve(start + c.samples.size());
         for (const auto& [first, count] : c.samples) {
-            auto& v = supported.emplace_back();
+            Sample v;
             prepare(v, first, count, c.compliance, false, false);
-            probes.push_back(v.posed);
+            if (v.count) {
+                supported.push_back(v);
+                probes.push_back(v.posed);
+            }
         }
         std::vector<articulation::SkinShape::Hit> hits;
         c.shape->contacts(mesh, bounds, probes, hits, c.radius + fit.maxShift, c.thickness);
@@ -203,30 +218,36 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
             std::transform(surface.vertices.begin(), surface.vertices.end(), surface.mesh.begin(), shifted);
             std::transform(surface.probes.begin(), surface.probes.end(), surface.points.begin(), shifted);
             c.shape->refit(surface.mesh, surface.bounds);
-            c.shape->contacts(surface.mesh, surface.bounds, surface.points, surface.hits, c.radius, c.thickness,
-                              point(*c.inside, c.insideOffset), c.reverse);
-            for (size_t i = 0; i < surface.probes.size(); ++i) {
-                const auto& v = surface.probes[i];
-                const auto& hit = surface.hits[i];
-                if (hit.depth <= 0)
-                    continue;
-                // Exactly the contact Jacobian of the interpolated triangle.
-                // Four vertices, each with up to 12 compacted influences.
-                std::pair<size_t, float> terms[48];
-                Sample gap;
-                gap.terms = terms;
-                const auto add = [&](const Sample& p, float value) {
-                    for (size_t j = 0; j < p.count; ++j)
-                        gap.add(p.terms[j].first, p.terms[j].second * value);
-                };
-                add(v, 1);
-                for (int k = 0; k < 3; ++k)
-                    add(surface.vertices[hit.face[k]], -hit.barycentric[k]);
-                gap.denom = c.compliance;
-                for (size_t k = 0; k < gap.count; ++k)
-                    gap.denom += gap.terms[k].second * gap.terms[k].second;
-                active += accumulate(gap, hit.normal * hit.depth);
-            }
+            const auto fitSheet = [&](std::span<const Vec3> query, bool outside) {
+                c.shape->contacts(surface.mesh, surface.bounds, query, surface.hits, outside ? c.outerRadius : c.radius,
+                                  outside ? c.outerThickness : c.thickness, point(*c.inside, c.insideOffset),
+                                  !outside && c.reverse);
+                for (size_t i = 0; i < query.size(); ++i) {
+                    const auto& hit = surface.hits[i];
+                    if (hit.depth <= 0)
+                        continue;
+                    // Exactly the contact Jacobian of the interpolated triangle.
+                    // Four vertices, each with up to 12 compacted influences.
+                    std::pair<size_t, float> terms[48];
+                    Sample gap;
+                    gap.terms = terms;
+                    const auto add = [&](const Sample& p, float value) {
+                        for (size_t j = 0; j < p.count; ++j)
+                            gap.add(p.terms[j].first, p.terms[j].second * value);
+                    };
+                    if (!outside)
+                        add(surface.probes[i], 1);
+                    for (int k = 0; k < 3; ++k)
+                        add(surface.vertices[hit.face[k]], -hit.barycentric[k]);
+                    gap.denom = c.compliance;
+                    for (size_t k = 0; k < gap.count; ++k)
+                        gap.denom += gap.terms[k].second * gap.terms[k].second;
+                    active += accumulate(gap, hit.normal * hit.depth);
+                }
+            };
+            fitSheet(surface.points, false);
+            if (!surface.outer.empty())
+                fitSheet(surface.outer, true);
             apply();
         }
         return active;

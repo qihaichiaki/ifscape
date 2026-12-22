@@ -63,6 +63,13 @@ void RigidRig::readDrives(const Rig& rig, const SpringProfile& profile, const Js
         }
         driveOf[i] = int(drives.size()) - 1;
     }
+}
+
+void RigidRig::bindContacts(const SpringProfile& profile) {
+    if (drives.empty() && (!pressureHz || profile.samples.supports.empty()))
+        return;
+    if (driveOf.empty())
+        driveOf.assign(driver.size(), -1);
     uint64_t active = 0;
     for (const auto& c : profile.samples.contacts)
         active |= c.mask;
@@ -80,6 +87,33 @@ void RigidRig::readDrives(const Rig& rig, const SpringProfile& profile, const Js
         if (pressureHz && capsule.inside && (active & (uint64_t(1) << i)))
             for (int k = a; k >= 0; k = drives[k].parent)
                 used[k] = true;
+    }
+    if (pressureHz) {
+        const auto responds = [&](SpringProfile::Support::Point p) {
+            bool free = false;
+            for (auto i = p.first; i < p.first + p.count; ++i) {
+                const auto& w = profile.samples.influences[i];
+                if (!w.weight)
+                    continue;
+                const auto d = driver[w.link.value_or(w.node)];
+                if (d >= 0 && bindings[d].mode == 1)
+                    free = true;
+                else
+                    for (int k = driveOf[w.node]; k >= 0; k = drives[k].parent) {
+                        used[k] = true;
+                        free = true;
+                    }
+            }
+            return free;
+        };
+        for (const auto& patch : profile.samples.supports) {
+            bool moving = false;
+            for (const auto& v : patch.vertices)
+                moving |= responds(v);
+            for (const auto& v : patch.samples)
+                if (!responds(v) && !moving)
+                    throw std::invalid_argument("skin pressure needs a body or joint that can respond");
+        }
     }
     for (const auto& b : bindings)
         if (!b.mode && b.node >= 0)
@@ -194,8 +228,22 @@ void SkinDrives::sample(std::vector<springs::Capsule>& volumes, float t, float f
     }
 }
 void SkinDrives::add(size_t body, size_t capsule, Vec3 point, float weight) {
-    for (int k = rig.driveForCapsule[capsule]; k >= 0; k = rig.drives[k].parent)
-        levers[body * joints.size() + k] += (point - joints[k].pivot) * weight;
+    addMotor(body, rig.driveForCapsule[capsule], point, weight);
+}
+void SkinDrives::movePoint(int motor, Vec3& point, Vec3& travel) const {
+    const auto& j = joints[motor];
+    const auto end = move(j.stop, point + travel);
+    point = move(j.start, point);
+    travel = end - point;
+}
+void SkinDrives::addMotor(size_t slot, int motor, Vec3 point, float weight) {
+    const auto needed = (slot + 1) * joints.size();
+    if (levers.size() < needed) {
+        levers.resize(needed, Vec3(0));
+        kicks.resize(needed);
+    }
+    for (int k = motor; k >= 0; k = rig.drives[k].parent)
+        levers[slot * joints.size() + k] += (point - joints[k].pivot) * weight;
 }
 void SkinDrives::normalize(size_t body, float total) {
     const auto n = joints.size(), base = body * n;

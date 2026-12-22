@@ -19,6 +19,7 @@ struct RigidRig {
     std::vector<Drive> drives;
     std::vector<int> driveOf, driveForCapsule;
     void readDrives(const Rig& rig, const SpringProfile& profile, const Json& data);
+    void bindContacts(const SpringProfile& profile);
     float unit{};
     std::vector<Binding> bindings;
     std::vector<int> driver;

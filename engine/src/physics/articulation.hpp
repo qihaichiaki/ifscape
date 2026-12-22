@@ -50,7 +50,8 @@ struct Pressure {
 struct SkinPair {
     size_t first{}, count{};
     Vec3 point{}, normal{}, closing{};
-    float depth{}, friction{};
+    float depth{}, friction{}, stiffness{}, dissipation{};
+    size_t tracked{size_t(-1)};
 };
 struct SkinShare {
     size_t body{};

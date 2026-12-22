@@ -30,6 +30,9 @@ class SkinDrives final : public articulation::Boundary {
                glm::quat rotation);
     void sample(std::vector<springs::Capsule>& volumes, float t, float fraction, float h);
     void add(size_t body, size_t capsule, Vec3 point, float weight);
+    void movePoint(int motor, Vec3& point, Vec3& travel) const;
+    void addMotor(size_t slot, int motor, Vec3 point, float weight);
+    size_t count() const { return joints.size(); }
     void normalize(size_t body, float total);
     float inverseMass(size_t body, Vec3 axis) const override;
     Vec3 velocityChange(size_t body) const override;

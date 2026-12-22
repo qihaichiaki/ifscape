@@ -208,19 +208,25 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
         if (item.contains("support")) {
             fields(item, {"support", "samples", "radius", "compliance"});
             const auto& data = item.at("support");
-            fields(data, {"vertices", "triangles", "thickness", "friction", "inside", "insideOffset", "reverse"});
+            fields(data, {"vertices", "triangles", "thickness", "friction", "inside", "insideOffset", "reverse",
+                          "outerFit", "stiffness", "dissipation"});
             const auto& vertices = data.at("vertices");
             const auto& faces = data.at("triangles");
             const auto& probes = item.at("samples");
             meshVertices += vertices.size() + probes.size();
             meshFaces += faces.size();
-            if (!profile.rigid || !vertices.is_array() || !probes.is_array() || probes.empty() ||
-                !faces.is_array() || meshVertices > 32768 || meshFaces > 65536)
+            if (!profile.rigid || !vertices.is_array() || !probes.is_array() || probes.empty() || !faces.is_array() ||
+                meshVertices > 32768 || meshFaces > 65536)
                 throw std::invalid_argument("rigidRig expected a weighted support mesh and samples");
             auto& patch = samples.supports.emplace_back();
             patch.radius = number(item, "radius", 0, 0, 100);
             patch.thickness = number(data, "thickness", .02f, 1.e-5f, 100);
             patch.friction = number(data, "friction", 0, 0, 2);
+            if (data.contains("stiffness") != data.contains("dissipation") ||
+                (data.contains("stiffness") && !profile.rigid->pressureHz))
+                throw std::invalid_argument("skin support requires pressureHz for a stiffness and dissipation pair");
+            patch.stiffness = number(data, "stiffness", 0, 1.e-5f, 1.e10f);
+            patch.dissipation = number(data, "dissipation", 0, 1.e-6f, 1.e3f);
             patch.compliance = compliance;
             if (data.contains("inside"))
                 patch.inside = node(data.at("inside"));
@@ -266,12 +272,31 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 const auto start = influences.size();
                 driven = false;
                 vertex(v, 1);
-                if (!driven)
-                    throw std::invalid_argument("skin support sample needs a fitted cloth carrier");
+                if (!driven && !profile.rigid->pressureHz)
+                    throw std::invalid_argument("skin support sample needs a fitted cloth carrier or pressure");
                 for (auto j = start; j < influences.size(); ++j)
                     if (const auto carrier = influences[j].link; carrier && inner[*carrier])
                         throw std::invalid_argument("skin contact must separate disjoint carriers");
                 patch.samples.push_back({start, v.size()});
+            }
+            if (data.contains("outerFit")) {
+                const auto& outer = data.at("outerFit");
+                fields(outer, {"samples", "thickness", "radius"});
+                const auto& list = outer.at("samples");
+                meshVertices += list.size();
+                if (!patch.inside || !list.is_array() || list.empty() || meshVertices > 32768 ||
+                    std::find(inner.begin(), inner.end(), true) == inner.end())
+                    throw std::invalid_argument("outerFit requires a moving sheet with an inside direction");
+                patch.outerThickness = number(outer, "thickness", patch.thickness, 1.e-5f, 100);
+                patch.outerRadius = number(outer, "radius", patch.radius, 0, 100);
+                for (const auto& v : list) {
+                    const auto start = influences.size();
+                    driven = false;
+                    vertex(v, 1);
+                    if (driven)
+                        throw std::invalid_argument("outerFit needs animated exterior points");
+                    patch.outerFit.push_back({start, v.size()});
+                }
             }
         } else if (item.contains("samples")) {
             fields(item, {"samples", "collide", "radius", "compliance", "patch"});
@@ -389,6 +414,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         }
         if (source.contains("drives"))
             skeleton->readDrives(rig, *this, source.at("drives"));
+        skeleton->bindContacts(*this);
         return;
     }
     fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",

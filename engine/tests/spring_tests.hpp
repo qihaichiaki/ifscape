@@ -133,6 +133,54 @@ void rigidSkinSupportTests() {
     auto sample = contact["samples"][0];
     contact["samples"].push_back(sample);
     check(run() == first, "duplicate seam points do not multiply paired impulses");
+    // Use a tracked arm instead of the translating panel. Skin probes
+    // alone can drive a joint, without any auxiliary collision bodies.
+    auto arm = data;
+    auto& patch = arm["skinContacts"][0];
+    auto& pad = patch["support"];
+    patch["samples"] = Json::parse(R"([[{"node":"body","offset":[-0.04,-0.18,0]}]])");
+    const auto drive = Json::parse(R"([{"node":"body","hinge":[0,0,1],"frequency":4,"inertia":26}])");
+    arm["drives"] = drive;
+    const auto build = [&] { return std::make_shared<const SpringProfile>(rig, mesh.model, arm); };
+    pad["stiffness"] = 500;
+    rejects(build, "skin support stiffness needs dissipation");
+    pad["dissipation"] = .125;
+    const auto press = [&](float radius, bool dynamic) {
+        patch["radius"] = radius;
+        auto actor = mesh;
+        auto profile = build();
+        advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto report = advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto& state = *actor.springs->rigid;
+        const float angle = state.tracking[0].angle.z;
+        const auto x = state.history.solved[1].center.x;
+        check(report.trackedImpulses == 1 && report.supportImpulses == 1 && angle < 0 &&
+                  (dynamic ? x > .4f : x == .4f) && state.history.solved[0].center.x == -.4f,
+              "pressure drives the probe away, loading only the touched dynamic support");
+        return -angle;
+    };
+    const auto deep = press(.014f, true);
+    check(press(.0041f, true) < .02f * deep, "first touch creates negligible force");
+    arm.erase("drives");
+    {
+        auto actor = mesh;
+        auto profile = build();
+        advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto step = advanceSprings(rig, actor, Mat4(1), profile, {});
+        check(step.supportImpulses == 1 && !step.trackedImpulses &&
+                  actor.springs->rigid->history.solved[1].center.x > .4f,
+              "an animated probe still moves the dynamic pad");
+    }
+    for (auto& v : pad["vertices"]) {
+        v[0]["node"] = "r";
+        v[0]["offset"][1] = v[0]["offset"][1].get<float>() - .18f;
+    }
+    rejects(build, "two animated surfaces have no contact response");
+    arm["drives"] = drive;
+    press(.014f, false);
+    pad["outerFit"]["samples"] = patch["samples"];
+    rejects(build, "an unlayered rigid surface cannot receive outer fitting");
+
     contact["support"]["triangles"][0][2] = 3;
     rejects(compile, "skin support rejects invalid indices");
     contact["support"]["triangles"][0][2] = 2;
@@ -160,6 +208,9 @@ void rigidSkinSupportTests() {
     };
     layer(.2f, false);
     layer(-.2f, true);
+    surface["outerFit"]["samples"] = contact["samples"];
+    rejects(compile, "outer fitting never projects fitted cloth against itself");
+    surface.erase("outerFit");
     surface["vertices"][0] = sample;
     rejects(compile, "a fitted carrier cannot back its own surface");
 }

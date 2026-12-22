@@ -83,12 +83,15 @@ struct SpringProfile {
         float weight{}; // signed, negative on the inner skin
     };
     struct Support {
-        struct Point { size_t first{}, count{}; };
+        struct Point {
+            size_t first{}, count{};
+        };
         std::shared_ptr<const articulation::SkinShape> shape;
-        std::vector<Point> vertices, samples;
+        std::vector<Point> vertices, samples, outerFit;
+        float outerRadius{}, outerThickness{};
         std::optional<size_t> inside;
         Vec3 insideOffset{0};
-        float radius{}, thickness{}, compliance{}, friction{};
+        float radius{}, thickness{}, compliance{}, friction{}, stiffness{}, dissipation{};
         bool reverse{};
     };
     struct SkinContact {

@@ -1,5 +1,7 @@
 #pragma once
 #include <ifscape/ifscape.hpp>
+#include <Jolt/Jolt.h>
+#include <Jolt/Geometry/AABox.h>
 #include <array>
 #include <span>
 #include <optional>
@@ -10,9 +12,7 @@ namespace ifscape::articulation {
 class SkinShape {
   public:
     using Face = std::array<unsigned, 3>;
-    struct Bounds {
-        Vec3 low, high;
-    };
+    using Bounds = JPH::AABox;
     struct Hit {
         Face face{};
         Vec3 normal{0}, barycentric{0};

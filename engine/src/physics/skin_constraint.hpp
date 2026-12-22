@@ -26,6 +26,7 @@ class SkinConstraint final : public JPH::Constraint {
     std::vector<Term> terms;
     std::vector<Row> rows;
     Boundary* boundary{};
+    JPH::Body* owner{};
     static constexpr auto untracked = size_t(-1);
 
     std::span<const Term> span(const Row& row) const { return std::span(terms).subspan(row.start, row.count); }
