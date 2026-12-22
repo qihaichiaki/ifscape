@@ -17,7 +17,66 @@ animation::Rig ribbonRig() {
     return rig;
 }
 
+void rigidRigTests() {
+    using namespace animation;
+    auto rig = ribbonRig();
+    Mesh mesh;
+    mesh.model = "assets/ribbon.glb";
+    rig.bindPose = rig.evaluate(mesh);
+    auto source = Json::parse(R"({
+      "schema":"ifscape.rigidRig/1", "unit":0.1, "gravity":[0,-98,0],
+      "bodies":[
+        {"node":"l","mode":0,"group":0,"mask":0,"shape":1,"size":[0.2,0.1,0.3],
+         "center":[-0.4,0,0],"yxz":[0,0,0]},
+        {"node":"l-mid","mode":1,"group":15,"mask":1,"shape":2,"size":[0.2,1,0],
+         "center":[-0.4,-1.8,0],"yxz":[0,0,0],"drag":0.9,"spin":2}
+      ],
+      "joints":[{"a":0,"b":1,"center":[-0.4,0,0],"yxz":[0,0,0],
+                 "minTravel":[0,1,0],"maxTravel":[0,0,0],"minAngle":[0,0,0],"maxAngle":[0,0,0]}],
+      "grants":[{"source":"l-mid","node":"r-mid","shift":0.5,"turn":0.8}]
+    })");
+    const auto compile = [&](const Json& data) {
+        return std::make_shared<const SpringProfile>(rig, mesh.model, data);
+    };
+    const auto profile = compile(source);
+    const Mat4 identity(1);
+    const auto advance = [&](Mesh& actor, const Mat4& world) {
+        return advanceSprings(rig, actor, world, profile, {});
+    };
+    const auto first = advance(mesh,identity);
+    auto fork = mesh;
+    const auto next = advance(mesh,identity);
+    const auto pose = rig.evaluate(mesh);
+    const float dy = pose.matrices[1][3].y + .18f;
+    check(first.reset && !next.reset && next.joints==1 && next.rigidBodies==2 && next.constraints==1 &&
+          next.rigidSubsteps==2 && dy<-.001f && next.rmsSpeed>0 &&
+          std::abs(pose.matrices[3][3].y+.36f-.5f*dy)<1.e-5f,
+          "rigidRig free Y and post-physics grant on a reversed hierarchy");
+    auto spin = glm::mat4_cast(glm::angleAxis(1.24f,Vec3(0,1,0)));
+    spin[0] *= .9999999f;
+    check(!advance(mesh,spin).reset,"rigidRig rotating actor does not reinitialize on rounding noise");
+    spin[3][0]=8;
+    check(advance(mesh,spin).reset,"rigidRig teleport resets motion");
+    advance(fork,identity);
+    check(rig.evaluate(fork).matrices==pose.matrices && rig.evaluate(fork).matrices==pose.matrices,
+          "rigidRig checkpoint resumes independently after another actor and repeat sampling");
+    auto& joint=source["joints"][0];
+    joint["minTravel"]={0,0.2,0};
+    joint["maxTravel"]=joint["minTravel"];
+    source["warmup"]=30;
+    advanceSprings(rig,mesh,identity,compile(source),{});
+    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.16f)<.001f,
+          "rigidRig fixed nonzero anchor displacement survives point constraint optimization");
+    source["bodies"][1]["mode"]=2;
+    advanceSprings(rig,mesh,identity,compile(source),{});
+    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.18f)<1.e-5f,
+          "rigidRig mode 2 preserves animated translation");
+    source["bodies"][1]["group"]=16;
+    rejects([&]{compile(source);},"rigidRig rejects out-of-range group");
+}
+
 void springTests() {
+    rigidRigTests();
     using namespace animation;
     auto rig = ribbonRig();
     Mesh mesh;

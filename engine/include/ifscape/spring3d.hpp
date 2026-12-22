@@ -42,6 +42,7 @@ struct SpringReport3D {
     size_t skinContacts{};    // active weighted surface pairs and samples on the last pass
     size_t softVertices{}, softSubsteps{}, softContacts{}; // last soft body manifold
     float maxDeflection{};    // largest collision-induced hinge angle in degrees
+    size_t rigidBodies{}, constraints{}, rigidSubsteps{}; // jointed skeleton, excludes scenery and self-links
 };
 
 // An immutable profile may drive multiple actors. Each Mesh holds its own

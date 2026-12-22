@@ -1,4 +1,5 @@
 #include "spring_fabric.hpp"
+#include "rigid_rig.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -314,7 +315,7 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     std::span<Obstacle> obstacles(storage.data(), tick.obstacles.size());
     std::transform(tick.obstacles.begin(), tick.obstacles.end(), obstacles.begin(), prepare);
     if (!tick.reset && (tick.seconds == 0 ||
-        (profile->soft && tick.seconds <= 1.e-6f && mesh.springs && mesh.springs->profile == profile)))
+        ((profile->soft || profile->rigid) && tick.seconds <= 1.e-6f && mesh.springs && mesh.springs->profile == profile)))
         return Spring3D::inspect(mesh);
 
     const Vec3 origin(actor[3]);
@@ -354,6 +355,11 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     auto& report = next->report;
     report.joints = n;
     report.reset = !prior;
+    if (spec.rigid) {
+        advanceRigidRig(rig, source, *next, prior, rotation, scale, tick);
+        mesh.springs = std::move(next);
+        return report;
+    }
     // Feed the displaced bones to both animated capsules and cloth roots.
     if (!spec.mounts.empty())
         advanceMounts(source, *next, prior, rotation, scale, tick.seconds);
@@ -595,6 +601,11 @@ void applySprings(const Mesh& mesh, Pose& pose) {
     const auto& spec = *state.profile;
     if (spec.model != mesh.model)
         return;
+    if (state.rigid) {
+        for (size_t i : spec.rigid->order)
+            pose.matrices.at(i) = state.rigid->correction.at(i) * pose.matrices[i];
+        return;
+    }
     applyMounts(state, pose);
     springs::applyReactions(state, pose);
     // Build one rigid correction per driver. Descendants without their own

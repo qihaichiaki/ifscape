@@ -12,6 +12,7 @@ from PIL import Image
 
 from toolchain.assets import art, pmx
 from toolchain.assets.pmx_glb import PmxScene, texture_path, toon_curve
+from toolchain.assets.pmx_physics import rigid_profile
 from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
@@ -92,6 +93,29 @@ class PmxTests(unittest.TestCase):
                 weights = self.read_array(scene, part["attributes"]["WEIGHTS_0"])
                 np.testing.assert_allclose(weights[1], (.3, .7, 0, 0))
                 np.testing.assert_allclose(weights.sum(axis=1), 1)
+
+    def test_jolt_profile_uses_bind_origin_and_preserves_free_axes(self):
+        model = pmx.load(self.source)
+        body = model.rigid_bodies[0]
+        model.rigid_bodies.append(replace(body, bone=1, mode=2, group=15, collision_mask=0x8001, spin_damping=2))
+        model.skeleton.append(replace(model.skeleton[0], inherit=1, flags=0x300, factor=.75))
+        zero = (0., 0., 0.)
+        model.joints = [pmx.Joint("joint", "", 0, 0, 1, (1., 1., 2.), (.2, .3, .4),
+                                  (1, 0, -.3), (0, 0, .2), zero, (0, 0, -1), zero, (0, 1, 0))]
+        scene = PmxScene(model, scale=.1, origin=(0, 1, 0))
+        data = rigid_profile(scene)
+        self.assertEqual(data["schema"], "ifscape.rigidRig/1")
+        self.assertEqual(data["unit"], .1)
+        self.assertEqual(data["bodies"][1]["mask"], 0x8001)
+        self.assertEqual(data["bodies"][1]["spin"], 2)
+        self.assertEqual(data["grants"], [dict(node="#2", source="#1", shift=.75, turn=.75)])
+        joint = data["joints"][0]
+        np.testing.assert_allclose(joint["center"], [1, 0, -2])
+        np.testing.assert_allclose(joint["yxz"], [-.2, -.3, .4])
+        self.assertEqual(joint["minTravel"], [1, 0, -.2])
+        self.assertEqual(joint["maxTravel"], [0, 0, .3])
+        self.assertEqual(joint["minAngle"], [0, 0, 1])
+        self.assertEqual(joint["maxAngle"], [0, 0, 0])
 
     def test_pmx_joint_frames_masks_and_seams(self):
         model = pmx.load(self.source)

@@ -1,0 +1,303 @@
+#include "articulation.hpp"
+#include "pose_stream.hpp"
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterMask.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+
+namespace ifscape::articulation {
+namespace {
+using jolt::fromJolt;
+using jolt::toJolt;
+using V = JPH::Vec3;
+using Q = JPH::Quat;
+using Filter = JPH::ObjectLayerPairFilterMask;
+using Six = JPH::SixDOFConstraintSettings;
+using Motion = JPH::EMotionType;
+constexpr auto activate = JPH::EActivation::Activate;
+constexpr unsigned scenery = 1u << 16;
+static_assert(Filter::cNumBits >= 17);
+
+// Bullet retains pow(1-d, h) of the velocity over h seconds. Jolt retains
+// 1 - h*c. Recompute c for the actual collision step, including d >= 1.
+float damping(float d, float h) {
+    return d >= 1 ? 1 / h : -std::expm1(h * std::log1p(-d)) / h;
+}
+
+const JPH::Shape* box(Vec3 half) {
+    return new JPH::BoxShape(toJolt(half), std::min({.04f, .1f * half.x, .1f * half.y, .1f * half.z}));
+}
+
+const JPH::Shape* shape(const Body& body) {
+    if (body.shape == 1)
+        return box(body.size);
+    if (body.shape == 2 && body.size.y > 0)
+        return new JPH::CapsuleShape(.5f * body.size.y, body.size.x);
+    return new JPH::SphereShape(body.size.x);
+}
+
+void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body& b) {
+    Six s;
+    s.mSwingType = JPH::ESwingType::Pyramid;
+    auto rot = toJolt(j.bind.rotation);
+    s.mAxisX1 = s.mAxisX2 = rot.RotateAxisX();
+    s.mAxisY1 = s.mAxisY2 = rot.RotateAxisY();
+    s.mPosition1 = s.mPosition2 = toJolt(j.bind.center);
+    // A fully locked translation in Jolt uses a point constraint. Move
+    // its A anchor to encode any authored nonzero rest displacement.
+    Vec3 bias(0);
+    for (int i = 0; i < 3; ++i)
+        if (j.minTravel[i] == j.maxTravel[i])
+            bias[i] = j.minTravel[i];
+    s.mPosition1 += rot * toJolt(bias);
+    unsigned motors = 0;
+    for (int k = 0; k < 6; ++k) {
+        auto axis = Six::EAxis(k);
+        auto i = k % 3;
+        auto lo = k < 3 ? j.minTravel[i] - bias[i] : j.minAngle[i];
+        auto hi = k < 3 ? j.maxTravel[i] - bias[i] : j.maxAngle[i];
+        // Reversed ranges are free in PMX. Jolt's reversed ranges lock.
+        if (lo <= hi)
+            s.SetLimitedAxis(axis, lo, hi);
+        const auto stiffness = k < 3 ? j.spring[i] : j.torque[i];
+        if (stiffness > 0 && lo != hi) {
+            s.mMotorSettings[k].mSpringSettings = {JPH::ESpringMode::StiffnessAndDamping, stiffness, 0};
+            motors |= 1u << k;
+        }
+    }
+    auto* constraint = static_cast<JPH::SixDOFConstraint*>(s.Create(a, b));
+    for (int k = 0; k < 6; ++k)
+        if (motors & (1u << k))
+            constraint->SetMotorState(Six::EAxis(k), JPH::EMotorState::Position);
+    world.AddConstraint(constraint);
+}
+
+class Simulation final : public Solver, private JPH::ContactListener {
+    Settings config;
+    std::mutex mutex;
+    JPH::BroadPhaseLayerInterfaceMask layers{1};
+    JPH::ObjectVsBroadPhaseLayerFilterMask vs{layers};
+    Filter filter;
+    JPH::PhysicsSystem world;
+    JPH::TempAllocatorImplWithMallocFallback temp{2 * 1024 * 1024};
+    JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+    std::vector<JPH::Body*> bodies;
+    struct Proxy {
+        JPH::Body* body{};
+        Vec3 size{0};
+        bool round{};
+    };
+    std::array<Proxy, SpringTick3D::maxObstacles> proxies;
+    std::string initial;
+    float lastStep = 0;
+    size_t contacts = 0, obstacles = 0, constraints = 0;
+
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
+                        JPH::ContactSettings&) override {
+        ++contacts;
+        if (a.GetUserData() || b.GetUserData())
+            ++obstacles;
+    }
+    void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m,
+                            JPH::ContactSettings& s) override {
+        OnContactAdded(a, b, m, s);
+    }
+
+    JPH::Body* add(const JPH::BodyCreationSettings& settings) {
+        auto& api = world.GetBodyInterfaceNoLock();
+        auto* body = api.CreateBody(settings);
+        if (!body)
+            throw std::runtime_error("rigidRig body capacity exceeded");
+        api.AddBody(body->GetID(), activate);
+        return body;
+    }
+
+    void add(const Body& b) {
+        const auto layer = Filter::sGetObjectLayer(1u << b.group, b.mask | (b.mode && b.mask ? scenery : 0));
+        JPH::BodyCreationSettings def(shape(b), toJolt(b.bind.center), toJolt(b.bind.rotation),
+                                      b.mode ? Motion::Dynamic : Motion::Kinematic, layer);
+        def.mFriction = b.friction;
+        def.mRestitution = b.restitution;
+        def.mAllowSleeping = false;
+        def.mLinearDamping = def.mAngularDamping = 0;
+        if (b.mode) {
+            def.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            def.mMassPropertiesOverride.mMass = b.mass;
+            if (b.shape == 2) {
+                // btCapsuleShape estimates inertia using its bounding box.
+                const auto diameter = 2 * b.size.x, length = diameter + b.size.y;
+                def.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                def.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(V(diameter, length, diameter),
+                                                                        b.mass / (diameter * length * diameter));
+            }
+        }
+        bodies.push_back(add(def));
+    }
+
+    std::string save(size_t reserve) const {
+        jolt::PoseStream stream;
+        stream.bytes.reserve(reserve);
+        world.SaveState(stream);
+        return std::move(stream.bytes);
+    }
+    void restore(const std::string& data) {
+        jolt::PoseStream stream;
+        stream.remaining = data;
+        if (!world.RestoreState(stream) || !stream.IsEOF())
+            throw std::runtime_error("mismatched rigidRig checkpoint");
+    }
+
+    void borders(std::span<const SpringObstacle3D> input, Vec3 origin, float metres) {
+        auto& api = world.GetBodyInterfaceNoLock();
+        for (size_t i = 0; i < proxies.size(); ++i) {
+            auto& p = proxies[i];
+            auto id = p.body->GetID();
+            if (i >= input.size()) {
+                api.SetPositionAndRotationWhenChanged(id, V(0, -1.e5f, 0), Q::sIdentity(), activate);
+                continue;
+            }
+            const auto& obstacle = input[i];
+            auto half = obstacle.size * (.5f / metres);
+            if (p.size != half || p.round != obstacle.round) {
+                auto* geometry = obstacle.round
+                                     ? static_cast<const JPH::Shape*>(new JPH::CylinderShape(half.y, half.x, 0))
+                                     : box(half);
+                api.SetShape(id, geometry, false, activate);
+                p.size = half;
+                p.round = obstacle.round;
+            }
+            const auto q = Q::sRotation(V::sAxisY(), glm::radians(obstacle.yaw));
+            api.SetPositionAndRotationWhenChanged(id, toJolt((obstacle.center - origin) / metres), q, activate);
+        }
+    }
+    void setDamping(float h) {
+        if (lastStep == h)
+            return;
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            auto* motion = bodies[i]->GetMotionProperties();
+            motion->SetLinearDamping(damping(config.bodies[i].drag, h));
+            motion->SetAngularDamping(damping(config.bodies[i].spin, h));
+        }
+        lastStep = h;
+    }
+
+  public:
+    explicit Simulation(Settings settings) : config(std::move(settings)) {
+        const auto capacity = unsigned(config.bodies.size() + proxies.size());
+        world.Init(capacity, 0, std::max(1024u, capacity * 16), std::max(512u, capacity * 8), layers, vs, filter);
+        auto physics = world.GetPhysicsSettings();
+        physics.mNumVelocitySteps = config.iterations;
+        physics.mNumPositionSteps = 2;
+        physics.mAllowSleeping = false;
+        physics.mPenetrationSlop = .005f;
+        world.SetPhysicsSettings(physics);
+        world.SetContactListener(this);
+        world.SetCombineFriction(
+            [](const JPH::Body& a, const JPH::SubShapeID&, const JPH::Body& b, const JPH::SubShapeID&) {
+                return std::min(10.f, a.GetFriction() * b.GetFriction());
+            });
+        world.SetCombineRestitution([](const JPH::Body& a, const JPH::SubShapeID&, const JPH::Body& b,
+                                       const JPH::SubShapeID&) { return a.GetRestitution() * b.GetRestitution(); });
+        world.SetGravity(toJolt(config.gravity));
+        for (const auto& body : config.bodies)
+            add(body);
+        for (const auto& j : config.joints)
+            // Some PMX editors emit self-links for isolated ballast bodies.
+            // Preserve source indices, never give Jolt a body paired with itself.
+            if (j.a != j.b) {
+                connect(world, j, *bodies[j.a], *bodies[j.b]);
+                ++constraints;
+            }
+        for (auto& p : proxies) {
+            JPH::BodyCreationSettings def(new JPH::SphereShape(.01f), V(0, -1.e5f, 0), Q::sIdentity(),
+                                          Motion::Kinematic, Filter::sGetObjectLayer(scenery, 0xffffu));
+            def.mUserData = 1;
+            p.body = add(def);
+        }
+        world.OptimizeBroadPhase();
+        initial = save(0);
+    }
+
+    void step(History& now, const History* before, Vec3 origin, float metres, const SpringTick3D& tick,
+              SpringReport3D& report) override {
+        std::scoped_lock guard(mutex);
+        restore(before ? before->snapshot : initial);
+        auto& api = world.GetBodyInterfaceNoLock();
+        float seconds = tick.seconds > 1.e-6f ? tick.seconds : 1.f / 60;
+        const unsigned steps = std::max(1u, unsigned(std::ceil(seconds * 60 * config.substeps - 1.e-4f)));
+        const auto h = seconds / float(steps);
+        setDamping(h);
+        borders(tick.obstacles, origin, metres);
+        // A translating, nonrotating frame avoids both large coordinates
+        // and spurious drag at constant speed. Acceleration and turns remain.
+        now.velocity = before ? (origin - before->origin) / seconds : Vec3(0);
+        now.origin = origin;
+        if (!before) {
+            for (size_t i = 0; i < bodies.size(); ++i) {
+                const auto& target = now.targets[i];
+                api.SetPositionAndRotation(bodies[i]->GetID(), toJolt(target.center), toJolt(target.rotation),
+                                           activate);
+            }
+        }
+
+        const unsigned count = before ? steps : config.warmup;
+        // Spread the measured acceleration over all substeps. A game with
+        // exaggerated vertical gravity can map that axis to authoring gravity.
+        const auto dv =
+            before ? toJolt(config.inertia * (before->velocity - now.velocity) / (metres * steps)) : V::sZero();
+        for (unsigned n = 0; n < count; ++n) {
+            const float t = float(n + 1) / float(count);
+            for (size_t i = 0; i < bodies.size(); ++i) {
+                auto* body = bodies[i];
+                const auto& b = config.bodies[i];
+                if (!b.mode) {
+                    const auto& f = now.targets[i];
+                    const auto& old = before ? before->targets[i] : f;
+                    body->MoveKinematic(toJolt(glm::mix(old.center, f.center, t)),
+                                        toJolt(glm::slerp(old.rotation, f.rotation, t)), h);
+                } else {
+                    body->SetLinearVelocityClamped(body->GetLinearVelocity() + dv);
+                    if (b.wind > 0) {
+                        const auto air = toJolt((tick.wind - now.velocity) / metres) - body->GetLinearVelocity();
+                        body->AddForce(air * (b.mass * b.wind));
+                    }
+                }
+            }
+            contacts = obstacles = 0;
+            const auto result = world.Update(h, 1, &temp, &jobs);
+            if (result != JPH::EPhysicsUpdateError::None)
+                throw std::runtime_error("rigidRig exceeded Jolt collision capacity");
+        }
+        report.contacts = count ? contacts : 0;
+        report.obstacles = count ? obstacles : 0;
+        report.rigidBodies = bodies.size();
+        report.constraints = constraints;
+        report.rigidSubsteps = count;
+        now.solved.reserve(bodies.size());
+        for (auto* body : bodies) {
+            auto p = fromJolt(body->GetPosition());
+            auto q = fromJolt(body->GetRotation());
+            if (!(glm::dot(p, p) < 1.e12f && std::abs(glm::dot(q, q) - 1) < .001f))
+                throw std::runtime_error("rigidRig invalid Jolt transform");
+            now.solved.push_back({p, q});
+        }
+        now.snapshot = save(before ? before->snapshot.size() : initial.size());
+    }
+};
+} // namespace
+
+std::unique_ptr<Solver> create(Settings settings) {
+    jolt::initialize();
+    return std::make_unique<Simulation>(std::move(settings));
+}
+} // namespace ifscape::articulation

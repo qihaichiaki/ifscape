@@ -1,6 +1,7 @@
 #include "spring.hpp"
 #include "spring_fabric.hpp"
 #include "spring_read.hpp"
+#include "rigid_rig.hpp"
 #include <ifscape/animation3d.hpp>
 #include <algorithm>
 #include <cmath>
@@ -13,27 +14,6 @@ namespace ifscape {
 namespace animation {
 namespace {
 using namespace spring_read;
-Vec3 point(const Json& value) {
-    if (!value.is_array() || value.size() != 3)
-        throw std::invalid_argument("spring3D expected a local [x,y,z]");
-    Vec3 p(0);
-    for (int i = 0; i < 3; ++i) {
-        if (!value[i].is_number() || !(std::abs(value[i].get<float>()) <= 1.e6f))
-            throw std::invalid_argument("spring3D expected a finite coordinate within +/-1e6");
-        p[i] = value[i].get<float>();
-    }
-    return p;
-}
-Vec3 axes(const Json& item, const char* key, Vec3 fallback, float lo, float hi) {
-    const auto it = item.find(key);
-    if (it == item.end())
-        return fallback;
-    const auto v = it->is_number() ? Vec3(it->get<float>()) : point(*it);
-    if (!glm::all(glm::greaterThanEqual(v, Vec3(lo))) || !glm::all(glm::lessThanEqual(v, Vec3(hi))))
-        throw std::invalid_argument(std::string("spring3D invalid mount components: ") + key);
-    return v;
-}
-
 void readMounts(SpringProfile& profile, const Rig& rig, const Json& source,
                 const std::vector<std::optional<size_t>>& drivers) {
     const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), profile.model); };
@@ -272,6 +252,11 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
 } // namespace
 
 SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json& source) : model(path) {
+    if (source.at("schema") == "ifscape.rigidRig/1") {
+        teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
+        rigid = std::make_shared<RigidRig>(rig, path, source);
+        return;
+    }
     fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",
                     "mounts", "couplings", "reactions", "skinContacts", "softBody"});
     if (source.at("schema") != "ifscape.spring/1")
@@ -572,6 +557,8 @@ Spring3D::Spring3D(const Context& c, const std::string& model, const Json& profi
     : profile_(std::make_shared<animation::SpringProfile>(AnimationPlayer3D::source(c, model), model, profile)) {}
 
 size_t Spring3D::size() const {
+    if (profile_->rigid)
+        return profile_->rigid->count;
     return profile_->links.size() + profile_->mounts.size() + profile_->reactions.size();
 }
 

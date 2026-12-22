@@ -6,6 +6,8 @@
 namespace ifscape::animation {
 struct SoftFabric;
 struct SoftPose;
+struct RigidRig;
+struct RigidPose;
 struct SpringProfile {
     // A compliant attachment has a free pivot and an independent orientation.
     // Axis limits live in the animated joint frame, never in world axes.
@@ -120,6 +122,7 @@ struct SpringProfile {
     } samples;
     std::vector<Binding> bindings; // nearest driver for each affected node including unkeyed tips
     std::shared_ptr<const SoftFabric> soft;
+    std::shared_ptr<const RigidRig> rigid;
     SpringProfile(const Rig& rig, const std::string& model, const Json& source);
 };
 
@@ -137,6 +140,7 @@ struct SpringPose {
     };
     std::shared_ptr<const SpringProfile> profile;
     std::shared_ptr<const SoftPose> soft;
+    std::shared_ptr<const RigidPose> rigid;
     std::vector<Attachment> mounts;
     struct Hinge {
         Mat4 correction{1};

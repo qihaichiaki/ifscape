@@ -47,6 +47,8 @@ add_library(ifscape_core STATIC
   src/animation/spring_contact.cpp
   src/animation/spring_skin.cpp
   src/animation/spring.cpp
+  src/animation/rigid_rig.cpp
+  src/physics/articulation.cpp
   src/animation/footing3d.cpp
   src/animation/contact_fit3d.cpp
   src/animation/contact_pair3d.cpp

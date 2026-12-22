@@ -2,7 +2,7 @@
 #include "physics/jolt.hpp"
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Physics/StateRecorder.h>
+#include "physics/pose_stream.hpp"
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterMask.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterMask.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -33,25 +33,7 @@ using Q = JPH::Quat;
 using Shared = JPH::SoftBodySharedSettings;
 using Layers = JPH::ObjectLayerPairFilterMask;
 
-// Jolt writes several small values per vertex, rod and skin target. Retain
-// its complete SaveState format, but stream directly to/from the pose
-// instead of copying every snapshot through a stringstream on each tick.
-struct PoseStream final : JPH::StateRecorder {
-    std::string bytes;
-    std::string_view remaining;
-
-    void WriteBytes(const void* src, size_t n) override {
-        bytes.append(static_cast<const char*>(src), n);
-    }
-    void ReadBytes(void* dest, size_t n) override {
-        if (n > remaining.size())
-            throw std::runtime_error("incomplete soft body snapshot");
-        std::memcpy(dest, remaining.data(), n);
-        remaining.remove_prefix(n);
-    }
-    bool IsEOF() const override { return remaining.empty(); }
-    bool IsFailed() const override { return false; }
-};
+using jolt::PoseStream;
 
 V vec(glm::vec3 p) { return jolt::toJolt(p); }
 glm::vec3 vector(V p) { return jolt::fromJolt(p); }
