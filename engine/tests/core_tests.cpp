@@ -726,6 +726,12 @@ return {
     local step=c.footContact3D("actor",sole)
     assert(step.id=="ledge" and step.probe=="ball" and math.abs(step.gap)<.0001)
     assert(step.normal[2]>.99 and math.abs(step.point[2]-4)<.0001 and math.abs(step.localPoint[2]-.1)<.0001)
+    -- Deliberately span the entire ledge. Only the inner edge of the ball hits.
+    local wide={ankle="boot",ball={3,-.08,.13},heel={0,1,0},tip={0,1,0},halfWidth=3}
+    assert(c.footContact3D("actor",wide)==nil)
+    local patch=c.footContact3D("actor",wide,{edges=true})
+    assert(patch.id==step.id and patch.probe==step.probe and math.abs(patch.gap)<.0001)
+    assert(math.abs(patch.point[1]-step.point[1])<.0001)
     assert(c.footContact3D("actor",sole,{mask=2})==nil)
     assert(c.footContact3D("actor",{ankle="boot",ball={0,.1,0}}).probe=="heel")
     assert(c.footContact3D("actor",{ankle="boot",ball={0,-.1,0},heel={0,.2,0}}).probe=="tip")
@@ -801,6 +807,7 @@ return {
                            "c.footContact3D('actor',{ankle='boot'},{mask=0})",
                            "c.footContact3D('actor',{ankle='boot'},{below=-1})",
                            "c.footContact3D('actor',{ankle='boot'},{slope=90})",
+                           "c.footContact3D('actor',{ankle='boot',halfWidth=-0.1},{edges=true})",
                            "c.footContact3D('actor',{ankle='boot'},{sloep=45})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot',plant=-1}})",

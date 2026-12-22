@@ -1008,6 +1008,18 @@ std::optional<FootContact3D> Foot3D::contact(const Context& c, const std::string
     probe("ball", point(m, ball));
     probe("heel", point(m, heel));
     probe("tip", point(front, tip));
+    if (query.edges) {
+        if (!(halfWidth >= 0 && std::isfinite(halfWidth)))
+            throw std::invalid_argument("footContact3D requires a finite non-negative halfWidth");
+        // At a banked landing the centre of the sole can remain above
+        // ground even with the outer edge already bearing weight.
+        for (float sign : {-1.f, 1.f}) {
+            const auto side = Vec3(m[0]) * (sign * halfWidth);
+            probe("ball", point(m, ball) + side);
+            probe("heel", point(m, heel) + .65f * side);
+            probe("tip", point(front, tip) + .46f * side);
+        }
+    }
     if (best)
         best->localPoint = c.world.localPoint(best->hit.id, best->hit.point);
     return best;

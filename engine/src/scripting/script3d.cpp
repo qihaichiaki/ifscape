@@ -260,6 +260,7 @@ Foot3D sole(const Json& data) {
     Foot3D foot;
     foot.ankle = data.at("ankle").get<std::string>();
     foot.toe = data.value("toe", "");
+    foot.halfWidth = number(data, "halfWidth", foot.halfWidth);
     if (data.contains("heel"))
         foot.heel = point(data.at("heel"));
     if (data.contains("ball"))
@@ -271,8 +272,9 @@ Foot3D sole(const Json& data) {
 } // namespace
 
 Json footContact(const Context& c, const std::string& id, const Json& foot, const Json& options) {
-    fields(options, {"above", "below", "slope", "mask"});
+    fields(options, {"above", "below", "slope", "mask", "edges"});
     FootContactQuery3D query;
+    query.edges = options.value("edges", false);
     query.above = number(options, "above", query.above);
     query.below = number(options, "below", query.below);
     query.slope = number(options, "slope", query.slope);
@@ -330,7 +332,6 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         foot = sole(data);
         foot.hip=data.at("hip").get<std::string>();
         foot.knee=data.at("knee").get<std::string>();
-        foot.halfWidth=number(data,"halfWidth",foot.halfWidth);
         foot.clearance = number(data, "clearance", foot.clearance);
         foot.plant = number(data, "plant", 0);
         foot.align = number(data, "align", 0);

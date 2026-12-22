@@ -31,6 +31,7 @@ struct FootPose3D {
 struct FootContactQuery3D {
     float above = .05f, below = .035f, slope = 48;
     uint16_t mask = 0xffff;
+    bool edges = false; // include both sides of the same support patches used by Footing3D
 };
 
 struct FootContact3D {
