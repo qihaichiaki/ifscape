@@ -143,8 +143,9 @@ profile["drives"] = [
 ]
 ```
 
-- `inertia` 用原模拟的质量单位乘长度单位平方。角色总重与布料面密度是制作侧的估计，先把二者换到同一个质量尺度。可用平行轴定理将远端肢段折算到关节。这里近似为每关节一个横向惯量，不求整条链的耦合惯量矩阵。
+- `inertia` 用原模拟的质量单位乘长度单位平方。角色总重与布料面密度是制作侧的估计，先把二者换到同一个质量尺度。填写本肢段绕质心的横向惯量。`mass` 是本段质量，`center` 是从关节到质心的局部向量，按模拟长度单位填写。省略两项时只贡献旋转惯量。每个子步会用姿态和实际力臂重建整条链的关节空间惯量矩阵，远端质量只计一次。
 - `hinge` 仅允许绕局部轴转动，`swing` 排除这一轴。两者省略时可自由转动。`frequency` 为回到目标的固有频率（Hz），`damping` 是阻尼比，默认临界阻尼。对局部角偏差做隐式比例微分控制，参考[稳定 PD 方法](https://www.jie-tan.net/project/spd.html)。无接触且余振消退时恢复动画。
+- 每轴按当前惯量矩阵的对角元确定刚度和阻尼。用 Jolt 矩阵求解 `(M + h D + h² K) v' = M v − h K q + Jᵀ p`。用同一个逆矩阵预测自由运动和计算接触反力，保留关节间耦合。这里求的是相对运动目标的小角度变化，省略整个人体的科氏项和各向异性惯量。参见 [MuJoCo 对关节空间与接触空间的说明](https://mujoco.readthedocs.io/en/stable/computation/index.html) 和 [PhysX 的隐式关节驱动](https://nvidia-omniverse.github.io/PhysX/physx/5.7.0/docs/Articulations.html)。
 - 蒙皮接触在子步内将双方的有效质量计入压力。在接触体两端共有的关节链上传递反向力矩，背面排序和显示余量 `fitMargin` 不产生反力。原生刚体接触从 [Jolt 的求解后回调](https://github.com/jrouwe/JoltPhysics/pull/2300)取净冲量及质心角冲量，计入下一子步的初速度。两条路径均用受力后的姿态更新下次接触。辅助骨继承最终转角。
 - `trackedImpulses` 统计有非零关节力矩的蒙皮压力，`rigidReactions` 统计收到求解冲量的运动学刚体次数，`maxDeflection` 为本次调用的最大局部偏转角（度）。受力时对照动作目标应取 `PoseOutput::SpringSource`，查看实际轨迹应取最终蒙皮姿态。
 

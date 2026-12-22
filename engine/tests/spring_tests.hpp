@@ -143,7 +143,43 @@ void rigidSkinSupportTests() {
     rejects(compile, "a fitted carrier cannot back its own surface");
 }
 
+void articulatedDriveTests() {
+    // Two aligned one-unit links with parallel hinges. The second has
+    // a 2 kg load halfway along it. With unit rotary inertias the mass
+    // matrix is [[6.5, 2.5], [2.5, 1.5]]. A point impulse at x=2 yields
+    // [2,1] of generalized momentum, blocked components must be ignored.
+    articulation::Motor root, tip;
+    root.inertia = tip.inertia = 1;
+    root.hinge = tip.hinge = true;
+    root.axis = tip.axis = Vec3(0, 0, 1);
+    tip.parent = 0;
+    tip.mass = 2;
+    tip.center = Vec3(.5f, 0, 0);
+    articulation::MotorSample samples[2]{{&root}, {&tip}};
+    samples[1].pivot.center = {1, 0, 0};
+    samples[0].impulse = {0, 1, 2};
+    samples[1].impulse = {2, 0, 1};
+    glm::mat3 inv[4];
+    articulation::solveDriveMass(samples, 1.f / 120, inv);
+    check(glm::distance(samples[0].prediction, Vec3(0, 0, 1.f/7)) < 1.e-6f &&
+          glm::distance(samples[1].prediction, Vec3(0, 0, 3.f/7)) < 1.e-6f,
+          "coupled joint velocities include distal inertia and respect hinge axes");
+    check(std::abs(inv[1][2].z + 5.f/7) < 1.e-6f && std::abs(inv[2][2].z - inv[1][2].z) < 1.e-6f,
+          "point responses are reciprocal across joints");
+    samples[1].pivot.rotation = glm::angleAxis(glm::half_pi<float>(), Vec3(0, 0, 1));
+    tip.omega = 5;
+    root.omega = 8;
+    tip.damping = root.damping = 1;
+    articulation::solveDriveMass(samples, 1.f/120, inv);
+    const auto a = samples[0].prediction.z, b = samples[1].prediction.z;
+    // With the elbow bent 90 degrees M is now [[4.5,1.5],[1.5,1.5]].
+    const float g = 1.f + 8.f/120, h = 1.f + 5.f/120;
+    check(std::abs(4.5f*g*g*a + 1.5f*b - 2) < 2.e-6f && std::abs(1.5f*a + 1.5f*h*h*b - 1) < 2.e-6f,
+          "bent limb updates its lever arms and includes implicit drive impedance");
+}
+
 void rigidRigTests() {
+    articulatedDriveTests();
     rigidSkinSupportTests();
     rigidRigProxyTests();
     using namespace animation;
@@ -333,6 +369,9 @@ void rigidRigTests() {
     native(false, false);
     check(std::abs(native(false, true) - native(true, true)) < 1.e-5f,
           "rigidRig response independent of Jolt body order");
+    drives[0]["center"] = {1, 0, 0};
+    rejects([&] { compile(tracked); }, "rigidRig center needs a link mass");
+    drives[0].erase("center");
     drives[0]["swing"] = {0, 1, 0};
     rejects([&] { compile(tracked); }, "rigidRig one subspace per actuator");
     drives[0].erase("hinge");

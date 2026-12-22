@@ -20,7 +20,7 @@ void RigidRig::readDrives(const Rig& rig, const SpringProfile& profile, const Js
         throw std::invalid_argument("rigidRig expected 1..16 tracked joints");
     std::vector<const Json*> local(driver.size());
     for (const auto& item : data) {
-        fields(item, {"node", "inertia", "frequency", "damping", "hinge", "swing"});
+        fields(item, {"node", "inertia", "mass", "center", "frequency", "damping", "hinge", "swing"});
         const auto i = rig.resolve(item.at("node").get_ref<const std::string&>(), profile.model);
         if (local[i] || (item.contains("hinge") && item.contains("swing")))
             throw std::invalid_argument("rigidRig duplicate drive or drive axis");
@@ -45,7 +45,13 @@ void RigidRig::readDrives(const Rig& rig, const SpringProfile& profile, const Js
         auto& d = drives.emplace_back();
         d.node = i;
         d.parent = driveOf[i];
-        d.inverseInertia = 1 / inertia;
+        d.inertia = inertia;
+        d.mass = number(item, "mass", 0, 0, 1.e7f);
+        if (item.contains("center")) {
+            if (d.mass <= 0)
+                throw std::invalid_argument("rigidRig drive center requires link mass");
+            d.center = point(item.at("center"));
+        }
         d.omega = 2 * std::numbers::pi_v<float> * number(item, "frequency", 3, .01f, 120);
         d.damping = number(item, "damping", 1, .01f, 10);
         d.hinge = item.contains("hinge");
@@ -106,7 +112,8 @@ void applyDrives(const Mesh& mesh, Pose& pose, const Hierarchy& tree) {
 SkinDrives::SkinDrives(const Pose& source, const SpringProfile& spec, RigidPose& out, const RigidPose* previous,
                        glm::quat rotation)
     : profile(spec), rig(*spec.rigid), state(out), prior(previous), joints(rig.drives.size()),
-      levers(joints.size() * rig.bindings.size()) {
+      levers(joints.size() * rig.bindings.size()), motors(joints.size()), inverse(joints.size() * joints.size()),
+      kicks(levers.size()) {
     state.tracking.resize(joints.size());
     for (size_t k = 0; k < joints.size(); ++k) {
         auto& value = state.tracking[k];
@@ -143,19 +150,18 @@ void SkinDrives::sample(std::vector<springs::Capsule>& volumes, float t, float f
     std::fill(levers.begin(), levers.end(), Vec3(0));
     step = h;
     endTime = t + fraction;
-    // Backward Euler PD on the difference from the prescribed motion.
-    // Include motor impedance in the mass seen by a contacting panel.
-    for (size_t k = 0; k < joints.size(); ++k) {
-        auto& j = joints[k];
-        const auto& d = rig.drives[k];
-        const auto& s = state.tracking[k];
-        const float wh = d.omega * h;
-        const float gain = 1 / (1 + wh * (2 * d.damping + wh));
-        j.freeVelocity = (s.velocity - wh * d.omega * s.angle) * gain;
-        j.response = d.inverseInertia * gain;
-        j.delta = Vec3(0);
-    }
     transform(t, true, false);
+    for (size_t k = 0; k < joints.size(); ++k) {
+        const auto& j = joints[k];
+        auto& s = state.tracking[k];
+        motors[k] = {&rig.drives[k], {j.pivot, j.basis}, s.angle, s.velocity, s.impulse};
+        s.impulse = Vec3(0);
+    }
+    articulation::solveDriveMass(motors, h, inverse);
+    for (size_t k = 0; k < joints.size(); ++k) {
+        joints[k].freeVelocity = motors[k].prediction;
+        joints[k].delta = Vec3(0);
+    }
     transform(endTime, false, true);
     for (size_t i = 0; i < volumes.size(); ++i) {
         auto& c = volumes[i];
@@ -192,19 +198,31 @@ void SkinDrives::add(size_t body, size_t capsule, Vec3 point, float weight) {
         levers[body * joints.size() + k] += (point - joints[k].pivot) * weight;
 }
 void SkinDrives::normalize(size_t body, float total) {
-    for (size_t k = 0; k < joints.size(); ++k)
-        levers[body * joints.size() + k] /= total;
+    const auto n = joints.size(), base = body * n;
+    // Cache A^-1 J^T per pressure patch. All normal and friction
+    // iterations on the same patch share the same contact Jacobian.
+    for (size_t i = 0; i < n; ++i)
+        kicks[base + i] = glm::mat3(0);
+    for (size_t k = 0; k < n; ++k) {
+        auto& r = levers[base + k];
+        r /= total;
+        if (r == Vec3(0))
+            continue;
+        glm::mat3 jacobian;
+        for (int a = 0; a < 3; ++a)
+            jacobian[a] = glm::cross(joints[k].basis * glm::mat3(1)[a], r);
+        for (size_t i = 0; i < n; ++i)
+            kicks[base + i] += inverse[i * n + k] * glm::transpose(jacobian);
+    }
 }
 
 float SkinDrives::inverseMass(size_t body, Vec3 axis) const {
-    float value = 0;
+    Vec3 response(0);
     for (size_t k = 0; k < joints.size(); ++k) {
-        const auto& j = joints[k];
-        const auto r = levers[body * joints.size() + k];
-        const auto torque = rig.drives[k].project(glm::conjugate(j.basis) * glm::cross(r, axis));
-        value += glm::dot(torque, torque) * j.response;
+        const auto index = body * joints.size() + k;
+        response += glm::cross(joints[k].basis * (kicks[index] * axis), levers[index]);
     }
-    return value;
+    return std::max(0.f, glm::dot(axis, response));
 }
 Vec3 SkinDrives::velocityChange(size_t body) const {
     Vec3 velocity(0);
@@ -217,11 +235,9 @@ Vec3 SkinDrives::velocityChange(size_t body) const {
 bool SkinDrives::apply(size_t body, Vec3 impulse) {
     bool loaded = false;
     for (size_t k = 0; k < joints.size(); ++k) {
-        auto& j = joints[k];
-        const auto r = levers[body * joints.size() + k];
-        const auto torque = rig.drives[k].project(glm::conjugate(j.basis) * glm::cross(r, impulse));
-        j.delta += torque * j.response;
-        loaded |= glm::dot(torque, torque) > 0;
+        const auto change = kicks[body * joints.size() + k] * impulse;
+        joints[k].delta += change;
+        loaded |= glm::dot(change, change) > 0;
     }
     return loaded;
 }
@@ -235,9 +251,8 @@ bool SkinDrives::tracks(size_t body) const {
 void SkinDrives::solved(size_t body, Vec3 center, Vec3 impulse, Vec3 angular) {
     for (int k = rig.driveOf[rig.bindings[body].node]; k >= 0; k = rig.drives[k].parent) {
         const auto& j = joints[k];
-        const auto& d = rig.drives[k];
         const auto moment = angular + glm::cross(center - j.pivot, impulse);
-        state.tracking[k].velocity += d.project(glm::conjugate(j.basis) * moment) * d.inverseInertia;
+        state.tracking[k].impulse += glm::conjugate(j.basis) * moment;
     }
 }
 

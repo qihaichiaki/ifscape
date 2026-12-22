@@ -52,6 +52,7 @@ add_library(ifscape_core STATIC
   src/animation/rigid_pressure.cpp
   src/animation/rigid_drive.cpp
   src/physics/articulation.cpp
+  src/physics/drive_mass.cpp
   src/physics/skin_shape.cpp
   src/physics/skin_constraint.cpp
   src/animation/footing3d.cpp

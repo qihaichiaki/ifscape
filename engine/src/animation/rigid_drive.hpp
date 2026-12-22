@@ -11,7 +11,6 @@ class SkinDrives final : public articulation::Boundary {
         Frame start, stop;
         glm::quat basis{1, 0, 0, 0};
         Vec3 pivot{0}, freeVelocity{0}, delta{0};
-        float response{};
     };
     const SpringProfile& profile;
     const RigidRig& rig;
@@ -21,6 +20,8 @@ class SkinDrives final : public articulation::Boundary {
     // The lever for one pressure is the weighted sum over contact points
     // that act on this joint. Only the hand's share can load its wrist.
     std::vector<Vec3> levers;
+    std::vector<articulation::MotorSample> motors;
+    std::vector<glm::mat3> inverse, kicks;
     float step{}, endTime{};
     void transform(float t, bool start, bool predict);
 

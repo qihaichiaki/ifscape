@@ -1,6 +1,6 @@
 #pragma once
 #include "spring.hpp"
-#include "physics/articulation.hpp"
+#include "physics/drive_mass.hpp"
 
 namespace ifscape::animation {
 struct RigidRig {
@@ -13,16 +13,8 @@ struct RigidRig {
         size_t node, source;
         float shift, turn;
     };
-    struct Drive {
+    struct Drive : articulation::Motor {
         size_t node{};
-        int parent{-1};
-        Vec3 axis{0};
-        bool hinge{};
-        float inverseInertia{}, omega{}, damping{};
-        Vec3 project(Vec3 torque) const {
-            const auto axial = axis * glm::dot(torque, axis);
-            return hinge ? axial : torque - axial;
-        }
     };
     std::vector<Drive> drives;
     std::vector<int> driveOf, driveForCapsule;
@@ -44,7 +36,7 @@ struct RigidRig {
 struct RigidPose {
     struct Tracking {
         articulation::Frame target;
-        Vec3 angle{0}, velocity{0};
+        Vec3 angle{0}, velocity{0}, impulse{0};
     };
     std::vector<Tracking> tracking;
     articulation::History history;
