@@ -9,7 +9,41 @@ import numpy as np
 from .pmx_glb import PmxScene
 
 
-def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30, coupled_iterations=24):
+def animation_appends(scene: PmxScene, receivers):
+    """Transfer ordinary PMX append links to glTF helpers evaluated after IK.
+
+    Only select helpers whose inputs are animation-owned and whose inherited
+    components have not been baked into their own tracks. PMX local-append
+    (0x80) uses a different space. Physics appends belong to rigid_profile.
+    """
+    bones = scene.model.skeleton
+    dynamic = {b.bone for b in scene.model.rigid_bodies if b.mode}
+    links = {}
+    for index in receivers:
+        if not isinstance(index, (int, np.integer)) or not 0 <= index < len(bones):
+            raise ValueError("Invalid PMX append receiver")
+        bone = bones[index]
+        if (bone.flags & 0x80 or not bone.flags & 0x300 or not 0 <= bone.inherit < len(bones)
+                or not 0 < abs(bone.factor) <= 10 or index in dynamic or bone.inherit in dynamic):
+            raise ValueError(f"Expected an ordinary animation append at #{index}")
+        if index in links or "ifscapeAppend" in scene.nodes[index].get("extras", {}):
+            raise ValueError(f"Duplicate PMX append at #{index}")
+        links[index] = dict(source=f"#{bone.inherit}", shift=bone.factor if bone.flags & 0x200 else 0.,
+                            turn=bone.factor if bone.flags & 0x100 else 0.)
+    done = set()
+    for i in links:
+        path = set()
+        while i in links and i not in done:
+            if i in path:
+                raise ValueError("Cyclic PMX append")
+            path.add(i)
+            i = bones[i].inherit
+        done.update(path)
+    for index, link in links.items():
+        scene.nodes[index].setdefault("extras", {})["ifscapeAppend"] = link
+
+
+def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30, coupled_iterations=18):
     """Build a spring3D profile from the original rigid bodies and 6-DOF joints.
 
     The GLB skeleton already contains the animation-side IK and grants. Export
@@ -32,7 +66,7 @@ def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30, coup
         return f"#{index}"
 
     bodies, joints, grants = [], [], []
-    drivers = set()
+    drivers, coupled = set(), set()
     for body in model.rigid_bodies:
         if body.shape not in range(3) or body.mode not in range(3):
             raise ValueError("Unsupported PMX shape or body mode")
@@ -70,6 +104,14 @@ def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30, coup
         a, b = bodies[j.a], bodies[j.b]
         if j.a != j.b and a["mode"] and b["mode"] and a["node"] and a["node"] == b["node"]:
             joints[-1]["iterations"] = max(iterations, coupled_iterations)
+            coupled.add(a["node"])
+    # In a redundant loop, keeping the attachment to the animated body
+    # accurate matters most. Jolt solves higher priorities last on each
+    # iteration. Preserve the ordering and identifiers of the PMX joints.
+    for joint in joints:
+        a, b = bodies[joint["a"]], bodies[joint["b"]]
+        if not a["mode"] and b["node"] in coupled or not b["mode"] and a["node"] in coupled:
+            joint["priority"] = 1
     for i, bone in enumerate(model.skeleton):
         if bone.inherit in drivers and i not in drivers and bone.flags & 0x300:
             grants.append(dict(node=node(i), source=node(bone.inherit),

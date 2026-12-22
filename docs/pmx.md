@@ -94,6 +94,14 @@ blob = scene.bytes()
 
 局部旋转轨道按 XYZW 四元数给出。可选的 `translations` 是相对绑定位置的米制偏移。`duplicate_vertices` 可复制一组点的绑定和材质属性用于衣边，复制点不继承原始形变的位移。在 `add_mesh` 之前改顶点数组，直接传入纹理时使用 PNG 或 JPEG 的字节串。
 
+### 让辅助骨跟随接地和 IK
+
+在生成动作前调用 `toolchain.assets.pmx_physics.animation_appends(scene, receivers)`，按 PMX 受体编号选择由动画关节驱动的普通追加关系。函数在 glTF 接收节点的 `extras.ifscapeAppend` 保存 `source` 节点名或编号、旋转系数 `turn` 和位移系数 `shift`。例如 `{"source":"#30","turn":0.6}` 让肘部辅助骨接收肘关节 60% 的局部旋转。只在来源上制作这部分动作，避免在受体本身的轨道里重复烘焙。
+
+若境在动画层、惯性、接地和 IK 之后，读取来源相对绑定的局部变化。局部平移按比例累加，旋转取单位四元数到源增量的短弧插值后右乘，保留受体自己的独立运动。关系按依赖顺序求值。旋转和位移系数均允许负值，范围为 −10 到 10。两端使用 TRS 节点，要求正的均匀缩放。标准 GLB 查看器会忽略此附加信息。
+
+这个入口不接收 PMX 的局部追加标志 0x80 或直接由物理驱动的源与受体。物理来源在刚体求解后写回。腿部控制骨、变形骨与已展开的 IK 可能表示同一运动，先确定写入者再决定保留哪些追加关系。实现参考 [babylon-mmd 的追加求解](https://github.com/noname0310/babylon-mmd/blob/main/src/Runtime/appendTransformSolver.ts)。
+
 ### 用 Jolt 驱动原始刚体图
 
 使用上面的 Python 制作流程时，可以把同一份 `PmxScene` 的物理绑定输出到独立文件。编号、原点和缩放来自导出 GLB 的场景。重排骨骼后需重新生成。模型和物理描述遵守同一套授权限制。
@@ -118,10 +126,35 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 - 三种形状使用半径、盒半长和胶囊直段全长。碰撞需双向许可。响应沿用摩擦与恢复系数乘积，胶囊按包围盒估算惯量。将每秒阻尼 `d` 换为单步保留率 `(1-min(d,1))^h`，角速度使用等效的 Jolt 阻尼系数。线速度在本步外力之前衰减，避免完全阻尼抵消重力。可对照 [Bullet 的阻尼时序](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.cpp) 与[外力冲量](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolver.cpp)。参见 [Bullet 刚体](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btRigidBody.cpp)。
 - PMX 的自由轴在 Jolt 中显式留空。非零锁定平移进入锚点。活动轴的弹簧用位置马达。Jolt 的[六自由度约束](https://jrouwe.github.io/JoltPhysics/class_six_d_o_f_constraint_settings.html)用扭转和四棱锥摆角表示角限位，与 [Bullet 的 XYZ 角和弹簧马达](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btGeneric6DofSpringConstraint.cpp)在大角度和复合约束下会产生差异。
 - 模式 0 跟随动画，1 写回位置与旋转，2 保持相对父级的动画平移。多刚体同骨时保留所有质量和关节，按文件顺序取最后一个动态写入者。支持由动态骨直接驱动的位移和旋转追加。动作端负责其余追加、IK 与轴约束。避免在同一写入骨上再次叠加预制次级曲线。
-- `substeps` 为每 1/60 秒的子步数，`iterations` 为速度迭代数，`warmup` 为复位预热子步数。关节还可指定局部 `iterations`，由 Jolt 在同一约束岛内取最大值。连接同骨骼的多个动态体时，`coupled_iterations` 默认将该岛提升至至少 24 次，避免冗余约束在快速换向时产生持续偏转。可选的 `inertia` 默认各轴为 1。若游戏弹道重力与模型不同，可单独换算竖向根加速度。每个刚体可指定 `wind` 作为相对气流的速度响应系数，默认 0。环境接触由 [spring3D](spring3d.md) 的 `obstacles` 提供。
+- 每 1/60 秒的 `substeps` 是物理子步数，`warmup` 是复位时的预热子步数。Jolt 在约束岛内使用最大的速度迭代数 `iterations`。`rigid_profile` 对同一骨骼上多个动态体相连的岛至少使用 `coupled_iterations` 次迭代，默认 18。其运动学支点的 `priority` 为 1，在普通关节之后解算，减小冗余约束下的锚点误差。
+- 保留三轴完整的根速度变化，并平均分到子步。单位时间内的速度变化由真实位移求出，求解器不需要游戏的跳跃重力配置。刚体可设 `wind` 作为将场景风速换为外加速度的增益，默认 0，静风不引入额外阻尼。场景接触由 [spring3D](spring3d.md) 的 `obstacles` 提供，保留掩码为零的物体不参与接触这一约定。
 - 报告的 `rigidBodies`、`constraints`、`rigidSubsteps` 给出实际刚体、有效连接和本次子步数。首尾同一刚体的连接只保留源记录。`joints` 是独立驱动骨数，`contacts` 是末子步接触流形数，`maxOffset` 和 `rmsSpeed` 以驱动骨原点计。检查摆动幅度时也应测量实际蒙皮末端。
 
 仅支持 PMX 刚体和类型 0 六自由度弹簧关节。旋转使用 YXZ，骨骼须为刚性变换。动作与物理分工可参考 [babylon-mmd 对 PMX 的说明](https://noname0310.github.io/babylon-mmd/docs/reference/understanding-mmd-behaviour/introduction-to-pmx-and-pmd/#physics)。对照应使用相同动作、根轨迹、采样时间和蒙皮，分别测量静态偏置、动态跨度和逐帧突变。
+
+### 补足蒙皮表面接触
+
+先用原刚体图观察动态。若衣料顶点离自己的刚体很远，优先在接触带内增加无独立质量的蒙皮样点。生成时沿用 GLB 权重，运行时不再读取源网格。下例用动画驱动的手套向第 6 组衣片施力，`panel` 为作者选中的顶点索引。
+
+```python
+profile.update(
+    colliders={"cuff": dict(nodeA="Elbow", nodeB="Wrist", radius=.035,
+                            inside="Hip", wrap=.025, continuous=True, friction=.1)},
+    skinContacts=[dict(samples=scene.skin_samples(panel, .02),
+                       collide=["cuff"], radius=.004, compliance=.03)],
+    surfaceFit=dict(groups=[6], pressureHz=15, passes=4, smoothing=.25,
+                    maxShift=.08, response=.012, release=.035),
+)
+```
+
+- `groups` 是允许承受补充压力的原碰撞组编号。只向选中组内的模式 1 驱动骨及其无独立驱动的末端传递。每个样点需有能受力的影响骨，可附带固定点、身体等其他权重。未指定分组时允许全部组。每个虚拟点最多 12 个影响项，配方上限为驱动骨数的 10 倍。
+- `pressureHz` 非零时，在每个 Jolt 子步开始前采样带 `inside` 的外侧碰撞体。刚体当前位姿、线速度和角速度给出蒙皮点运动，碰撞体两端和局部偏移随动画插值。按刚体汇总接触压力，以法向有效质量施加临界阻尼单向冲量，`friction` 限制切向冲量。较高频率提高响应速度。`continuous` 估算相对线性轨迹的最近接，能检测端点都在半径之外的部分跨越。大角度旋转和未采样的薄褶仍会漏碰。
+- `inside` 和可选的 `insideOffset` 指向衣片应处的一侧。`wrap` 影响接触方向，实际半径仍是两个半径之和。没有 `inside` 的内部支撑仅作用于最终蒙皮。这里的半径、局部偏移与 `maxShift` 都按模型米填写。
+- 物理子步结束后，再用 `passes` 轮迭代处理表面余量。先处理外部压力和内部支撑，再处理层间距和额外伸长。`smoothing` 沿原关节的邻边分摊位移，`compliance` 越大单次位移越小。`response`、`release` 分别给出表面响应与卸载的半衰期，单位秒。`maxShift` 只限制这部分平移，不改刚体运动或关节限位。位移不回写刚体速度，避免把表面修正当成下一步的弹射力。
+- 成对接触 `{a, b, fraction}` 仅限制朝向外层的法向间距，`fraction` 取当前动画间隔的比例。`anchorA=true` 可以固定内侧受力端。用 `maxStretch` 代替 `fraction` 可限制单条边因接触修正产生的额外拉长，取当前模拟长度和动画长度乘倍数的较大值为上限。
+- `surfaceImpulses` 是本次所有子步施加的冲量数，`surfaceSweeps` 是子步两端在外、途中进入的样点命中数。后者可包含同一刚体上的多个点。`skinContacts` 统计表面首轮的活动约束，`maxShift` 报告最终附加位移的最大值。比较离散与扫掠时固定动作、模拟时钟、碰撞半径和迭代数，再用渲染网格复核实际交线与回弹。
+
+这一扩展借鉴了 [PhysX 虚拟粒子](https://nvidiagameworks.github.io/PhysX/3.4/PhysXGuide/Manual/Cloth.html)和 [Bridson 等人的衣料接触与摩擦处理](https://www.cs.ubc.ca/~rbridson/docs/cloth2002.pdf)。它依赖制作时选出的局部样点和层序，不保证全网格无交叉。
 
 ### 从物理绑定提取制作数据
 
@@ -134,6 +167,9 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 | `panel = model.panel(roots, ends)` | 按列给出相同数量的首尾骨编号。逆向追踪父级，尾骨只作末端参照。`longitudinal` 为各驱动骨到父骨的关节，`transverse` 为逐排横向关节。缺失、重复、列长不一或部分闭合都会报错。用 `panel.spring_chains()` 和 `panel.closed` 写入衣片。 |
 | `scene.smooth_skin(vertices, bones, sigma)` | 导出前按绑定空间距离平滑一组骨的权重。给贴合的多层衣料、皮肤与滚边一起选点，离散的 UV 缝也能传递运动。其余骨权重不变，每顶点仍最多四影响。 |
 | `scene.skin_point(vertex)` | 取一个顶点的归一化权重与各骨局部偏移，可直接用作 `skinContacts` 中的单点。 |
+| `scene.skin_triangle(vertices, barycentric)` | 用三顶点和重心坐标建立三角面内的蒙皮样点。同一骨骼上的贡献会合并。 |
+| `skin_contacts.closest_surface(positions, triangles, points)` | 为每个查询点找到最近的三角形及重心坐标。先排除邻近的反面与无关衣层。 |
+| `skin_contacts.strain_edges(positions, edges, joints, weights, spacing=…, min_gradient=…)` | 按单位长度的权重变化筛选应检查的短边。 |
 | `scene.skin_samples(vertices, spacing)` | 按候选优先序保留间距至少为 `spacing` 米的点，滤掉 UV 缝的重复顶点。拟合网格和修改权重后再取样。 |
 
 `smooth_skin` 在场景副本中操作，适用于局部修整。选区包含随动骨与相邻躯干骨，`sigma` 为模型单位下的高斯标准差，影响在三倍距离内衰减至零。先在很小的空间格内取平均，避免密集滚边压过底布。每个顶点保留这组骨的总权重。自由悬挂的衣片、手臂等需要各自独立运动的部分应分开选区。在 `add_mesh` 和碰撞取样之前完成，之后同时观察短边拉伸和整体运动行程。
@@ -142,6 +178,6 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 
 ## 适用范围
 
-GLB 使用最多四影响的线性蒙皮。SDEF 和 QDEF 沿用原权重，特殊的变形算法没有复现。导出保留骨架和选择的顶点形变，MMD 的 IK、追加变换、分组形变、额外 UV、球面贴图和物理解算需按项目需要重建或烘焙。当前不接收有软体条目的 PMX 2.1，也不读取 VMD 动作。已有骨架动作可另走 [重定向](retarget.md)。
+GLB 使用最多四影响的线性蒙皮。SDEF 和 QDEF 沿用原权重，特殊的变形算法没有复现。GLB 保留骨架和选择的顶点形变，刚体及其直接追加关系可另存为上面的物理配方。其余 MMD 追加变换、IK、分组形变、额外 UV 和球面贴图需按项目需要重建或烘焙。当前不接收有软体条目的 PMX 2.1，也不读取 VMD 动作。已有骨架动作可另走 [重定向](retarget.md)。
 
 格式参考 [PMX 2.0 说明](https://gist.github.com/DeXP/16ccdd09841bdc1961e0) 和 [PMX 2.1 字段说明](https://gist.github.com/Binsk/3bfd792e2dd4aa9cd6bb45dd05c0727e)。最小测试模型与转换断言见 [test_pmx.py](../tests/cli/test_pmx.py)。

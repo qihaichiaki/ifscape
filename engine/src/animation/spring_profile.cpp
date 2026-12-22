@@ -175,18 +175,20 @@ void readReactions(SpringProfile& profile, const Rig& rig, const Json& items,
 void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                  const std::map<std::string, size_t>& indices, const std::vector<std::optional<size_t>>& nearest) {
     const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), profile.model); };
-    const auto limit = profile.links.size() * 4;
+    const auto limit = profile.rigid ? 10 * profile.rigid->count : 4 * profile.links.size();
     auto& samples = profile.samples;
     auto& influences = samples.influences;
     auto& skinContacts = samples.contacts;
     if (!entries.is_array() || entries.size() > limit)
-        throw std::invalid_argument("spring3D expected up to four skinContacts per driven node on average");
+        throw std::invalid_argument("spring3D too many skinContacts for this profile");
     for (const auto& item : entries) {
         const float compliance = number(item, "compliance", .01f, 0, 1000);
         bool driven = false;
         const auto vertex = [&](const Json& table, float sign) {
-            if (!table.is_array() || table.empty() || table.size() > 4)
-                throw std::invalid_argument("spring3D expected one to four influences per surface sample");
+            const size_t maxInfluences = profile.rigid ? 12 : 4;
+            if (!table.is_array() || table.empty() || table.size() > maxInfluences)
+                throw std::invalid_argument("spring3D expected 1.." + std::to_string(maxInfluences) +
+                                            " influences per surface sample");
             float sum = 0;
             for (const auto& entry : table) {
                 fields(entry, {"node", "offset", "weight"});
@@ -203,6 +205,8 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
         };
         if (item.contains("samples")) {
             fields(item, {"samples", "collide", "radius", "compliance", "patch"});
+            if (profile.rigid && item.contains("patch"))
+                throw std::invalid_argument("rigidRig always batches skin contacts");
             const auto patch = item.value("patch", false) ? skinContacts.size() + 1 : 0;
             const auto radius = number(item, "radius", 0, 0, 100);
             const auto& points = item.at("samples");
@@ -228,7 +232,9 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 skinContacts.push_back({first, sample.size(), 0, compliance, mask, radius, false, patch});
             }
         } else {
-            fields(item, {"a", "b", "fraction", "compliance", "anchorA"});
+            fields(item, {"a", "b", "fraction", "maxStretch", "compliance", "anchorA"});
+            if (item.contains("maxStretch") && (!profile.rigid || item.contains("fraction")))
+                throw std::invalid_argument("maxStretch needs a rigidRig edge without fraction");
             const auto first = influences.size();
             vertex(item.at("a"), -1);
             const bool anchor = item.value("anchorA", false);
@@ -238,7 +244,8 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
             if (!driven)
                 throw std::invalid_argument("spring3D skin contact requires a simulated chain");
             skinContacts.push_back({first, influences.size() - first, number(item, "fraction", .5f, 0, 1),
-                                    compliance, 0, 0, anchor});
+                                    compliance, 0, 0, anchor, 0,
+                                    item.contains("maxStretch") ? number(item, "maxStretch", 1, 1, 10) : 0.f});
         }
     }
     if (samples.contacts.size() > limit)
@@ -246,24 +253,14 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
     // Apply external pressure before restoring the spacing between
     // layers. A final capsule projection must not drive an outer fold
     // back through its lining. Keep each pressure patch contiguous.
-    std::stable_partition(skinContacts.begin(), skinContacts.end(),
-                          [](const auto& contact) { return contact.mask != 0; });
+    const auto seam = std::stable_partition(skinContacts.begin(), skinContacts.end(),
+                                           [](const auto& c) { return c.mask != 0; });
+    if (profile.rigid)
+        std::stable_partition(seam, skinContacts.end(), [](const auto& c) { return c.maxStretch == 0; });
 }
 } // namespace
 
 SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json& source) : model(path) {
-    if (source.at("schema") == "ifscape.rigidRig/1") {
-        teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
-        rigid = std::make_shared<RigidRig>(rig, path, source);
-        return;
-    }
-    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",
-                    "mounts", "couplings", "reactions", "skinContacts", "softBody"});
-    if (source.at("schema") != "ifscape.spring/1")
-        throw std::invalid_argument("spring3D expected schema ifscape.spring/1");
-    substeps = count(source, "substeps", 2);
-    iterations = count(source, "iterations", 3);
-    teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
     const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), path); };
 
     std::map<std::string, size_t> indices;
@@ -298,6 +295,31 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
                 throw std::invalid_argument("spring3D expected a collider name and positive radius");
         }
     }
+
+    if (source.at("schema") == "ifscape.rigidRig/1") {
+        teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
+        rigid = std::make_shared<RigidRig>(rig, path, source);
+        if (source.contains("skinContacts")) {
+            for (const auto& c : capsules) {
+                if (c.support > 0 || c.contactHalfLife > 0 ||
+                    ((c.continuous || c.friction > 0) && (!c.inside || rigid->pressureHz <= 0)))
+                    throw std::invalid_argument("rigidRig sweep and friction need a guided pressure contact");
+            }
+            readSamples(*this, rig, source.at("skinContacts"), indices, rigid->carrier);
+            if (samples.contacts.empty())
+                throw std::invalid_argument("rigidRig expected weighted contact samples");
+        } else if (source.contains("colliders") || source.contains("surfaceFit")) {
+            throw std::invalid_argument("rigidRig surfaceFit or colliders require skinContacts");
+        }
+        return;
+    }
+    fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",
+                    "mounts", "couplings", "reactions", "skinContacts", "softBody"});
+    if (source.at("schema") != "ifscape.spring/1")
+        throw std::invalid_argument("spring3D expected schema ifscape.spring/1");
+    substeps = count(source, "substeps", 2);
+    iterations = count(source, "iterations", 3);
+    teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
 
     constexpr size_t maxLinks = 2048;
     std::vector<Link> pending;

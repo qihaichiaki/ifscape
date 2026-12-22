@@ -87,6 +87,7 @@ struct SpringProfile {
         float radius{};
         bool anchorA{}; // sample the moving support, only load side B
         size_t patch{};
+        float maxStretch{}; // optional upper bound relative to the posed edge, rigidRig only
     };
     struct Binding {
         size_t node{}, link{};

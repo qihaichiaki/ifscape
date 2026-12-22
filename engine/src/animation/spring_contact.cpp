@@ -20,9 +20,13 @@ void prepareContacts(std::vector<Capsule>& colliders, const SpringPose& state, c
 
 void sampleContacts(std::vector<Capsule>& colliders, const SpringPose& state, const SpringPose* prior,
                     float t, float fraction) {
+    sampleContacts(colliders, prior ? prior->colliders : state.colliders, state.colliders, t, fraction);
+}
+void sampleContacts(std::vector<Capsule>& colliders, std::span<const SpringPose::Segment> starts,
+                    std::span<const SpringPose::Segment> ends, float t, float fraction) {
     for (size_t i = 0; i < colliders.size(); ++i) {
-        const auto& end = state.colliders[i];
-        const auto& begin = prior ? prior->colliders[i] : end;
+        const auto& end = ends[i];
+        const auto& begin = starts[i];
         auto& c = colliders[i];
         c.a = glm::mix(begin.a, end.a, t);
         c.ab = glm::mix(begin.b, end.b, t) - c.a;
@@ -74,13 +78,8 @@ void ContactGrid::build(const std::vector<Capsule>& capsules, uint64_t mask, flo
     }
 }
 
-namespace {
 // Project a moving point onto a moving segment, then take one refinement
 // step at the predicted time. Extrapolate only in relative coordinates.
-struct Sweep {
-    Vec3 axis, delta, travel;
-    float t;
-};
 Sweep approach(Vec3 a, Vec3 ab, float inv, Vec3 da, Vec3 dab, Vec3 p, Vec3 dp) {
     const float u = std::clamp(glm::dot(ab, p - a) * inv, 0.f, 1.f);
     const Vec3 path = (da - dp) + u * dab;
@@ -91,6 +90,7 @@ Sweep approach(Vec3 a, Vec3 ab, float inv, Vec3 da, Vec3 dab, Vec3 p, Vec3 dp) {
     return {a + s * ab, v - s * edge, (da - dp) + s * dab, t};
 }
 
+namespace {
 float envelope(Vec3 delta, Vec3 inward, float r, float curve) {
     const float d2 = glm::dot(delta, delta);
     const float fade = std::clamp(2 - d2 / (curve * curve), 0.f, 1.f);

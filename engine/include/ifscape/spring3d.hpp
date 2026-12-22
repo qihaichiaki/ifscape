@@ -39,9 +39,10 @@ struct SpringReport3D {
     float maxShift{}, maxAngle{}; // peak pivot travel in world metres and rotation in degrees
     size_t surfaceContacts{}; // active cloth vertex and interior contacts on the last pass
     size_t sweepContacts{};   // swept particle contacts resolved across substeps
-    size_t skinContacts{};    // active weighted surface pairs and samples on the last pass
+    size_t skinContacts{};    // weighted contacts on the last pass (first for rigidRig pressure)
     size_t softVertices{}, softSubsteps{}, softContacts{}; // last soft body manifold
     float maxDeflection{};    // largest collision-induced hinge angle in degrees
+    size_t surfaceImpulses{}, surfaceSweeps{}; // applied loads and inter-sample crossings over all substeps
     size_t rigidBodies{}, constraints{}, rigidSubsteps{}; // jointed skeleton, excludes scenery and self-links
 };
 

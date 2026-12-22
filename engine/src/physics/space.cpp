@@ -1,6 +1,6 @@
 #include "space.hpp"
 #include "rotation3d.hpp"
-#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include "primitive.hpp"
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -164,26 +164,10 @@ void Physics::Space::create(Item& item, const World& world, const Entity& e, Vec
     if (b.lockRotation)
         settings.mAllowedDOFs =
             JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
-    if (type != JPH::EMotionType::Static) {
-        auto& mass = settings.mMassPropertiesOverride;
-        mass = settings.GetMassProperties();
-        const auto diagonal = mass.mInertia.GetDiagonal3();
-        const auto valid = [](float v) { return v > 0 && std::isnormal(v); };
-        if (!valid(mass.mMass) || !valid(diagonal.GetX()) || !valid(diagonal.GetY()) || !valid(diagonal.GetZ()))
-            throw std::invalid_argument(e.id + ": body3d mass or inertia outside floating-point range");
-        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-    }
-    item.handle = system.GetBodyInterface().CreateBody(settings);
+    item.handle = item.surface ? system.GetBodyInterface().CreateBody(settings)
+                               : jolt::createPrimitive(system.GetBodyInterface(), settings, e.id);
     if (!item.handle)
         throw std::runtime_error(e.id + ": exhausted Jolt body capacity");
-    if (item.handle->IsDynamic() && !b.lockRotation) {
-        // MotionProperties substitutes a 1 m sphere for near-zero tensors.
-        // All moving scene primitives have diagonal inertia in body axes.
-        // Retain Jolt's actual shape tensor even for light centimetre props.
-        const auto diagonal = settings.mMassPropertiesOverride.mInertia.GetDiagonal3();
-        if (diagonal.IsNearZero())
-            item.handle->GetMotionProperties()->SetInverseInertia(diagonal.Reciprocal(), JPH::Quat::sIdentity());
-    }
     item.handle->SetCollisionGroup({joints, 0, item.handle->GetID().GetIndex()});
     if (b.sensor)
         ++sensorCount;

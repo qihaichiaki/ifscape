@@ -17,7 +17,55 @@ animation::Rig ribbonRig() {
     return rig;
 }
 
+void rigidRigProxyTests() {
+    // Shape replacement invalidates cached manifolds. Verify that a moving
+    // actor touching the ground can share its solver with a differently
+    // sized obstacle without changing the continuing pose.
+    articulation::Settings settings;
+    settings.gravity = {0, -9.81f, 0};
+    settings.iterations = 10;
+    settings.warmup = settings.substeps = 2;
+    auto& ball = settings.bodies.emplace_back();
+    ball.bind = {{0, .35f, 0}, glm::angleAxis(.31f, glm::normalize(Vec3(.3f, 1, .9f)))};
+    ball.mode = ball.group = 1;
+    ball.mask = 65535;
+    ball.mass = 1;
+    ball.friction = .9f;
+    ball.size = {.31f, .29f, .23f};
+    auto isolated = articulation::create(settings);
+    auto shared = articulation::create(settings);
+    SpringObstacle3D a{{0, -.5f, 0}, {4, 1, 5}}, b{{0, -.5f, 0}, {8, 1, 7}};
+    articulation::History control, actor, other;
+    auto advance = [&](auto& world, auto& state, Vec3 origin, const SpringObstacle3D* obstacle, float unit = 1) {
+        SpringTick3D tick;
+        if (obstacle)
+            tick.obstacles = {obstacle, 1};
+        articulation::History next;
+        next.targets.push_back(ball.bind);
+        SpringReport3D report;
+        world->step(next, state.checkpoint ? &state : nullptr, origin, unit, tick, report);
+        state = std::move(next);
+        return report.obstacles;
+    };
+    for (int i = 0; i < 24; ++i) {
+        const Vec3 origin(.002f * i, 0, .009f * std::sin(.14f * i));
+        auto hits = advance(isolated, control, origin, &a);
+        auto sharedHits = advance(shared, actor, origin, &a);
+        advance(shared, other, Vec3(0), &b);
+        check(hits == sharedHits && control.solved[0].center == actor.solved[0].center &&
+                  control.solved[0].rotation == actor.solved[0].rotation,
+              "rigidRig scenery history is independent of other actors");
+    }
+
+    SpringObstacle3D large{{0, -1.02f, 0}, {4, 2.000005f, 4}};
+    other = {};
+    advance(shared, other, Vec3(0), &large, .00001f);
+    other = {};
+    check(advance(shared, other, Vec3(0), nullptr) == 0, "rigidRig unused scenery has no active contacts");
+}
+
 void rigidRigTests() {
+    rigidRigProxyTests();
     using namespace animation;
     auto rig = ribbonRig();
     Mesh mesh;
@@ -35,54 +83,207 @@ void rigidRigTests() {
                  "minTravel":[0,1,0],"maxTravel":[0,0,0],"minAngle":[0,0,0],"maxAngle":[0,0,0]}],
       "grants":[{"source":"l-mid","node":"r-mid","shift":0.5,"turn":0.8}]
     })");
-    const auto compile = [&](const Json& data) {
-        return std::make_shared<const SpringProfile>(rig, mesh.model, data);
-    };
+    const auto compile = [&](const Json& data) { return std::make_shared<const SpringProfile>(rig, mesh.model, data); };
     const auto profile = compile(source);
     const Mat4 identity(1);
-    const auto advance = [&](Mesh& actor, const Mat4& world) {
-        return advanceSprings(rig, actor, world, profile, {});
-    };
-    const auto first = advance(mesh,identity);
+    const auto advance = [&](Mesh& actor, const Mat4& world) { return advanceSprings(rig, actor, world, profile, {}); };
+    const auto first = advance(mesh, identity);
     auto fork = mesh;
-    const auto next = advance(mesh,identity);
+    const auto next = advance(mesh, identity);
     const auto pose = rig.evaluate(mesh);
     const float dy = pose.matrices[1][3].y + .18f;
-    check(first.reset && !next.reset && next.joints==1 && next.rigidBodies==2 && next.constraints==1 &&
-          next.rigidSubsteps==2 && dy<-.001f && next.rmsSpeed>0 &&
-          std::abs(pose.matrices[3][3].y+.36f-.5f*dy)<1.e-5f,
+    check(first.reset && !next.reset && next.joints == 1 && next.rigidBodies == 2 && next.constraints == 1 &&
+              next.rigidSubsteps == 2 && dy < -.001f && next.rmsSpeed > 0 &&
+              std::abs(pose.matrices[3][3].y + .36f - .5f * dy) < 1.e-5f,
           "rigidRig free Y and post-physics grant on a reversed hierarchy");
-    auto spin = glm::mat4_cast(glm::angleAxis(1.24f,Vec3(0,1,0)));
+    auto spin = glm::mat4_cast(glm::angleAxis(1.24f, Vec3(0, 1, 0)));
     spin[0] *= .9999999f;
-    check(!advance(mesh,spin).reset,"rigidRig rotating actor does not reinitialize on rounding noise");
-    spin[3][0]=8;
-    check(advance(mesh,spin).reset,"rigidRig teleport resets motion");
-    advance(fork,identity);
-    check(rig.evaluate(fork).matrices==pose.matrices && rig.evaluate(fork).matrices==pose.matrices,
+    check(!advance(mesh, spin).reset, "rigidRig rotating actor does not reinitialize on rounding noise");
+    spin[3][0] = 8;
+    check(advance(mesh, spin).reset, "rigidRig teleport resets motion");
+    advance(fork, identity);
+    check(rig.evaluate(fork).matrices == pose.matrices && rig.evaluate(fork).matrices == pose.matrices,
           "rigidRig checkpoint resumes independently after another actor and repeat sampling");
+
+    // A skin sample at the end of a non-driven tip transfers its load to
+    // the nearest translating body. The grant uses the unprojected motion.
+    auto contact = source;
+    contact["joints"] = Json::array();
+    contact["gravity"] = {0, 0, 0};
+    contact["colliders"] = Json::parse(R"({
+      "sphere":{"nodeA":"body", "a":[0,-0.36,0], "radius":0.065}
+    })");
+    contact["skinContacts"] = Json::parse(R"([
+      {"samples":[[{"node":"l-tip","offset":[0,0,0]}]],"collide":["sphere"],"compliance":0}
+    ])");
+    auto pressure = compile(contact);
+    auto touching = advanceSprings(rig, mesh, identity, pressure, {});
+    auto fitted = rig.evaluate(mesh);
+    check(touching.skinContacts == 1 && std::abs(touching.maxShift - .025f) < 1.e-5f && std::abs(fitted.matrices[0][3].x + .065f) < 1.e-5f &&
+              std::abs(fitted.matrices[1][3].x + .065f) < 1.e-5f && std::abs(fitted.matrices[3][3].x - .04f) < 1.e-5f &&
+              fitted.matrices == rig.evaluate(mesh).matrices,
+          "rigidRig skin pressure follows carriers without moving the grant");
+    auto branch = mesh;
+    auto later = advanceSprings(rig, mesh, identity, pressure, {});
+    advanceSprings(rig, branch, identity, pressure, {});
+    check(!later.reset && later.rmsSpeed < 1.e-5f && rig.evaluate(mesh).matrices == rig.evaluate(branch).matrices,
+          "rigidRig projected contact never re-enters the physical velocity");
+    // A thin sphere crosses between two separated endpoints. More
+    // iterations of a discrete projection cannot detect this crossing.
+    auto swipe = contact;
+    swipe["substeps"] = 1;
+    swipe["surfaceFit"] = Json::parse(R"({"groups":[15],"pressureHz":8,"response":0.015})");
+    auto& sphere = swipe["colliders"]["sphere"];
+    sphere["radius"] = .012;
+    sphere["wrap"] = .2; // must not enlarge the contact radius
+    sphere["inside"] = "l";
+    sphere["friction"] = .2;
+    const auto stroke = [&](bool continuous, int steps) {
+        sphere["continuous"] = continuous;
+        swipe["substeps"] = steps;
+        auto config = compile(swipe);
+        Mesh actor;
+        actor.model = mesh.model;
+        rig.nodes[6].translation.x = -.13f;
+        const auto rest = advanceSprings(rig, actor, identity, config, {});
+        check(rest.maxShift == 0 && rest.skinContacts == 0, "rigidRig wrap cannot reach across a gap");
+        rig.nodes[6].translation.x = .05f;
+        const auto run = advanceSprings(rig, actor, identity, config, {});
+        const auto result = rig.evaluate(actor);
+        check(result.matrices[6][3].x == .05f && run.maxDeflection == 0,
+              "rigidRig pressure never writes to the moving kinematic");
+        rig.nodes[6].translation.x = 0;
+        return run;
+    };
+    const auto miss = stroke(false, 1);
+    const auto swept = stroke(true, 1);
+    const auto divided = stroke(false, 2);
+    check(!miss.surfaceImpulses && !miss.surfaceSweeps && !miss.maxShift &&
+              swept.surfaceSweeps == 1 && swept.surfaceImpulses == 1 && swept.rmsSpeed > 0 &&
+              !swept.maxShift && divided.surfaceImpulses == 1 && !divided.surfaceSweeps,
+          "rigidRig sweep and substep sampling apply real contact impulses between logic ticks");
+    swipe["surfaceFit"]["groups"] = {2};
+    rejects([&] { compile(swipe); }, "rigidRig pressure cannot move an excluded group");
+    swipe["surfaceFit"]["groups"] = {15,15};
+    rejects([&] { compile(swipe); }, "rigidRig repeated surface group");
+    swipe["surfaceFit"].erase("groups");
+    swipe["surfaceFit"]["pressureHz"] = 0;
+    rejects([&] { compile(swipe); }, "rigidRig friction requires physical pressure");
+
+    auto edge = contact;
+    edge["skinContacts"].push_back(Json::parse(R"({
+        "a":[{"node":"r-tip","offset":[0,0,0]}],
+        "b":[{"node":"l-tip","offset":[0,0,0]}],
+        "maxStretch":1.125, "anchorA":true, "compliance":0
+    })"));
+    auto limited = advanceSprings(rig, mesh, identity, compile(edge), {});
+    check(limited.skinContacts == 2 && std::abs(limited.maxShift - .010f) < 1.e-5f,
+          "rigidRig limits extension of a weighted edge under pressure");
+    edge["skinContacts"][1]["fraction"] = .75;
+    rejects([&] { compile(edge); }, "rigidRig distinguishes spacing and maximum extension");
+    // The sphere pushes right through the seam. A one-sided ordered contact
+    // keeps the right strand anchored and the left one .06 m away.
+    contact["colliders"]["sphere"]["a"] = {-.06, -.36, 0};
+    contact["skinContacts"].push_back(Json::parse(R"({
+       "a":[{"node":"r-tip","offset":[0,0,0]}],
+       "b":[{"node":"l-tip","offset":[0,0,0]}],
+       "anchorA":true, "fraction":0.75, "compliance":0
+    })"));
+    auto seam = advanceSprings(rig, mesh, identity, compile(contact), {});
+    fitted = rig.evaluate(mesh);
+    check(seam.skinContacts == 2 && std::abs(fitted.matrices[0][3].x + .02f) < 1.e-5f &&
+              std::abs(fitted.matrices[3][3].x - .04f) < 1.e-5f,
+          "rigidRig orders anchored panels after applying external pressure");
+    auto animated = contact;
+    animated["reactions"] = Json::array();
+    rejects([&] { compile(animated); }, "rigidRig pressure cannot alter animation tracks");
+    contact["skinContacts"][0]["patch"] = true;
+    rejects([&] { compile(contact); }, "rigidRig rejects chain-only sample flags");
+    contact["skinContacts"][0].erase("patch");
+    contact["bodies"][1]["mode"] = 2;
+    rejects([&] { compile(contact); }, "rigidRig surface contacts require a translating driver");
+    auto tiny = source;
+    tiny["bodies"][1]["mass"] = .0001;
+    tiny["bodies"][1]["size"] = {.001, .002, 0};
+    auto miniature = advanceSprings(rig, mesh, identity, compile(tiny), {});
+    check(miniature.reset && miniature.rigidBodies == 2 && std::isfinite(miniature.maxAngle),
+          "rigidRig small accessory preserves a finite tensor");
+
+    // Two actors share a profile. A proxy resize must not reuse the first
+    // contact manifold just because a different actor installed the shape.
+    auto obstacle = source;
+    obstacle["joints"] = Json::array();
+    auto environment = compile(obstacle);
+    std::array<SpringObstacle3D, 1> scenery{SpringObstacle3D{{-.04f, -.30f, 0}, {.20f, .10f, .20f}}};
+    SpringTick3D tick;
+    tick.obstacles = scenery;
+    for (int i = 0; i < 16; ++i)
+        advanceSprings(rig, mesh, identity, environment, tick);
+    branch = mesh;
+    scenery[0] = SpringObstacle3D::cylinder({-.04f, -.31f, 0}, .10f, .15f);
+    auto resized = advanceSprings(rig, mesh, identity, environment, tick);
+    auto resumed = advanceSprings(rig, branch, identity, environment, tick);
+    check(resized.obstacles && resized.obstacles == resumed.obstacles &&
+              glm::distance(Vec3(rig.evaluate(branch).matrices[1][3]), Vec3(rig.evaluate(mesh).matrices[1][3])) <
+                  1.e-6f,
+          "rigidRig resumes a checkpoint across a scenery shape change");
+
     source["bodies"][1]["drag"] = 1;
     const auto damped = compile(source);
-    advanceSprings(rig,mesh,identity,damped,{});
-    advanceSprings(rig,mesh,identity,damped,{});
-    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.18f+2.f*9.8f/(120*120))<1.e-6f,
+    advanceSprings(rig, mesh, identity, damped, {});
+    advanceSprings(rig, mesh, identity, damped, {});
+    check(std::abs(rig.evaluate(mesh).matrices[1][3].y + .18f + 2.f * 9.8f / (120 * 120)) < 1.e-6f,
           "rigidRig full drag retains both substeps of gravity");
     source["bodies"][1]["drag"] = .9;
-    auto& joint=source["joints"][0];
-    joint["minTravel"]={0,0.2,0};
-    joint["maxTravel"]=joint["minTravel"];
-    source["warmup"]=30;
-    advanceSprings(rig,mesh,identity,compile(source),{});
-    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.16f)<.001f,
+    auto& joint = source["joints"][0];
+    joint["minTravel"] = {0, 0.2, 0};
+    joint["maxTravel"] = joint["minTravel"];
+    source["warmup"] = 30;
+    advanceSprings(rig, mesh, identity, compile(source), {});
+    check(std::abs(rig.evaluate(mesh).matrices[1][3].y + .16f) < .001f,
           "rigidRig fixed nonzero anchor displacement survives point constraint optimization");
-    source["bodies"][1]["mode"]=2;
-    advanceSprings(rig,mesh,identity,compile(source),{});
-    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.18f)<1.e-5f,
-          "rigidRig mode 2 preserves animated translation");
-    source["bodies"][1]["group"]=16;
-    rejects([&]{compile(source);},"rigidRig rejects out-of-range group");
+    source["bodies"][1]["mode"] = 2;
+    advanceSprings(rig, mesh, identity, compile(source), {});
+    auto mixed = rig.evaluate(mesh);
+    check(std::abs(mixed.matrices[1][3].y + .18f) < 1.e-5f &&
+              std::abs(mixed.matrices[3][3].y + .36f) < 1.e-5f,
+          "rigidRig mode 2 preserves animated translation and grants only rotation");
+    source["bodies"][1]["size"] = {.2, 1.4e-45, 0};
+    check(advanceSprings(rig, mesh, identity, compile(source), {}).joints == 1,
+          "rigidRig treats negligible capsule height as a sphere");
+    source["bodies"][1]["group"] = 16;
+    rejects([&] { compile(source); }, "rigidRig rejects out-of-range group");
+}
+
+void appendPoseTests() {
+    using namespace animation;
+    auto rig = ribbonRig();
+    Mesh mesh;
+    mesh.model = "assets/helper.glb";
+    rig.addAppend(6, R"({"ifscapeAppend":{"source":"r-mid","turn":-1}})");
+    rig.addAppend(4, R"({"ifscapeAppend":{"source":"l-mid","turn":0.5,"shift":0.25}})");
+    rig.orderAppends();
+    mesh.constraints.push_back({"rotate", "l-mid", Vec3(0, 0, 60)});
+    const auto result = rig.evaluate(mesh);
+    const auto& m = result.matrices;
+    check(std::abs(m[4][0].y - .5f) < 1.e-5f && std::abs(m[6][0].y + .5f) < 1.e-5f &&
+              std::abs(m[3][3].x - .13f) < 1.e-5f, "local append follows final IK, including reversed dependencies");
+    auto pose = result;
+    pose.matrices[1][3].x += .12f;
+    pose.matrices[4] = glm::translate(Mat4(1), Vec3(.04f, -.18f, 0));
+    rig.appendPose(pose, rig.hierarchy);
+    check(std::abs(pose.matrices[4][3].x-.07f) < 1.e-5f, "local append uses rest-relative translations");
+    PoseWorkspace work;
+    Pose sockets;
+    rig.evaluate(mesh, false, sockets, work, PoseOutput::Sockets);
+    check(sockets.matrices == m, "socket and render poses use the same helper transforms");
+    rejects([&] { rig.addAppend(0, R"({"ifscapeAppend":{"source":"r","turn":11}})"); }, "invalid append factor");
+    rig.addAppend(1, R"({"ifscapeAppend":{"source":"body","turn":1}})");
+    rejects([&] { rig.orderAppends(); }, "cyclic append dependency");
 }
 
 void springTests() {
+    appendPoseTests();
     rigidRigTests();
     using namespace animation;
     auto rig = ribbonRig();

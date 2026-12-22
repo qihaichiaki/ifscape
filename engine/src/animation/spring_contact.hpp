@@ -48,14 +48,14 @@ struct Capsule {
         return da + std::clamp(glm::dot(ab, point - a) * inv, 0.f, 1.f) * dab;
     }
 
-    Vec3 contact(Vec3 point, float extent, Vec3 fallback) const {
+    Vec3 contact(Vec3 point, float extent, Vec3 fallback, bool finite = false) const {
         constexpr float eps2 = 1.e-12f;
         const auto length2 = [](Vec3 v) { return glm::dot(v, v); };
         const float u = std::clamp(glm::dot(ab, point - a) * inv, 0.f, 1.f);
         const Vec3 nearest = a + ab * u;
         const Vec3 v = point - nearest;
         const float r = radius + extent, d2 = length2(v);
-        const float bound = reach(extent);
+        const float bound = finite ? r : reach(extent);
         if (d2 >= bound * bound)
             return Vec3(0);
 
@@ -68,6 +68,17 @@ struct Capsule {
             // a smooth one-sided envelope with a finite slope at the rim.
             n = glm::normalize(inside - nearest);
             const float along = glm::dot(n, v);
+            if (finite) {
+                // A sheet on a simulated mass can cross behind a moving
+                // obstacle. Never convert distance on the far side into
+                // additional pressure, even if wrap is very large.
+                const auto tangent = v - n * along;
+                const auto axis = n * std::max(1.e-6f, std::max(0.f, along) + wrap) + tangent;
+                const auto distance = std::sqrt(d2);
+                const float fraction = std::min(1.f, 2 * (r - distance) / r);
+                depth = (r - distance) + fraction * fraction * (3 - 2 * fraction) * (distance - along);
+                return glm::normalize(axis) * (depth * stiffness);
+            }
             // The radius of curvature may exceed the thickness of a
             // narrow object. This rounds the contact over adjacent panels
             // without moving the inward pole away from the real surface.
@@ -92,6 +103,12 @@ struct Capsule {
     }
 };
 
+struct Sweep {
+    Vec3 axis, delta, travel;
+    float t;
+};
+Sweep approach(Vec3 a, Vec3 ab, float inv, Vec3 da, Vec3 dab, Vec3 p, Vec3 dp);
+
 struct Push {
     Vec3 correction{0}, motion{0};
     float weight{}, friction{};
@@ -100,6 +117,8 @@ struct Push {
 // Sample the same moving obstacle for both chain and panel contacts.
 void prepareContacts(std::vector<Capsule>& colliders, const SpringPose& state, const SpringPose* prior,
                      float scale, float h, int iterations);
+void sampleContacts(std::vector<Capsule>& colliders, std::span<const SpringPose::Segment> begin,
+                    std::span<const SpringPose::Segment> end, float t, float fraction);
 void sampleContacts(std::vector<Capsule>& colliders, const SpringPose& state, const SpringPose* prior,
                     float t, float fraction);
 
@@ -126,6 +145,10 @@ class ContactGrid {
         return mask;
     }
 };
+
+// Largest correction among the capsules overlapping a skinned sample.
+Vec3 samplePressure(Vec3 point, float extent, uint64_t mask, const ContactGrid& grid,
+                    std::span<const Capsule> capsules, const Capsule*& pressure, bool finite = false);
 
 struct Load {
     Vec3 turn{0}, motion{0};

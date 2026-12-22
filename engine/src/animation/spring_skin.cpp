@@ -190,6 +190,22 @@ struct Frames {
 };
 } // namespace
 
+Vec3 samplePressure(Vec3 point, float extent, uint64_t mask, const ContactGrid& grid,
+                    std::span<const Capsule> capsules, const Capsule*& pressure, bool finite) {
+    const float margin = 1.415f * extent;
+    auto active = grid.query(point - margin, point + margin, mask);
+    Vec3 push(0);
+    for (; active; active &= active - 1) {
+        const auto& body = capsules[std::countr_zero(active)];
+        const auto correction = body.contact(point, extent, Vec3(0, 1, 0), finite);
+        if (glm::dot(correction, correction) > glm::dot(push, push)) {
+            push = correction;
+            pressure = body.guided ? &body : nullptr;
+        }
+    }
+    return push;
+}
+
 size_t skinContacts(const SpringProfile& spec, const SpringProfile::Samples& samples, std::vector<Particle>& particles,
                     std::span<const Vec3> skin, std::span<float> impulses, float h,
                     const ContactGrid& grid, std::span<const Capsule> capsules, float scale) {
@@ -231,17 +247,7 @@ size_t skinContacts(const SpringProfile& spec, const SpringProfile::Samples& sam
         if (c.mask) {
             // A virtual surface point often lies beyond the plane of a
             // fabric fold. It contributes no mass or new simulation DOF.
-            const float margin = 1.415f * c.radius * scale;
-            auto active = grid.query(deformed - margin, deformed + margin, c.mask);
-            Vec3 push(0);
-            for (; active; active &= active - 1) {
-                const auto& body = capsules[std::countr_zero(active)];
-                const auto correction = body.contact(deformed, c.radius * scale, Vec3(0, 1, 0));
-                if (glm::dot(correction, correction) > glm::dot(push, push)) {
-                    push = correction;
-                    pressure = body.guided ? &body : nullptr;
-                }
-            }
+            const auto push = samplePressure(deformed, c.radius * scale, c.mask, grid, capsules, pressure);
             depth = glm::length(push);
             if (depth < 1.e-7f)
                 continue;

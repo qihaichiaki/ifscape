@@ -147,6 +147,14 @@ struct NodeLayout {
     void select(const NodeRules3D& rules, std::vector<uint8_t>& mask, const std::string& model) const;
 };
 struct Rig : NodeLayout {
+    struct Append {
+        size_t node, source;
+        float shift{}, turn{};
+    };
+    std::vector<Append> appends;
+    void addAppend(size_t node, const char* extras);
+    void orderAppends();
+    void appendPose(Pose& pose, const Hierarchy& tree) const;
     std::vector<Node> nodes;
     Hierarchy hierarchy;
     std::vector<Skin> skins;

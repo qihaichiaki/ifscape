@@ -12,7 +12,8 @@ from PIL import Image
 
 from toolchain.assets import art, pmx
 from toolchain.assets.pmx_glb import PmxScene, texture_path, toon_curve
-from toolchain.assets.pmx_physics import rigid_profile
+from toolchain.assets.pmx_physics import animation_appends, rigid_profile
+from toolchain.assets.skin_contacts import closest_surface, strain_edges
 from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
@@ -94,6 +95,22 @@ class PmxTests(unittest.TestCase):
                 np.testing.assert_allclose(weights[1], (.3, .7, 0, 0))
                 np.testing.assert_allclose(weights.sum(axis=1), 1)
 
+    def test_appends_read_authored_components_and_reject_feedback(self):
+        model = pmx.load(self.source)
+        model.rigid_bodies = []
+        model.skeleton[1] = replace(model.skeleton[1], flags=0x100, inherit=0, factor=-.5)
+        scene = PmxScene(model, scale=.1)
+        animation_appends(scene, [1])
+        self.assertEqual(scene.nodes[1]["extras"]["ifscapeAppend"], dict(source="#0", turn=-.5, shift=0))
+        with self.assertRaises(ValueError):
+            animation_appends(scene, [1])
+        model.skeleton[0] = replace(model.skeleton[0], flags=0x200, inherit=1, factor=.75)
+        with self.assertRaisesRegex(ValueError, "Cyclic"):
+            animation_appends(PmxScene(model, scale=.1), [1, 0])
+        model.skeleton[1] = replace(model.skeleton[1], flags=0x380)
+        with self.assertRaises(ValueError):
+            animation_appends(PmxScene(model, scale=.1), [1])
+
     def test_jolt_profile_uses_bind_origin_and_preserves_free_axes(self):
         model = pmx.load(self.source)
         body = model.rigid_bodies[0]
@@ -103,6 +120,8 @@ class PmxTests(unittest.TestCase):
         model.joints = [pmx.Joint("joint", "", 0, 0, 1, (1., 1., 2.), (.2, .3, .4),
                                   (1, 0, -.3), (0, 0, .2), zero, (0, 0, -1), zero, (0, 1, 0))]
         scene = PmxScene(model, scale=.1, origin=(0, 1, 0))
+        with self.assertRaises(ValueError):
+            animation_appends(scene, [2])
         data = rigid_profile(scene)
         self.assertEqual(data["schema"], "ifscape.rigidRig/1")
         self.assertEqual(data["unit"], .1)
@@ -121,6 +140,8 @@ class PmxTests(unittest.TestCase):
         model.joints.append(replace(model.joints[0], a=1, b=2))
         coupled = rigid_profile(scene, coupled_iterations=28)
         self.assertEqual(coupled["joints"][1]["iterations"], 28)
+        self.assertEqual(coupled["joints"][0]["priority"], 1)
+        self.assertNotIn("priority", coupled["joints"][1])
         self.assertEqual(coupled["iterations"], 10)
 
     def test_pmx_joint_frames_masks_and_seams(self):
@@ -176,6 +197,46 @@ class PmxTests(unittest.TestCase):
         model.joints.append(joint)
         with self.assertRaises(ValueError):
             model.panel((1, 2, 3), (4, 5, 6))
+
+    def test_strain_edges_measure_changes_in_weights(self):
+        vertices = [[0, 0, 0], [.01, 0, 0], [.015, 0, 0], [.016, 0, 0], [.016, 0, 0]]
+        joints = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]
+        weights = [[.3, .7], [.8, .2], [.4, .6], [1., 0], [.5, .5]]
+        # The strongest edge wins, independent of endpoint and face order.
+        edges = [[2, 1], [1, 0], [0, 1], [3, 2], [3, 4]]
+        def select(pairs, spacing):
+            return strain_edges(vertices, pairs, joints, weights, spacing=spacing, min_gradient=1)
+        np.testing.assert_array_equal(select(edges, .05), [[1, 2]])
+        np.testing.assert_array_equal(select(edges[::-1], .004), [[1, 2], [0, 1]])
+        self.assertEqual(select([[2, 3], [4, 3]], 1).shape, (0, 2))
+        for bad, spacing in ((edges, 0), (edges, np.nan), ([[-1, 0]], .01), ([[1, 5]], .01)):
+            with self.assertRaises(ValueError):
+                select(bad, spacing)
+
+    def test_virtual_contacts_interpolate_skinned_triangles(self):
+        points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+        queries = [[.25, .5, 1.], [1., 1., 0.], [-1., -.1, .2]]
+        faces, weights = closest_surface(points, [[0, 1, 2]], queries)
+        np.testing.assert_allclose(weights, [[.25, .25, .5], [0, .5, .5], [1., 0, 0]])
+        face, w = closest_surface(points, [[0, 0, 2]] * 4096 + [[0, 1, 2]], queries[:1])
+        np.testing.assert_array_equal(face, [[0, 1, 2]])
+        np.testing.assert_allclose(w, weights[:1])
+        face, w = closest_surface(points, [[0, 0, 2]], queries[:1])
+        np.testing.assert_allclose(w @ np.asarray(points)[face[0]], [[0, .5, 0]])
+        scene = PmxScene(pmx.load(self.source), scale=.1)
+        # Distinct rotations make averaging bone weights alone insufficient.
+        def pose(terms):
+            def transform(name, a):
+                return np.asarray(a) if name == "#0" else np.array([-a[1], a[0], a[2]+.13])
+            return sum(transform(t["node"], t["offset"])*t["weight"] for t in terms)
+        corners = np.stack([pose(scene.skin_point(i)) for i in range(3)])
+        for tri, blend in zip(faces, weights, strict=True):
+            np.testing.assert_allclose(pose(scene.skin_triangle(tri, blend)), blend @ corners, atol=1.e-7)
+        for bad in ([.3, .3, .3], [.5, .6, -.1], [np.nan, 0, 1]):
+            with self.assertRaises(ValueError):
+                scene.skin_triangle([0, 1, 2], bad)
+        with self.assertRaises(ValueError):
+            closest_surface(points, [[0, 1, 3]], queries)
 
     def test_fitted_layers_share_motion_without_repainting_other_joints(self):
         model = pmx.load(self.source)

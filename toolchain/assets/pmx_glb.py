@@ -225,6 +225,28 @@ class PmxScene(BinaryScene):
             result.append({"node": f"#{joint}", "weight": float(w), "offset": delta.tolist()})
         return result
 
+    def skin_triangle(self, vertices, barycentric):
+        """Bind an interior virtual contact to the rendered triangle.
+
+        Interpolate the *skinned* corners. Averaging their weights at a
+        single bind position gives incorrect leverage across a bent pleat.
+        Keep one distinct weighted lever per bone (at most twelve).
+        """
+        blend = np.asarray(barycentric, dtype=float)
+        if (len(vertices) != 3 or blend.shape != (3,) or not np.isfinite(blend).all()
+                or blend.min() < 0 or abs(blend.sum()-1.) > 1.e-6):
+            raise ValueError("Expected three corners and normalised barycentric weights")
+        terms = {}
+        for index, fraction in zip(vertices, blend / blend.sum(), strict=True):
+            for term in self.skin_point(index):
+                w = term["weight"] * fraction
+                if w > 0:
+                    key = term["node"]
+                    weight, lever = terms.get(key, (0., 0.))
+                    terms[key] = (weight+w, lever+np.asarray(term["offset"])*w)
+        return [dict(node=key, weight=float(w), offset=(lever/w).tolist())
+                for key, (w, lever) in terms.items()]
+
     def skin_samples(self, vertices, spacing):
         """Make virtual collision points on a skinned surface, in metres.
 

@@ -1,0 +1,199 @@
+#include "rigid_rig.hpp"
+#include "spring_contact.hpp"
+
+namespace ifscape::animation {
+namespace {
+using articulation::MotionSample;
+using springs::Capsule;
+
+float length2(Vec3 v) {
+    return glm::dot(v, v);
+}
+
+float distance2(Vec3 p, Vec3 a, Vec3 edge) {
+    const auto u = std::clamp(glm::dot(p - a, edge) / std::max(1.e-12f, length2(edge)), 0.f, 1.f);
+    return length2(p - a - edge * u);
+}
+
+// A skin point has no independent mass. Evaluate it on the moving rigid
+// bodies on each solver step. Only the selected carriers can receive an
+// impulse. The incoming animation is a prescribed, one-way boundary.
+class SkinPressure final : public articulation::Surface {
+    struct Weight {
+        int body;
+        float value;
+        bool free;
+        Vec3 start, change;
+    };
+    struct Particle {
+        size_t first, count;
+        uint64_t mask;
+        float radius;
+    };
+    struct Load {
+        Vec3 point{0}, separation{0}, velocity{0};
+        float weight{}, friction{}, share{};
+    };
+    std::vector<Weight> weights;
+    std::vector<Particle> particles;
+    std::vector<Load> loads;
+    std::vector<Capsule> volumes;
+    std::span<const SpringPose::Segment> starts, ends;
+    uint64_t mask{}, sweep{};
+
+  public:
+    SkinPressure(const Pose& source, SpringPose& next, RigidPose& pose, const SpringPose* prior, glm::quat rotation) {
+        const auto& profile = *next.profile;
+        const auto& rig = *profile.rigid;
+        frequency = rig.pressureHz;
+        const float scale = 1 / rig.unit;
+        const auto point = [&](size_t i, Vec3 offset) {
+            return rotation * Vec3(source.matrices[i] * Vec4(offset, 1)) * scale;
+        };
+        volumes.resize(profile.capsules.size());
+        next.animated.reserve(volumes.size());
+        for (size_t i = 0; i < volumes.size(); ++i) {
+            const auto& c = profile.capsules[i];
+            next.animated.push_back(
+                {point(c.first, c.a), point(c.last, c.b), c.inside ? point(*c.inside, c.insideOffset) : Vec3(0)});
+            auto& volume = volumes[i];
+            volume.radius = c.radius * scale;
+            volume.friction = c.friction;
+            volume.wrap = c.wrap * scale;
+            volume.guided = false; // Grid bounds use only true radii, including on the back.
+            if (c.inside) {
+                mask |= uint64_t(1) << i;
+                if (c.continuous)
+                    sweep |= uint64_t(1) << i;
+            }
+        }
+        ends = next.animated;
+        starts = prior ? prior->animated : ends;
+        loads.resize(rig.bindings.size());
+        // Cache contact levers in body space. Interpolate changing weights'
+        // offsets (e.g. keyed descendants) and animated boundary samples.
+        const auto& samples = profile.samples;
+        for (const auto& c : samples.contacts) {
+            if (!c.mask)
+                break;
+            if (!(c.mask & mask))
+                continue;
+            particles.push_back({weights.size(), c.count, c.mask & mask, c.radius * scale});
+            for (size_t j = c.first; j < c.first + c.count; ++j) {
+                const auto& w = samples.influences[j];
+                const int d = rig.driver[w.link.value_or(w.node)];
+                const bool attached = d >= 0 && rig.bindings[d].mode == 1;
+                auto offset = point(w.node, w.offset);
+                if (attached) {
+                    const auto& f = pose.history.targets[d];
+                    offset = glm::conjugate(f.rotation) * (offset - f.center);
+                }
+                const auto from = prior ? prior->rigid->surfaceOffsets.at(weights.size()) : offset;
+                weights.push_back({attached ? d : -1, w.weight, w.link.has_value(), from, offset - from});
+                pose.surfaceOffsets.push_back(offset);
+            }
+        }
+    }
+
+    void sample(std::span<const MotionSample> state, float t, float fraction, float h,
+                SpringReport3D& report) override {
+        pressures.clear();
+        if (particles.empty())
+            return;
+        springs::sampleContacts(volumes, starts, ends, t, fraction);
+        springs::ContactGrid grid;
+        grid.build(volumes, mask, 1);
+        std::fill(loads.begin(), loads.end(), Load{});
+        for (const auto& p : particles) {
+            Vec3 point(0), dp(0);
+            for (size_t j = p.first; j < p.first + p.count; ++j) {
+                const auto& w = weights[j];
+                const auto at = w.start + w.change * t;
+                const auto move = w.change * fraction;
+                if (w.body < 0) {
+                    point += at * w.value;
+                    dp += move * w.value;
+                } else {
+                    const auto& b = state[w.body];
+                    const auto r = b.pose.rotation * at;
+                    point += (b.pose.center + r) * w.value;
+                    dp += ((b.velocity + glm::cross(b.spin, r)) * h + b.pose.rotation * move) * w.value;
+                }
+            }
+            const Vec3 end = point + dp;
+            auto active = grid.query(glm::min(point, end) - p.radius, glm::max(point, end) + p.radius, p.mask);
+            if (!active)
+                continue;
+            float depth = 0, friction = 0;
+            Vec3 push(0), velocity(0);
+            bool crossing = false;
+            for (; active; active &= active - 1) {
+                const size_t id = std::countr_zero(active);
+                const auto& c = volumes[id];
+                const float radius = c.radius + p.radius;
+                // Relative closest approach includes motion of both capsule
+                // endpoints and of the weighted point, even between ticks.
+                const bool continuous = sweep & (uint64_t(1) << id);
+                const auto hit = continuous ? springs::approach(c.a, c.ab, c.inv, c.da, c.dab, point, dp)
+                                            : springs::approach(c.a, c.ab, c.inv, Vec3(0), Vec3(0), point, Vec3(0));
+                const float d2 = length2(hit.delta);
+                if (d2 >= radius * radius)
+                    continue;
+                const float overlap = radius - std::sqrt(d2);
+                if (overlap <= depth)
+                    continue;
+                const auto inward = c.inside - hit.axis;
+                if (length2(inward) < 1.e-12f)
+                    continue;
+                const auto n = glm::normalize(inward);
+                const float along = glm::dot(n, hit.delta);
+                const Vec3 tangent = hit.delta - n * along;
+                const auto normal = glm::normalize(n * (std::max(0.f, along) + std::max(c.wrap, 1.e-6f)) + tangent);
+                depth = overlap;
+                push = normal * depth;
+                // approach reports relative travel at the swept material
+                // coordinate, which need not be nearest on the initial axis.
+                velocity = (continuous ? hit.travel + dp : c.travel(hit.axis)) / h;
+                friction = c.friction;
+                crossing = hit.t > 0 && hit.t < 1 && distance2(point, c.a, c.ab) >= radius * radius &&
+                           distance2(end, c.a + c.da, c.ab + c.dab) >= radius * radius;
+            }
+            if (depth <= 0)
+                continue;
+            if (crossing)
+                ++report.surfaceSweeps;
+            float norm = 0;
+            for (size_t j = p.first; j < p.first + p.count; ++j)
+                norm += weights[j].value * weights[j].value;
+            for (size_t j = p.first; j < p.first + p.count; ++j) {
+                const auto& w = weights[j];
+                if (!w.free)
+                    continue;
+                auto& load = loads[w.body];
+                const float weight = w.value * depth;
+                load.point += point * weight;
+                load.separation += push * weight;
+                load.velocity += velocity * weight;
+                // A small influence on the edge of a rigid panel cannot
+                // take its entire impact. Bound each driver's contribution.
+                load.share += weight * std::min(1.f, w.value / norm);
+                load.friction += friction * weight;
+                load.weight += weight;
+            }
+        }
+        // A tessellation change or UV split must not multiply the impulse.
+        for (size_t i = 0; i < loads.size(); ++i) {
+            const auto& l = loads[i];
+            if (l.weight > 1.e-8f)
+                pressures.push_back({i, l.point / l.weight, l.separation / l.weight, l.velocity / l.weight,
+                                     l.friction / l.weight, l.share / l.weight});
+        }
+    }
+};
+} // namespace
+
+std::unique_ptr<articulation::Surface> rigidPressure(const Pose& source, SpringPose& next, RigidPose& pose,
+                                                     const SpringPose* prior, glm::quat rotation) {
+    return std::make_unique<SkinPressure>(source, next, pose, prior, rotation);
+}
+} // namespace ifscape::animation

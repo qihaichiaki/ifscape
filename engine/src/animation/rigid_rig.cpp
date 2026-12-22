@@ -37,12 +37,11 @@ Mat4 correction(glm::quat rotation, Vec3 pivot, Vec3 moved) {
 
 RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
     using namespace spring_read;
-    fields(data, {"schema", "unit", "teleport", "substeps", "iterations", "warmup", "gravity", "inertia", "bodies",
-                  "joints", "grants"});
+    fields(data, {"schema", "unit", "teleport", "substeps", "iterations", "warmup", "gravity", "bodies", "joints",
+                  "grants", "colliders", "skinContacts", "surfaceFit"});
     unit = number(data, "unit", 1, .0001f, 100);
     articulation::Settings settings;
     settings.gravity = point(data.at("gravity"));
-    settings.inertia = axes(data, "inertia", Vec3(1), 0, 2);
     settings.substeps = spring_read::count(data, "substeps", 2);
     settings.iterations = data.contains("iterations") ? index(data, "iterations", 65) : 10;
     settings.warmup = data.contains("warmup") ? index(data, "warmup", 241) : 0;
@@ -87,12 +86,13 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
     }
     for (const auto& item : joints) {
         fields(item, {"a", "b", "center", "yxz", "minTravel", "maxTravel", "minAngle", "maxAngle", "spring", "torque",
-                      "iterations"});
+                      "iterations", "priority"});
         auto& j = settings.joints.emplace_back();
         j.bind = frame(item);
         j.a = index(item, "a", bodies.size());
         j.b = index(item, "b", bodies.size());
         j.iterations = item.contains("iterations") ? index(item, "iterations", 65) : 0;
+        j.priority = item.contains("priority") ? index(item, "priority", 65536) : 0;
         if (!bindings[j.a].mode && !bindings[j.b].mode)
             throw std::invalid_argument("rigidRig needs a dynamic joint endpoint");
         j.minTravel = point(item.at("minTravel"));
@@ -126,6 +126,45 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
             order.push_back(i);
         }
     }
+    if (data.contains("skinContacts")) {
+        const auto fit = data.value("surfaceFit", Json::object());
+        fields(fit, {"passes", "maxShift", "release", "response", "smoothing", "groups", "pressureHz"});
+        // A seam may be partly weighted to a simulated abdomen. Use its
+        // actual motion when sampling, but allow only the selected cloth
+        // groups to displace their render surface under pressure.
+        unsigned groups = 0xffff;
+        if (const auto it = fit.find("groups"); it != fit.end()) {
+            if (!it->is_array() || it->empty() || it->size() > 16)
+                throw std::invalid_argument("rigidRig expected surfaceFit groups 0..15");
+            groups = 0;
+            for (const auto& group : *it) {
+                if (!group.is_number_integer() || group.get<uint64_t>() >= 16 ||
+                    (groups & (1u << group.get<unsigned>())))
+                    throw std::invalid_argument("rigidRig invalid or repeated surfaceFit group");
+                groups |= 1u << group.get<unsigned>();
+            }
+        }
+        passes = spring_read::count(fit, "passes", 4);
+        maxShift = number(fit, "maxShift", .08f, .0001f, 1);
+        release = number(fit, "release", .035f, 0, 1);
+        pressureHz = number(fit, "pressureHz", 0, 0, 120);
+        response = number(fit, "response", 0, 0, 1);
+        smoothing = number(fit, "smoothing", .25f, 0, 1);
+        carrier.resize(driver.size());
+        for (auto i : order) {
+            auto parent = rig.nodes[i].parent;
+            if (int d = driver[i]; d >= 0 && bindings[d].mode == 1 && (groups & (1u << settings.bodies[d].group)))
+                carrier[i] = i;
+            else if (d == -1 && parent >= 0)
+                carrier[i] = carrier[parent];
+        }
+        for (const auto& j : settings.joints) {
+            const auto a = bindings[j.a].node, b = bindings[j.b].node;
+            if (a >= 0 && b >= 0 && a != b && driver[a] == int(j.a) && driver[b] == int(j.b) &&
+                carrier[a] == size_t(a) && carrier[b] == size_t(b))
+                edges.emplace_back(a, b);
+        }
+    }
     solver = articulation::create(std::move(settings));
 }
 
@@ -133,9 +172,6 @@ void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const
                      float scale, const SpringTick3D& tick) {
     const auto& spec = *next.profile->rigid;
     const RigidPose* previous = prior ? prior->rigid.get() : nullptr;
-    // A yaw-only matrix can change its column length by a few ulps.
-    if (previous && std::abs(previous->scale - scale) > scale * 1.e-5f)
-        previous = nullptr;
     auto out = std::make_shared<RigidPose>();
     out->scale = scale;
     auto& state = out->history;
@@ -155,7 +191,9 @@ void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const
             throw std::invalid_argument("rigidRig invalid body target");
         state.targets.push_back({center, q * b.offset.rotation});
     }
-    spec.solver->step(state, previous ? &previous->history : nullptr, next.origin, spec.unit * scale, tick, report);
+    auto pressure = spec.pressureHz > 0 ? rigidPressure(source, next, *out, prior, rotation) : nullptr;
+    spec.solver->step(state, previous ? &previous->history : nullptr, next.origin, spec.unit * scale, tick, report,
+                      pressure.get());
     const auto inverse = glm::conjugate(rotation);
     out->correction.resize(spec.driver.size(), Mat4(1));
     // Compute the physical delta of each driver before walking the hierarchy.
@@ -185,7 +223,11 @@ void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const
             const auto& g = spec.grants[-d - 2];
             const auto& driver = out->correction[g.source];
             const auto reference = source.matrices[g.source][3];
-            const auto shift = Vec3(driver * reference - reference);
+            // A mode 2 source has no local translation to grant. Its
+            // physical parent's travel is inherited through the hierarchy,
+            // independently of whether this receiver precedes the source.
+            const bool translate = spec.bindings[spec.driver[g.source]].mode == 1;
+            const auto shift = translate ? Vec3(driver * reference - reference) : Vec3(0);
             const auto turn = glm::slerp(glm::quat(1, 0, 0, 0), glm::quat_cast(driver), g.turn);
             change = inherited * correction(turn, Vec3(pivot), Vec3(pivot) + shift * g.shift);
         } else {
@@ -202,6 +244,8 @@ void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const
         }
     }
     report.rmsSpeed = std::sqrt(report.rmsSpeed / float(std::max<size_t>(1, report.joints)));
+    if (!next.profile->samples.contacts.empty())
+        fitRigidSkin(source, next, *out, previous, tick.seconds);
     next.rigid = std::move(out);
 }
 } // namespace ifscape::animation

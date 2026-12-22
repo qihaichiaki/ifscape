@@ -210,7 +210,7 @@ void Rig::layerPose(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work,
     }
 }
 void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
-    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
+    const bool constrained = !appends.empty() || !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
     const bool secondary = mesh.springs && !lod && output != PoseOutput::SpringSource;
     work.cursors.clear();
     if (output == PoseOutput::Sockets && !constrained && !secondary && !mesh.inertia && mesh.layers.empty() &&
@@ -258,6 +258,8 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
         transform(pose, work.base, i);
     if (constrained)
         constrain(mesh, pose, tree);
+    if (!appends.empty())
+        appendPose(pose, tree);
     if (secondary)
         applySprings(mesh, pose);
     if (output != PoseOutput::Skin) {

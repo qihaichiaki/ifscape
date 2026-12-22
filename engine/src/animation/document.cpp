@@ -137,6 +137,9 @@ void loadRig(Rig& model,const cgltf_data& data) {
         if (node.has_scale) n.scale=glm::make_vec3(node.scale);
     }
     model.hierarchy.build(model.nodes);
+    for (size_t i = 0; i < data.nodes_count; ++i)
+        model.addAppend(i, data.nodes[i].extras.data);
+    model.orderAppends();
     for (size_t i=0;i<data.skins_count;++i) {
         const auto& skin=data.skins[i];
         expect(skin.joints_count > 0 && skin.joints_count <= maxSkinJoints, "skin needs 1..256 joints");

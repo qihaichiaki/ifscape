@@ -342,6 +342,10 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     const auto& spec = *profile;
     const size_t n = spec.links.size();
     const SpringPose* prior = mesh.springs.get();
+    // Reset the entire pressure and simulation history on a real scale
+    // change. A yaw-only transform can change column length by a few ulps.
+    if (spec.rigid && prior && prior->rigid && std::abs(prior->rigid->scale - scale) > scale * 1.e-5f)
+        prior = nullptr;
     if (prior && (prior->profile != profile || tick.reset || (spec.soft && !prior->soft) ||
                   length2(origin - prior->origin) > spec.teleport * spec.teleport))
         prior = nullptr;
@@ -602,8 +606,11 @@ void applySprings(const Mesh& mesh, Pose& pose) {
     if (spec.model != mesh.model)
         return;
     if (state.rigid) {
-        for (size_t i : spec.rigid->order)
+        for (size_t i : spec.rigid->order) {
             pose.matrices.at(i) = state.rigid->correction.at(i) * pose.matrices[i];
+            if (!state.rigid->shifts.empty())
+                pose.matrices[i][3] += Vec4(state.rigid->shifts[i], 0);
+        }
         return;
     }
     applyMounts(state, pose);

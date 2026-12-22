@@ -694,6 +694,7 @@ Json Animations::spring(Context& c, const std::string& id, const std::string& pa
             {"softSubsteps", r.softSubsteps},
             {"softContacts", r.softContacts},
             {"rigidBodies", r.rigidBodies}, {"constraints", r.constraints}, {"rigidSubsteps", r.rigidSubsteps},
+            {"surfaceImpulses", r.surfaceImpulses}, {"surfaceSweeps", r.surfaceSweeps},
             {"maxDeflection", r.maxDeflection},
             {"rmsSpeed", r.rmsSpeed}, {"separations", r.separations}, {"obstacles", r.obstacles}};
 }
