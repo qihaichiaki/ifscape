@@ -4,7 +4,7 @@
 
 | 来源与版本 | 使用方式 | 许可文本 |
 |---|---|---|
-| [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/cf16769bb0ede9c45d57d06068ff0689e9702f5c) | Windows 角色衣片使用原生软体、蒙皮约束、二面角、杆与接触。保留上游 Jolt 源码和 Build/CMakeLists.txt | [MIT](Jolt.txt) |
+| [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/cf16769bb0ede9c45d57d06068ff0689e9702f5c) | 3D 场景刚体、关节、接触和空间查询，角色刚体链与 Windows 衣片软体模拟。保留上游 Jolt 源码和 Build/CMakeLists.txt | [MIT](Jolt.txt) |
 | [Motion Matching 57b7250e](https://github.com/orangeduck/Motion-Matching/tree/57b7250e0d34a4e456a34d47e24c2f05fdcc711e) | Daniel Holden 的四元数弹簧与角速度，用于分层动画合成后的惯性过渡。仅保留 common、vec、quat、spring 四个头文件，统一换行和行尾空白 | [MIT](motion-matching.txt) |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer/tree/v1.3) | 静态资产离线分块和分级简化，Windows 读取分块索引。保留 [clusterlod.h](https://github.com/zeux/meshoptimizer/blob/v1.3/demo/clusterlod.h) 和依赖的源码子集，未改动上游文件 | [MIT](meshoptimizer.txt) |
 | [Lua 5.5.1](https://www.lua.org/ftp/lua-5.5.1.tar.gz) | 玩法虚拟机与受限标准库。源压缩包 SHA-256 为 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | [MIT](Lua.txt) |
@@ -13,7 +13,6 @@
 | [GLM 1.0.1](https://github.com/g-truc/glm/tree/1.0.1) | 矩阵、四元数、向量。源码取自 [Debian 源归档](https://deb.debian.org/debian/pool/main/g/glm/glm_1.0.1+ds.orig.tar.xz) | [MIT 选项](glm.txt) |
 | [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0) | 场景、命令、报告、存档 | [MIT](json.txt) |
 | [Box2D 2.4.1](https://github.com/erincatto/box2d/tree/v2.4.1) | 2D 刚体和触发器 | [MIT](box2d.txt) |
-| [ReactPhysics3D 0.10.2](https://github.com/DanielChappuis/reactphysics3d/tree/v0.10.2) | 3D 刚体、接触和射线 | [zlib](reactphysics3d.txt) |
 | [Recast Navigation 1.6.0](https://github.com/recastnavigation/recastnavigation/tree/6dc1667f580357e8a2154c28b7867bea7e8ad3a7) | 分层导航烘焙、寻路、动态障碍和局部避让 | [zlib](recastnavigation.txt) |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) | glTF 和 GLB 解析 | [MIT](cgltf.h.txt) |
 | [stb f58f558c](https://github.com/nothings/stb/tree/f58f558c120e9b32c217290b80bad1a0729fbb2c) | 图片解码 2.30 与 PNG 写入 1.16 | [读取](stb_image.h.txt) · [写入](stb_image_write.h.txt) 采用 MIT 选项 |
@@ -22,7 +21,7 @@
 | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 运行时字形图集、《风铃谷》部分静态文字 | [SIL OFL 1.1](NotoSansSC.txt) |
 | [Ma Shan Zheng](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | 《汐光游记》标题，制作源里保留重命名的 TidekeeperDisplay 子集 | [SIL OFL 1.1](MaShanZheng.txt) |
 
-第三方目录仅保留构建或运行所需的文件。ReactPhysics3D 的本地改动均标有 Ifscape。DefaultLogger.h 显式包含 chrono，TriangleVertexArray.cpp 在未识别的顶点类型分支提供确定的返回值，AABB.h 对平行于边界的射线显式检查闭区间，避免格点和地块边缘漏检。SolveHingeJointSystem.cpp 使电机约束的相对角速度方向与施加冲量的方向一致，避免电机反向加速。HingeJoint.cpp 与 SolveHingeJointSystem.cpp 在刚体局部坐标记录铰链初始相对旋转，避免两体一起转向时误触发限位。GLAD 可用 `python -m glad --api gl:core=3.3 --extensions="" --out-path third_party/glad --reproducible c` 重新生成。
+第三方目录仅保留构建或运行所需的文件。GLAD 可用 `python -m glad --api gl:core=3.3 --extensions="" --out-path third_party/glad --reproducible c` 重新生成。
 
 Recast Navigation 取自 v1.6.0 的修订 `6dc1667f580357e8a2154c28b7867bea7e8ad3a7`。随附 Recast 栅格化与分层、Detour、DetourTileCacheBuilder 和 DetourObstacleAvoidance 所需源码。DetourTileCacheBuilder.cpp 内标有 Ifscape 的改动为固定长度的相邻区域表添加了容量检查。
 
