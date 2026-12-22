@@ -3,6 +3,7 @@
 #include "skin_constraint.hpp"
 #include "primitive.hpp"
 #include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterMask.h>
@@ -11,11 +12,17 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <numbers>
+#include <system_error>
+#include <thread>
+#include <tuple>
 
 namespace ifscape::articulation {
 namespace {
@@ -86,8 +93,45 @@ void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body&
     world.AddConstraint(constraint);
 }
 
+// Reuse one pool across large rigs. The last rig releases the threads
+// before the Jolt runtime shuts down. The caller also executes jobs.
+struct Workers {
+    std::mutex gate;
+    JPH::JobSystemThreadPool jobs;
+};
+
+std::shared_ptr<Workers> workersFor([[maybe_unused]] const Settings& config) {
+#ifdef __EMSCRIPTEN__
+    return {};
+#else
+    constexpr auto threshold = JPH::LargeIslandSplitter::cLargeIslandTreshold;
+    if (config.joints.size() < threshold ||
+        std::count_if(config.bodies.begin(), config.bodies.end(), [](const Body& b) { return b.mode != 0; }) < threshold)
+        return {};
+    const auto cpus = std::thread::hardware_concurrency();
+    if (cpus < 2)
+        return {};
+    static std::mutex mutex;
+    static std::weak_ptr<Workers> cache;
+    std::scoped_lock guard(mutex);
+    if (auto pool = cache.lock())
+        return pool;
+    auto pool = std::make_shared<Workers>();
+    try {
+        // Initialize an already-owned pool so that partial thread creation
+        // also joins any workers started before a system resource error.
+        pool->jobs.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, int(std::min(4u, cpus - 1)));
+    } catch (const std::system_error&) {
+        return {};
+    }
+    cache = pool;
+    return pool;
+#endif
+}
+
 class Simulation final : public Solver, private JPH::ContactListener {
     Settings config;
+    std::shared_ptr<Workers> workers = workersFor(config);
     std::mutex mutex;
     JPH::BroadPhaseLayerInterfaceMask layers{1};
     JPH::ObjectVsBroadPhaseLayerFilterMask vs{layers};
@@ -108,7 +152,8 @@ class Simulation final : public Solver, private JPH::ContactListener {
     std::string initial;
     uint64_t serial{}, loaded{};
     float lastStep = 0;
-    size_t contacts = 0, obstacles = 0, constraints = 0;
+    size_t constraints = 0;
+    std::atomic<size_t> contacts{0}, obstacles{0}, reactionCount{0};
 
     // User data: 0 = simulated, 1 = scenery, 2+i = animated body i.
     // Collect after the velocity solve. Walking approximated penetration
@@ -118,19 +163,64 @@ class Simulation final : public Solver, private JPH::ContactListener {
         bool enabled{};
     };
     std::vector<Wrench> feedback;
+    // Jolt serializes a body pair, not all contacts of a kinematic.
+    // Each discrete primitive pair can report once per collision step.
+    struct Reaction {
+        uint64_t key;
+        uint32_t index, other;
+        Vec3 linear, angular;
+    };
+    std::vector<Reaction> reactions;
     void OnContactSolved(const JPH::Body& a, const JPH::Body& b, const JPH::SolvedContactManifold& m) override {
         const bool first = a.GetUserData() >= 2;
-        auto& hit = feedback[(first ? a : b).GetUserData() - 2];
-        hit.linear += fromJolt(first ? -m.mLinearImpulse : m.mLinearImpulse);
-        hit.angular += fromJolt(first ? m.mAngularImpulse1 : m.mAngularImpulse2);
+        const auto index = uint32_t((first ? a : b).GetUserData() - 2);
+        const auto linear = fromJolt(first ? -m.mLinearImpulse : m.mLinearImpulse);
+        const auto angular = fromJolt(first ? m.mAngularImpulse1 : m.mAngularImpulse2);
+        if (!workers) {
+            feedback[index].linear += linear;
+            feedback[index].angular += angular;
+            return;
+        }
+        const auto slot = reactionCount.fetch_add(1, std::memory_order_relaxed);
+        if (slot < reactions.size()) {
+            const auto key = JPH::SubShapeIDPair(a.GetID(), m.mSubShapeID1, b.GetID(), m.mSubShapeID2).GetHash();
+            reactions[slot] = {key, index, (first ? b : a).GetID().GetIndex(), linear, angular};
+        }
+    }
+
+    JPH::EPhysicsUpdateError update(float h) {
+        if (!workers)
+            return world.Update(h, 1, &temp, &jobs);
+        // One job and barrier budget. If another world is using the pool,
+        // solve locally instead of queuing behind it or exhausting the pool.
+        std::unique_lock lock(workers->gate, std::try_to_lock);
+        JPH::JobSystem* scheduler = &jobs;
+        if (lock.owns_lock())
+            scheduler = &workers->jobs;
+        reactionCount.store(0, std::memory_order_relaxed);
+        const auto result = world.Update(h, 1, &temp, scheduler);
+        const auto count = reactionCount.load(std::memory_order_relaxed);
+        if (count > reactions.size())
+            throw std::runtime_error("rigidRig exceeded Jolt reaction capacity");
+        // Update has joined the workers. Use Jolt's contact sort key and
+        // break ties by body ID so additions never depend on callback order.
+        std::sort(reactions.begin(), reactions.begin() + count, [](const Reaction& a, const Reaction& b) {
+            return std::tie(a.key, a.index, a.other) < std::tie(b.key, b.index, b.other);
+        });
+        for (size_t i = 0; i < count; ++i) {
+            const auto& r = reactions[i];
+            feedback[r.index].linear += r.linear;
+            feedback[r.index].angular += r.angular;
+        }
+        return result;
     }
 
     void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
                         JPH::ContactSettings& settings) override {
-        ++contacts;
+        contacts.fetch_add(1, std::memory_order_relaxed);
         const auto tag = std::max(a.GetUserData(), b.GetUserData());
         if (tag == 1)
-            ++obstacles;
+            obstacles.fetch_add(1, std::memory_order_relaxed);
         else if (tag >= 2 && !feedback.empty())
             settings.mReportContactSolved = feedback[tag - 2].enabled;
     }
@@ -252,7 +342,10 @@ class Simulation final : public Solver, private JPH::ContactListener {
   public:
     explicit Simulation(Settings settings) : config(std::move(settings)) {
         const auto capacity = unsigned(config.bodies.size() + proxies.size());
-        world.Init(capacity, 0, std::max(1024u, capacity * 16), std::max(512u, capacity * 8), layers, vs, filter);
+        const auto maxContacts = std::max(512u, capacity * 8);
+        world.Init(capacity, 0, std::max(1024u, capacity * 16), maxContacts, layers, vs, filter);
+        if (workers)
+            reactions.resize(maxContacts);
         auto physics = world.GetPhysicsSettings();
         physics.mNumVelocitySteps = config.iterations;
         physics.mNumPositionSteps = 2;
@@ -359,14 +452,14 @@ class Simulation final : public Solver, private JPH::ContactListener {
                 }
                 bodies[i]->MoveKinematic(toJolt(target.center), toJolt(target.rotation), h);
             }
-            contacts = obstacles = 0;
-            const auto result = world.Update(h, 1, &temp, &jobs);
+            contacts.store(0, std::memory_order_relaxed);
+            obstacles.store(0, std::memory_order_relaxed);
+            const auto result = update(h);
             if (surface)
                 contactRows->finish(report);
             if (result != JPH::EPhysicsUpdateError::None)
                 throw std::runtime_error("rigidRig exceeded Jolt collision capacity");
-            // A single-threaded Jolt world has completed all callbacks by
-            // this point. Use the pre-step COM for the torque reference.
+            // Use the pre-step COM for the torque reference.
             for (size_t i = 0; i < feedback.size(); ++i) {
                 const auto& hit = feedback[i];
                 if (!hit.enabled)
@@ -382,8 +475,8 @@ class Simulation final : public Solver, private JPH::ContactListener {
                 }
             }
         }
-        report.contacts = count ? contacts : 0;
-        report.obstacles = count ? obstacles : 0;
+        report.contacts = count ? contacts.load(std::memory_order_relaxed) : 0;
+        report.obstacles = count ? obstacles.load(std::memory_order_relaxed) : 0;
         report.rigidBodies = bodies.size();
         report.constraints = constraints;
         report.rigidSubsteps = count;

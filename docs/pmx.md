@@ -132,6 +132,8 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 
 仅支持 PMX 刚体和类型 0 六自由度弹簧关节。旋转使用 YXZ，骨骼须为刚性变换。动作与物理分工可参考 [babylon-mmd 对 PMX 的说明](https://noname0310.github.io/babylon-mmd/docs/reference/understanding-mmd-behaviour/introduction-to-pmx-and-pmd/#physics)。对照应使用相同动作、根轨迹、采样时间和蒙皮，分别测量静态偏置、动态跨度和逐帧突变。
 
+Windows 上，动态体与关节规模都达到 Jolt 大岛拆分阈值时，运行中的角色共享至多 4 个 Jolt 工作线程，调用线程也参与计算。线程池忙时，该角色在当前线程上独立求解。并行接触回调只记录各接触对的净冲量，子步结束后按稳定顺序归并，避免回调顺序影响关节。最后一个大角色释放时回收线程池。
+
 ### 用关节追随动作
 
 `drives` 在已解算 IK 的姿态上叠加受力偏转。无需编辑原曲线或生成避让关键帧。仅设置带运动学碰撞体或有压力接触的关节，每条从根到驱动关节的路径须由动画控制，不能同时有物理或追加写入。允许 1 到 16 个关节。例如
