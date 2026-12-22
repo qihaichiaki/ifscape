@@ -144,6 +144,9 @@ def run(work, reports, jobs):
     results = {
         "ceiling": inspect(project, reports, jobs, "ceiling", 5, True),
         "steps": inspect(project, reports, jobs, "steps", 55, False),
+        # The ceiling and first tread can both lead to a crawling recovery.
+        # A hit on the upper landing also exercises a seated rise.
+        "landing": inspect(project, reports, jobs, "landing", 80, False),
     }
     require({r["clip"] for r in results.values()} == {"GroundSit_Exit", "Crawl_Exit"}, results)
     # Swap a complete actor by changing just the scene's prefab source.

@@ -146,6 +146,10 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     if not feetAt and not air and math.abs(s.curvature or 0)>.005 then
         arc = {curvature=s.curvature, heading=s.heading}
     end
+    -- A foot hanging over the next stair may use the full recovery drop.
+    -- Return to the normal standing limit with the same blend as the pose.
+    local maxDrop = .115
+    if feetAt then maxDrop = .20 + (maxDrop-.20)*frame.idle end
     local fit = c.footing3D("actor", feet, {
         arc=arc,
         drop=s.drop, locks=s.locks, support=platform, velocity=not feetAt and s.actor.velocity or nil,
@@ -154,7 +158,7 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         -- While airborne, clear high treads without anchoring or pulling
         -- the sole down. The authored Jump_Loop toe hangs below its root.
         floorOffset=late and -0.14 or (air and -0.05 or 0), below=air and 0 or 0.42,
-        maxDrop=air and 0 or (feetAt and 0.20 or .115), maxShift=.21, airborne=air,
+        maxDrop=air and 0 or maxDrop, maxShift=.21, airborne=air,
         nearPlant=not feetAt and c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
@@ -187,9 +191,9 @@ function pose.clearance(c, s, weight)
     end
 end
 
-function pose.rise(c, s, feetAt, weight)
+function pose.rise(c, s, feetAt, weight, idle)
     s.lastBase, s.lastNormal, s.lag, s.residual = nil, nil, nil, nil
-    grounding(c,s,{state="rest"},nil,0,false,feetAt,weight)
+    grounding(c,s,{state="rest",idle=idle},nil,0,false,feetAt,weight)
 end
 
 local function sound(c, s, frame)

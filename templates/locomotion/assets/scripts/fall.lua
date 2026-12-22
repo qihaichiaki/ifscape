@@ -181,10 +181,9 @@ function fall.step(c, s, dt)
         local a,b = body.low,body.feet
         body.base = {a[1]+(b[1]-a[1])*upright,a[2]+(b[2]-a[2])*upright,a[3]+(b[3]-a[3])*upright}
         tilt(c,s,1-upright)
-        if s.phase>.84 then
-            c.animate("actor",rig.idle,{weight=smooth((s.phase-.84)/.16),time=0,speed=0})
-        end
-        if s.phase>.48 then pose.rise(c,s,body.base,smooth((s.phase-.48)/.24)) end
+        local idle = smooth((s.phase-.84)/.16)
+        if idle>0 then c.animate("actor",rig.idle,{weight=idle,time=0,speed=0}) end
+        if s.phase>.48 then pose.rise(c,s,body.base,smooth((s.phase-.48)/.24),idle) end
         if body.play>=body.fit.duration then
             s.actor = {feet=body.base,grounded=true}
             s.fall, s.blendSpeed, s.motion = nil,0,"rest"
