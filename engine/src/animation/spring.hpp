@@ -3,6 +3,8 @@
 #include "rig.hpp"
 #include <ifscape/spring3d.hpp>
 
+namespace ifscape::articulation { class SkinShape; }
+
 namespace ifscape::animation {
 struct SoftFabric;
 struct SoftPose;
@@ -80,6 +82,15 @@ struct SpringProfile {
         Vec3 offset{};
         float weight{}; // signed, negative on the inner skin
     };
+    struct Support {
+        struct Point { size_t first{}, count{}; };
+        std::shared_ptr<const articulation::SkinShape> shape;
+        std::vector<Point> vertices, samples;
+        std::optional<size_t> inside;
+        Vec3 insideOffset{0};
+        float radius{}, thickness{}, compliance{}, friction{};
+        bool reverse{};
+    };
     struct SkinContact {
         size_t first{}, count{};
         float fraction{}, compliance{};
@@ -117,6 +128,7 @@ struct SpringProfile {
             float length{}, spread{};
         };
         std::vector<Influence> influences;
+        std::vector<Support> supports;
         std::vector<SkinContact> contacts;
         std::vector<Warp> warp;
         uint64_t mask{};

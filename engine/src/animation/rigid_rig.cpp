@@ -259,7 +259,7 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
         }
     }
     report.rmsSpeed = std::sqrt(report.rmsSpeed / float(std::max<size_t>(1, report.joints)));
-    if (!next.profile->samples.contacts.empty())
+    if (!next.profile->samples.contacts.empty() || !next.profile->samples.supports.empty())
         fitRigidSkin(source, next, *out, previous, tick.seconds);
     next.rigid = std::move(out);
 }

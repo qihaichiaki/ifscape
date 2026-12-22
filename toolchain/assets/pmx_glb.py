@@ -225,6 +225,20 @@ class PmxScene(BinaryScene):
             result.append({"node": f"#{joint}", "weight": float(w), "offset": delta.tolist()})
         return result
 
+    def skin_surface(self, triangles):
+        """Build an indexed contact patch on the actual skinned mesh.
+
+        Pass PMX source triangles. Reflect their winding as in the GLB
+        primitive, keeping the original indices across materials and seams.
+        """
+        faces = np.asarray(triangles)
+        if (faces.ndim != 2 or faces.shape[1] != 3 or not faces.size or faces.dtype.kind not in "iu"
+                or faces.min() < 0 or faces.max() >= len(self.positions)
+                or np.any(faces == faces[:, [1, 2, 0]])):
+            raise ValueError("Expected indexed PMX triangles for a contact surface")
+        ids, order = np.unique(faces[:, [0, 2, 1]].ravel(), return_inverse=True)
+        return dict(vertices=[self.skin_point(i) for i in ids], triangles=order.reshape(faces.shape).tolist())
+
     def skin_triangle(self, vertices, barycentric):
         """Bind an interior virtual contact to the rendered triangle.
 

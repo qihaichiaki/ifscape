@@ -2,6 +2,7 @@
 #include "spring_fabric.hpp"
 #include "spring_read.hpp"
 #include "rigid_rig.hpp"
+#include "physics/skin_shape.hpp"
 #include <ifscape/animation3d.hpp>
 #include <algorithm>
 #include <cmath>
@@ -179,6 +180,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
     auto& samples = profile.samples;
     auto& influences = samples.influences;
     auto& skinContacts = samples.contacts;
+    size_t meshVertices = 0, meshFaces = 0;
     if (!entries.is_array() || entries.size() > limit)
         throw std::invalid_argument("spring3D too many skinContacts for this profile");
     for (const auto& item : entries) {
@@ -203,7 +205,75 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
             for (size_t i = influences.size() - table.size(); i < influences.size(); ++i)
                 influences[i].weight /= sum;
         };
-        if (item.contains("samples")) {
+        if (item.contains("support")) {
+            fields(item, {"support", "samples", "radius", "compliance"});
+            const auto& data = item.at("support");
+            fields(data, {"vertices", "triangles", "thickness", "friction", "inside", "insideOffset", "reverse"});
+            const auto& vertices = data.at("vertices");
+            const auto& faces = data.at("triangles");
+            const auto& probes = item.at("samples");
+            meshVertices += vertices.size() + probes.size();
+            meshFaces += faces.size();
+            if (!profile.rigid || !vertices.is_array() || !probes.is_array() || probes.empty() ||
+                !faces.is_array() || meshVertices > 32768 || meshFaces > 65536)
+                throw std::invalid_argument("rigidRig expected a weighted support mesh and samples");
+            auto& patch = samples.supports.emplace_back();
+            patch.radius = number(item, "radius", 0, 0, 100);
+            patch.thickness = number(data, "thickness", .02f, 1.e-5f, 100);
+            patch.friction = number(data, "friction", 0, 0, 2);
+            patch.compliance = compliance;
+            if (data.contains("inside"))
+                patch.inside = node(data.at("inside"));
+            if (data.contains("insideOffset")) {
+                if (!patch.inside)
+                    throw std::invalid_argument("skin support insideOffset requires inside");
+                patch.insideOffset = point(data.at("insideOffset"));
+            }
+            patch.reverse = data.value("reverse", false);
+            if (patch.reverse && !patch.inside)
+                throw std::invalid_argument("reversing a skin support requires inside");
+            std::vector<bool> inner(nearest.size());
+            std::vector<Vec3> rest;
+            for (const auto& v : vertices) {
+                const auto start = influences.size();
+                driven = false;
+                vertex(v, 1);
+                if (driven && !patch.inside)
+                    throw std::invalid_argument("moving skin support requires an inside direction");
+                patch.vertices.push_back({start, v.size()});
+                Vec3 p(0);
+                for (auto j = start; j < influences.size(); ++j) {
+                    const auto& w = influences[j];
+                    if (w.link)
+                        inner[*w.link] = true;
+                    p += Vec3(rig.bindPose.matrices[w.node] * Vec4(w.offset, 1)) * w.weight;
+                }
+                rest.push_back(p);
+            }
+            std::vector<articulation::SkinShape::Face> indices3;
+            for (const auto& f : faces) {
+                if (!f.is_array() || f.size() != 3)
+                    throw std::invalid_argument("expected a triangle in a skin support");
+                auto& ids = indices3.emplace_back();
+                for (size_t k = 0; k < 3; ++k) {
+                    if (!f[k].is_number_integer() || f[k].get<uint64_t>() >= vertices.size())
+                        throw std::invalid_argument("skin support index out of range");
+                    ids[k] = f[k].get<unsigned>();
+                }
+            }
+            patch.shape = std::make_shared<articulation::SkinShape>(rest, indices3);
+            for (const auto& v : probes) {
+                const auto start = influences.size();
+                driven = false;
+                vertex(v, 1);
+                if (!driven)
+                    throw std::invalid_argument("skin support sample needs a fitted cloth carrier");
+                for (auto j = start; j < influences.size(); ++j)
+                    if (const auto carrier = influences[j].link; carrier && inner[*carrier])
+                        throw std::invalid_argument("skin contact must separate disjoint carriers");
+                patch.samples.push_back({start, v.size()});
+            }
+        } else if (item.contains("samples")) {
             fields(item, {"samples", "collide", "radius", "compliance", "patch"});
             if (profile.rigid && item.contains("patch"))
                 throw std::invalid_argument("rigidRig always batches skin contacts");
@@ -312,7 +382,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
                     throw std::invalid_argument("rigidRig sweep and friction need a guided pressure contact");
             }
             readSamples(*this, rig, source.at("skinContacts"), indices, rigid->carrier);
-            if (samples.contacts.empty())
+            if (samples.contacts.empty() && samples.supports.empty())
                 throw std::invalid_argument("rigidRig expected weighted contact samples");
         } else if (source.contains("colliders") || source.contains("surfaceFit")) {
             throw std::invalid_argument("rigidRig surfaceFit or colliders require skinContacts");

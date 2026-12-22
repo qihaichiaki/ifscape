@@ -1,5 +1,6 @@
 #include "articulation.hpp"
 #include "pose_stream.hpp"
+#include "skin_constraint.hpp"
 #include "primitive.hpp"
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -216,6 +217,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
             api.SetPositionAndRotationWhenChanged(id, toJolt((obstacle.center - origin) / metres), q, activate);
         }
     }
+    JPH::Ref<SkinConstraint> contactRows;
     std::vector<MotionSample> motion;
     void press(Surface& surface, float t, float fraction, float h, SpringReport3D& report) {
         motion.clear();
@@ -225,50 +227,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
                               fromJolt(body->GetLinearVelocity()),
                               fromJolt(body->GetAngularVelocity())});
         surface.sample(motion, t, fraction, h, report);
-        auto* boundary = surface.boundary;
-        const float w = 2 * std::numbers::pi_v<float> * surface.frequency;
-        for (const auto& p : surface.pressures) {
-            auto* body = bodies.at(p.body);
-            const auto delta = toJolt(p.separation);
-            const float depth = delta.Length();
-            if (depth <= 1.e-7f)
-                continue;
-            const auto n = delta / depth;
-            const auto point = toJolt(p.point);
-            const auto lever = point - body->GetCenterOfMassPosition();
-            const auto inertia = body->GetInverseInertia();
-            const auto mass = [&](V axis) {
-                const auto spin = lever.Cross(axis);
-                const float other = boundary ? boundary->inverseMass(p.body, fromJolt(axis)) : 0;
-                return 1 / (body->GetMotionProperties()->GetInverseMass() + spin.Dot(inertia.Multiply3x3(spin)) + other);
-            };
-            auto velocity = toJolt(p.velocity) - body->GetPointVelocityCOM(lever);
-            if (boundary)
-                velocity += toJolt(boundary->velocityChange(p.body));
-            const float closing = velocity.Dot(n);
-            // Backward Euler for a critically damped unilateral spring.
-            // Do not attract a receding surface or bounce out of the
-            // contact patch in one step. Tangential impulse is Coulomb
-            // limited by this contact's actual normal impulse.
-            const float wh = w * h;
-            const float speed = wh * (w * depth + (2 + wh) * closing) / ((1 + wh) * (1 + wh));
-            const float normal = std::min(speed, closing + depth / h) * mass(n) * p.share;
-            if (normal <= 0)
-                continue;
-            auto impulse = n * normal;
-            const auto tangent = velocity - n * closing;
-            const auto length = tangent.Length();
-            if (length > 1.e-6f && p.friction > 0) {
-                const auto axis = tangent / length;
-                impulse += axis * std::min(mass(axis) * length, normal * p.friction);
-            }
-            body->AddImpulse(impulse, point);
-            ++report.surfaceImpulses;
-            if (boundary)
-                boundary->apply(p.body, -fromJolt(impulse), report);
-        }
-        if (boundary)
-            boundary->finish(report);
+        contactRows->prepare(surface, bodies, h);
     }
 
     void setDamping(float h) {
@@ -282,6 +241,10 @@ class Simulation final : public Solver, private JPH::ContactListener {
             // difference alone would completely cancel gravity and wind.
             retention[i] = std::pow(std::max(0.f, 1.f - config.bodies[i].drag), h);
             properties->SetAngularDamping(damping(config.bodies[i].spin, h));
+            // Jolt defaults to a quarter pi per step at 60 Hz. Keep the
+            // same angular budget per actual solver step for fast chains.
+            if (config.bodies[i].mode)
+                properties->SetMaxAngularVelocity(.25f * JPH::JPH_PI / h);
         }
         lastStep = h;
     }
@@ -319,6 +282,8 @@ class Simulation final : public Solver, private JPH::ContactListener {
             def.mUserData = 1;
             p.body = add(def);
         }
+        contactRows = new SkinConstraint;
+        world.AddConstraint(contactRows);
         world.OptimizeBroadPhase();
         initial = save(0);
     }
@@ -379,14 +344,15 @@ class Simulation final : public Solver, private JPH::ContactListener {
             }
             if (surface)
                 press(*surface, float(n) / float(count), 1.f / float(count), h, report);
-            // An impulse may have changed a tracked joint. Move every
-            // attached kinematic to the corrected endpoint in this step.
+            const auto animated = [&](size_t i) {
+                const auto& f = now.targets[i];
+                const auto& old = before ? before->targets[i] : f;
+                return Frame{glm::mix(old.center, f.center, t), glm::slerp(old.rotation, f.rotation, t)};
+            };
             for (size_t i = 0; i < bodies.size(); ++i) {
                 if (config.bodies[i].mode)
                     continue;
-                const auto& f = now.targets[i];
-                const auto& old = before ? before->targets[i] : f;
-                Frame target{glm::mix(old.center, f.center, t), glm::slerp(old.rotation, f.rotation, t)};
+                auto target = animated(i);
                 if (boundary) {
                     target = boundary->transfer(i, target);
                     feedback[i].linear = feedback[i].angular = Vec3(0);
@@ -395,13 +361,22 @@ class Simulation final : public Solver, private JPH::ContactListener {
             }
             contacts = obstacles = 0;
             const auto result = world.Update(h, 1, &temp, &jobs);
+            if (surface)
+                contactRows->finish(report);
             if (result != JPH::EPhysicsUpdateError::None)
                 throw std::runtime_error("rigidRig exceeded Jolt collision capacity");
             // A single-threaded Jolt world has completed all callbacks by
             // this point. Use the pre-step COM for the torque reference.
             for (size_t i = 0; i < feedback.size(); ++i) {
                 const auto& hit = feedback[i];
-                if (hit.enabled && (hit.linear != Vec3(0) || hit.angular != Vec3(0))) {
+                if (!hit.enabled)
+                    continue;
+                // Native kinematics advanced to the unloaded prediction.
+                // The next step starts at the actual solved endpoint.
+                const auto solved = boundary->transfer(i, animated(i));
+                api.SetPositionAndRotationWhenChanged(bodies[i]->GetID(), toJolt(solved.center),
+                                                     toJolt(solved.rotation), activate);
+                if (hit.linear != Vec3(0) || hit.angular != Vec3(0)) {
                     boundary->solved(i, motion[i].pose.center, hit.linear, hit.angular);
                     ++report.rigidReactions;
                 }

@@ -214,7 +214,7 @@ Vec3 SkinDrives::velocityChange(size_t body) const {
     }
     return velocity;
 }
-void SkinDrives::apply(size_t body, Vec3 impulse, SpringReport3D& report) {
+bool SkinDrives::apply(size_t body, Vec3 impulse) {
     bool loaded = false;
     for (size_t k = 0; k < joints.size(); ++k) {
         auto& j = joints[k];
@@ -223,7 +223,7 @@ void SkinDrives::apply(size_t body, Vec3 impulse, SpringReport3D& report) {
         j.delta += torque * j.response;
         loaded |= glm::dot(torque, torque) > 0;
     }
-    report.trackedImpulses += loaded;
+    return loaded;
 }
 bool SkinDrives::tracks(size_t body) const {
     const auto& b = rig.bindings[body];

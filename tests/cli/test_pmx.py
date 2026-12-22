@@ -224,6 +224,12 @@ class PmxTests(unittest.TestCase):
         face, w = closest_surface(points, [[0, 0, 2]], queries[:1])
         np.testing.assert_allclose(w @ np.asarray(points)[face[0]], [[0, .5, 0]])
         scene = PmxScene(pmx.load(self.source), scale=.1)
+        patch = scene.skin_surface([[2, 0, 1], [1, 0, 2]])
+        self.assertEqual(patch["vertices"], [scene.skin_point(i) for i in range(3)])
+        self.assertEqual(patch["triangles"], [[2, 1, 0], [1, 2, 0]])
+        for bad in ([], [[1, 2]], [[0, 0, 1]], [[2, 0, -1]], [[0, 1, 3]], [[0., 1., 2.]]):
+            with self.assertRaises(ValueError):
+                scene.skin_surface(bad)
         # Distinct rotations make averaging bone weights alone insufficient.
         def pose(terms):
             def transform(name, a):

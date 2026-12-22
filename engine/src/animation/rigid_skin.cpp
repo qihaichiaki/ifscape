@@ -1,5 +1,6 @@
 #include "rigid_rig.hpp"
 #include "spring_contact.hpp"
+#include "physics/skin_shape.hpp"
 
 namespace ifscape::animation {
 namespace {
@@ -66,23 +67,79 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
             guided |= uint64_t(1) << i;
     std::vector<Sample> points(samples.contacts.size());
     std::vector<std::pair<size_t, float>> arena(samples.influences.size());
+    const auto prepare = [&](Sample& v, size_t first, size_t count, float compliance, bool normal, bool anchorA) {
+        v.terms = arena.data() + first;
+        for (size_t k = first; k < first + count; ++k) {
+            const auto& w = samples.influences[k];
+            const Vec4 x = source.matrices[w.node] * Vec4(w.offset, 1);
+            v.posed += Vec3(pose.correction[w.node] * x) * w.weight;
+            if (w.link && !(anchorA && w.weight < 0))
+                v.add(*w.link, w.weight);
+            if (normal)
+                v.normal += Vec3(x) * w.weight;
+        }
+        v.denom = compliance;
+        for (size_t m = 0; m < v.count; ++m)
+            v.denom += v.terms[m].second * v.terms[m].second;
+    };
+    // Linearise the signed distance on the unshifted simulation.
+    // Reuse its contact plane during this tick so that an outer load
+    // cannot push a sample through a thin support, changing sides.
+    struct Sheet {
+        const SpringProfile::Support* patch{};
+        std::vector<Sample> vertices, probes;
+        std::vector<Vec3> mesh, points;
+        std::vector<articulation::SkinShape::Bounds> bounds;
+        std::vector<articulation::SkinShape::Hit> hits;
+    };
+    std::vector<Sheet> sheets;
+    std::vector<Sample> supported;
+    for (const auto& c : samples.supports) {
+        if (c.inside) {
+            auto& sheet = sheets.emplace_back();
+            sheet.patch = &c;
+            sheet.mesh.resize(c.vertices.size());
+            sheet.points.resize(c.samples.size());
+            for (const auto& [first, count] : c.vertices)
+                prepare(sheet.vertices.emplace_back(), first, count, 0, false, false);
+            for (const auto& [first, count] : c.samples)
+                prepare(sheet.probes.emplace_back(), first, count, c.compliance, false, false);
+            continue;
+        }
+        std::vector<Vec3> mesh;
+        std::vector<articulation::SkinShape::Bounds> bounds;
+        mesh.reserve(c.vertices.size());
+        for (const auto& [first, count] : c.vertices) {
+            Sample v;
+            prepare(v, first, count, 0, false, false);
+            mesh.push_back(v.posed);
+        }
+        c.shape->refit(mesh, bounds);
+        std::vector<Vec3> probes;
+        const auto start = supported.size();
+        for (const auto& [first, count] : c.samples) {
+            auto& v = supported.emplace_back();
+            prepare(v, first, count, c.compliance, false, false);
+            probes.push_back(v.posed);
+        }
+        std::vector<articulation::SkinShape::Hit> hits;
+        c.shape->contacts(mesh, bounds, probes, hits, c.radius + fit.maxShift, c.thickness);
+        size_t end = start;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            if (hits[i].depth <= 0)
+                continue;
+            auto& v = supported[end++];
+            v = supported[start + i];
+            v.normal = hits[i].normal;
+            v.gap = hits[i].depth - fit.maxShift;
+        }
+        supported.resize(end);
+    }
     size_t split = 0, edges = points.size();
     for (size_t i = 0; i < points.size(); ++i) {
         const auto& c = samples.contacts[i];
         auto& v = points[i];
-        v.terms = arena.data() + c.first;
-        for (size_t k = c.first; k < c.first + c.count; ++k) {
-            const auto& w = samples.influences[k];
-            const Vec4 x = source.matrices[w.node] * Vec4(w.offset, 1);
-            v.posed += Vec3(pose.correction[w.node] * x) * w.weight;
-            if (w.link && !(c.anchorA && w.weight < 0))
-                v.add(*w.link, w.weight);
-            if (!c.mask)
-                v.normal += Vec3(x) * w.weight;
-        }
-        v.denom = c.compliance;
-        for (size_t m = 0; m < v.count; ++m)
-            v.denom += v.terms[m].second * v.terms[m].second;
+        prepare(v, c.first, c.count, c.compliance, !c.mask, c.anchorA);
         if (c.mask)
             ++split;
         else if (c.maxStretch > 0) {
@@ -100,6 +157,80 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         }
     }
     std::vector<Pressure> loads(shifts.size());
+    const auto accumulate = [&](const Sample& v, Vec3 push) {
+        const float depth = glm::length(push);
+        if (depth < 1.e-6f || v.denom < 1.e-6f)
+            return false;
+        // Project from one common pose. Duplicating a seam sample
+        // cannot double the excursion of the bone under it.
+        for (size_t m = 0; m < v.count; ++m) {
+            const auto [j, w] = v.terms[m];
+            const float weight = depth * std::abs(w);
+            loads[j].sum += push * (w * weight / v.denom);
+            loads[j].weight += weight;
+        }
+        return true;
+    };
+    const auto apply = [&] {
+        for (auto i : fit.order)
+            if (loads[i].weight > 1.e-8f)
+                shifts[i] += loads[i].sum / loads[i].weight;
+    };
+    const auto support = [&] {
+        size_t active = 0;
+        std::fill(loads.begin(), loads.end(), Pressure{});
+        for (const auto& v : supported) {
+            float depth = v.gap;
+            for (size_t m = 0; m < v.count; ++m)
+                depth -= glm::dot(shifts[v.terms[m].first], v.normal) * v.terms[m].second;
+            if (depth > 0)
+                active += accumulate(v, v.normal * depth);
+        }
+        apply();
+        return active;
+    };
+    const auto shifted = [&](const Sample& v) {
+        auto p = v.posed;
+        for (size_t m = 0; m < v.count; ++m)
+            p += shifts[v.terms[m].first] * v.terms[m].second;
+        return p;
+    };
+    const auto separate = [&] {
+        size_t active = 0;
+        for (auto& surface : sheets) {
+            std::fill(loads.begin(), loads.end(), Pressure{});
+            const auto& c = *surface.patch;
+            std::transform(surface.vertices.begin(), surface.vertices.end(), surface.mesh.begin(), shifted);
+            std::transform(surface.probes.begin(), surface.probes.end(), surface.points.begin(), shifted);
+            c.shape->refit(surface.mesh, surface.bounds);
+            c.shape->contacts(surface.mesh, surface.bounds, surface.points, surface.hits, c.radius, c.thickness,
+                              point(*c.inside, c.insideOffset), c.reverse);
+            for (size_t i = 0; i < surface.probes.size(); ++i) {
+                const auto& v = surface.probes[i];
+                const auto& hit = surface.hits[i];
+                if (hit.depth <= 0)
+                    continue;
+                // Exactly the contact Jacobian of the interpolated triangle.
+                // Four vertices, each with up to 12 compacted influences.
+                std::pair<size_t, float> terms[48];
+                Sample gap;
+                gap.terms = terms;
+                const auto add = [&](const Sample& p, float value) {
+                    for (size_t j = 0; j < p.count; ++j)
+                        gap.add(p.terms[j].first, p.terms[j].second * value);
+                };
+                add(v, 1);
+                for (int k = 0; k < 3; ++k)
+                    add(surface.vertices[hit.face[k]], -hit.barycentric[k]);
+                gap.denom = c.compliance;
+                for (size_t k = 0; k < gap.count; ++k)
+                    gap.denom += gap.terms[k].second * gap.terms[k].second;
+                active += accumulate(gap, hit.normal * hit.depth);
+            }
+            apply();
+        }
+        return active;
+    };
     // External pressure first, then separate the resulting folds. Jacobi
     // within a pass prevents the order of seam vertices affecting the fit.
     const auto project = [&](size_t start, size_t end, uint64_t mask = 0) {
@@ -138,24 +269,9 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
                     continue;
                 push = v.normal * (v.gap - separation);
             }
-            float depth = glm::length(push);
-            if (depth < 1.e-6f)
-                continue;
-            ++active;
-            if (v.denom < 1.e-6f)
-                continue;
-            // Project from one common pose. Duplicating a seam sample
-            // cannot double the excursion of the bone under it.
-            for (size_t m = 0; m < v.count; ++m) {
-                const auto [j, w] = v.terms[m];
-                const float weight = depth * std::abs(w);
-                loads[j].sum += push * (w * weight / v.denom);
-                loads[j].weight += weight;
-            }
+            active += accumulate(v, push);
         }
-        for (auto i : fit.order)
-            if (loads[i].weight > 1.e-8f)
-                shifts[i] += loads[i].sum / loads[i].weight;
+        apply();
         return active;
     };
     for (unsigned pass = 0; pass < fit.passes; ++pass) {
@@ -164,7 +280,10 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         // Enforce ordering and extra strain bounds on the resulting folds.
         if (samples.mask & ~guided)
             active += project(0, split, ~guided);
+        if (!supported.empty())
+            active += support();
         active += project(split, edges);
+        active += separate();
         active += project(edges, points.size());
         if (!pass)
             next.report.skinContacts = active;

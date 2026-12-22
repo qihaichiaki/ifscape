@@ -1,4 +1,5 @@
 #include "rigid_drive.hpp"
+#include "physics/skin_shape.hpp"
 
 namespace ifscape::animation {
 namespace {
@@ -33,6 +34,19 @@ class SkinPressure final : public articulation::Surface {
         Vec3 point{0}, separation{0}, velocity{0};
         float weight{}, friction{}, share{};
     };
+    using Range = SpringProfile::Support::Point;
+    struct Patch {
+        const articulation::SkinShape* shape{};
+        std::vector<Range> vertices, samples;
+        std::vector<Vec3> positions, moves, probes, deltas;
+        std::vector<articulation::SkinShape::Hit> hits;
+        std::vector<articulation::SkinShape::Bounds> bounds;
+        float radius{}, thickness{}, friction{};
+        std::optional<Vec3> inside;
+        bool reverse{};
+        Vec3 motion{0};
+    };
+    std::vector<Patch> patches;
     std::vector<Weight> weights;
     std::vector<Particle> particles;
     std::vector<Load> loads;
@@ -77,12 +91,8 @@ class SkinPressure final : public articulation::Surface {
         // Cache contact levers in body space. Interpolate changing weights'
         // offsets (e.g. keyed descendants) and animated boundary samples.
         const auto& samples = profile.samples;
-        for (const auto& c : samples.contacts) {
-            if (!c.mask)
-                break;
-            if (!(c.mask & mask))
-                continue;
-            particles.push_back({weights.size(), c.count, c.mask & mask, c.radius * scale});
+        const auto cache = [&](const auto& c) {
+            const Range range{weights.size(), c.count};
             for (size_t j = c.first; j < c.first + c.count; ++j) {
                 const auto& w = samples.influences[j];
                 const int d = rig.driver[w.link.value_or(w.node)];
@@ -96,6 +106,104 @@ class SkinPressure final : public articulation::Surface {
                 weights.push_back({attached ? d : -1, w.weight, w.link.has_value(), from, offset - from});
                 pose.surfaceOffsets.push_back(offset);
             }
+            return range;
+        };
+        for (const auto& c : samples.contacts) {
+            if (!c.mask)
+                break;
+            if (!(c.mask & mask))
+                continue;
+            particles.push_back({weights.size(), c.count, c.mask & mask, c.radius * scale});
+            cache(c);
+        }
+        if (frequency > 0)
+            for (const auto& c : samples.supports) {
+                auto& p = patches.emplace_back();
+                p.shape = c.shape.get();
+                p.radius = c.radius * scale;
+                p.thickness = c.thickness * scale;
+                p.friction = c.friction;
+                if (c.inside) {
+                    const auto current = point(*c.inside, c.insideOffset);
+                    p.inside = prior ? prior->rigid->inside.at(pose.inside.size()) : current;
+                    p.motion = current - *p.inside;
+                    p.reverse = c.reverse;
+                    pose.inside.push_back(current);
+                }
+                for (const auto& vertex : c.vertices)
+                    p.vertices.push_back(cache(vertex));
+                for (const auto& probe : c.samples)
+                    p.samples.push_back(cache(probe));
+                p.positions.resize(p.vertices.size());
+                p.moves.resize(p.vertices.size());
+                p.probes.resize(p.samples.size());
+                p.deltas.resize(p.samples.size());
+            }
+    }
+
+    // One representative contact per primary carrier and patch. This
+    // keeps a change in sampling density from multiplying the load.
+    void pairContacts(Patch& patch, const auto& evaluate, float h, float t) {
+        for (size_t i = 0; i < patch.vertices.size(); ++i)
+            std::tie(patch.positions[i], patch.moves[i]) = evaluate(patch.vertices[i]);
+        patch.shape->refit(patch.positions, patch.bounds);
+        struct Contact {
+            articulation::SkinShape::Hit hit;
+            Range range;
+            Vec3 position, move;
+        };
+        std::vector<Contact> contacts(loads.size());
+        for (size_t i = 0; i < patch.samples.size(); ++i)
+            std::tie(patch.probes[i], patch.deltas[i]) = evaluate(patch.samples[i]);
+        auto inside = patch.inside;
+        if (inside)
+            *inside += t * patch.motion;
+        patch.shape->contacts(patch.positions, patch.bounds, patch.probes, patch.hits, patch.radius, patch.thickness,
+                              inside, patch.reverse);
+        for (size_t i = 0; i < patch.samples.size(); ++i) {
+            const auto hit = patch.hits[i];
+            const auto sample = patch.samples[i];
+            if (hit.depth <= 0)
+                continue;
+            int body = -1;
+            float strongest = 0;
+            for (auto j = sample.first; j < sample.first + sample.count; ++j) {
+                const auto& w = weights[j];
+                if (w.free && w.value > strongest) {
+                    body = w.body;
+                    strongest = w.value;
+                }
+            }
+            if (body >= 0 && hit.depth > contacts[body].hit.depth)
+                contacts[body] = {hit, sample, patch.probes[i], patch.deltas[i]};
+        }
+        for (const auto& c : contacts) {
+            const auto& hit = c.hit;
+            if (hit.depth <= 0)
+                continue;
+            const size_t first = shares.size();
+            const auto add = [&](Range span, float value) {
+                for (size_t j = span.first; j < span.first + span.count; ++j) {
+                    const auto& w = weights[j];
+                    if (w.body < 0 || (value > 0 && !w.free) || value * w.value == 0)
+                        continue;
+                    size_t k = first;
+                    while (k < shares.size() && shares[k].body != size_t(w.body))
+                        ++k;
+                    if (k == shares.size())
+                        shares.push_back({size_t(w.body), 0});
+                    shares[k].weight += value * w.value;
+                }
+            };
+            add(c.range, 1);
+            auto move = -c.move;
+            for (int k = 0; k < 3; ++k) {
+                const auto i = hit.face[k];
+                move += patch.moves[i] * hit.barycentric[k];
+                add(patch.vertices[i], -hit.barycentric[k]);
+            }
+            const auto at = c.position + hit.normal * (.5f * (hit.depth - patch.radius));
+            pairs.push_back({first, shares.size() - first, at, hit.normal, move / h, hit.depth, patch.friction});
         }
     }
 
@@ -105,12 +213,7 @@ class SkinPressure final : public articulation::Surface {
         springs::sampleContacts(volumes, starts, ends, t, fraction);
         if (drives)
             drives->sample(volumes, t, fraction, h);
-        if (particles.empty())
-            return;
-        springs::ContactGrid grid;
-        grid.build(volumes, mask, 1);
-        std::fill(loads.begin(), loads.end(), Load{});
-        for (const auto& p : particles) {
+        const auto evaluate = [&](Range p) {
             Vec3 point(0), dp(0);
             for (size_t j = p.first; j < p.first + p.count; ++j) {
                 const auto& w = weights[j];
@@ -126,6 +229,19 @@ class SkinPressure final : public articulation::Surface {
                     dp += ((b.velocity + glm::cross(b.spin, r)) * h + b.pose.rotation * move) * w.value;
                 }
             }
+            return std::pair{point, dp};
+        };
+        pairs.clear();
+        shares.clear();
+        for (auto& patch : patches)
+            pairContacts(patch, evaluate, h, t);
+        if (particles.empty())
+            return;
+        springs::ContactGrid grid;
+        grid.build(volumes, mask, 1);
+        std::fill(loads.begin(), loads.end(), Load{});
+        for (const auto& p : particles) {
+            const auto [point, dp] = evaluate({p.first, p.count});
             const Vec3 end = point + dp;
             auto active = grid.query(glm::min(point, end) - p.radius, glm::max(point, end) + p.radius, p.mask);
             if (!active)

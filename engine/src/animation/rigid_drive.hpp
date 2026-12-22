@@ -32,7 +32,7 @@ class SkinDrives final : public articulation::Boundary {
     void normalize(size_t body, float total);
     float inverseMass(size_t body, Vec3 axis) const override;
     Vec3 velocityChange(size_t body) const override;
-    void apply(size_t body, Vec3 impulse, SpringReport3D& report) override;
+    bool apply(size_t body, Vec3 impulse) override;
     bool tracks(size_t body) const override;
     void solved(size_t body, Vec3 center, Vec3 impulse, Vec3 angular) override;
     void finish(SpringReport3D& report) override;

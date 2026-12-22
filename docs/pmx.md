@@ -123,7 +123,7 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 
 `ifscape.rigidRig/1` 使用 Jolt 的独立角色空间。轴向与 GLB 一致，`unit` 是一个模型单位对应的米数。模拟使用原长度单位和每秒平方 98 单位的向下重力，保留小物体的惯量、弹簧力矩与约束尺度。运动学锚点在子步之间插值。平移随角色移动，世界轴不旋转，角色加速和转向保留惯性。每次更新把速度、接触及约束历史随姿态保存，可以从同一个检查点分叉或让多名角色共享配方。
 
-- 三种形状使用半径、盒半长和胶囊直段全长。碰撞需双向许可。响应沿用摩擦与恢复系数乘积，胶囊按包围盒估算惯量。将每秒阻尼 `d` 换为单步保留率 `(1-min(d,1))^h`，角速度使用等效的 Jolt 阻尼系数。线速度在本步外力之前衰减，避免完全阻尼抵消重力。可对照 [Bullet 的阻尼时序](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.cpp) 与[外力冲量](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolver.cpp)。参见 [Bullet 刚体](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btRigidBody.cpp)。
+- 三种形状使用半径、盒半长和胶囊直段全长。碰撞需双向许可。响应沿用摩擦与恢复系数乘积，胶囊按包围盒估算惯量。将每秒阻尼 `d` 换为单步保留率 `(1-min(d,1))^h`，角速度使用等效的 Jolt 阻尼系数。动态体角速度上限随步长设成每步 π/4，避免高频解算沿用 60 Hz 的速度上限。这是对 [Bullet 单步旋转保护](https://github.com/bulletphysics/bullet3/blob/master/src/LinearMath/btTransformUtil.h)的近似，两个后端的积分方法有差别。线速度在本步外力之前衰减，避免完全阻尼抵消重力。可对照 [Bullet 的阻尼时序](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.cpp) 与[外力冲量](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolver.cpp)。参见 [Bullet 刚体](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btRigidBody.cpp)。
 - PMX 的自由轴在 Jolt 中显式留空。非零锁定平移进入锚点。活动轴的弹簧用位置马达。Jolt 的[六自由度约束](https://jrouwe.github.io/JoltPhysics/class_six_d_o_f_constraint_settings.html)用扭转和四棱锥摆角表示角限位，与 [Bullet 的 XYZ 角和弹簧马达](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btGeneric6DofSpringConstraint.cpp)在大角度和复合约束下会产生差异。
 - 模式 0 跟随动画，1 写回位置与旋转，2 保持相对父级的动画平移。多刚体同骨时保留所有质量和关节，按文件顺序取最后一个动态写入者。支持由动态骨直接驱动的位移和旋转追加。动作端负责其余追加、IK 与轴约束。避免在同一写入骨上再次叠加预制次级曲线。
 - 每 1/60 秒的 `substeps` 是物理子步数，`warmup` 是复位时的预热子步数。Jolt 在约束岛内使用最大的速度迭代数 `iterations`。`rigid_profile` 对同一骨骼上多个动态体相连的岛至少使用 `coupled_iterations` 次迭代，默认 18。其运动学支点的 `priority` 为 1，在普通关节之后解算，减小冗余约束下的锚点误差。
@@ -163,14 +163,30 @@ profile.update(
 )
 ```
 
-- `groups` 是允许承受补充压力的原碰撞组编号。只向选中组内的模式 1 驱动骨及其无独立驱动的末端传递。每个样点需有能受力的影响骨，可附带固定点、身体等其他权重。未指定分组时允许全部组。每个虚拟点最多 12 个影响项，配方上限为驱动骨数的 10 倍。
-- `pressureHz` 非零时，在每个 Jolt 子步开始前采样带 `inside` 的外侧碰撞体。刚体当前位姿、线速度和角速度给出蒙皮点运动，碰撞体两端和局部偏移随动画插值。按刚体汇总接触压力，以法向有效质量施加仅在受压时生效的临界阻尼冲量，`friction` 限制切向冲量。较高频率提高响应速度。`continuous` 估算相对线性轨迹的最近接，能检测端点都在半径之外的部分跨越。大角度旋转和未采样的薄褶仍会漏碰。
-- `inside` 和可选的 `insideOffset` 指向衣片应处的一侧。`wrap` 影响接触方向，实际半径仍是两个半径之和。没有 `inside` 的内部支撑仅作用于最终蒙皮。这里的半径、局部偏移与 `maxShift` 都按模型米填写。
+- `groups` 给出允许附加布面位移的原碰撞组编号。仅选中组内的模式 1 驱动骨及其无独立驱动的末端会产生这部分位移。每个样点需有能受力的影响骨，可附带固定点、身体等其他权重。未指定分组时允许全部组。每个虚拟点最多 12 个影响项，普通样点与成对接触的数量上限为驱动骨数的 10 倍。
+- `pressureHz` 非零时，在每个 Jolt 子步开始前采样带 `inside` 的外侧碰撞体。刚体当前位姿、线速度和角速度给出蒙皮点运动，碰撞体两端和局部偏移随动画插值。按刚体汇总压力，在 Jolt 速度求解中与原关节、接触一起迭代。法向用 `SpringPart` 计算隐式弹簧的有效质量与偏置，累计冲量只能推开表面。两条切向的合冲量限制在 `friction` 乘法向冲量的范围内。较高频率提高响应速度。`continuous` 估算相对线性轨迹的最近接，能检测端点都在半径之外的部分跨越。大角度旋转和未采样的薄褶仍会漏碰。
+- `inside` 和可选的 `insideOffset` 指向衣片应处的一侧。`wrap` 影响接触方向，实际半径仍是两个半径之和。没有 `inside` 的内部胶囊仅作用于最终蒙皮。这里的半径、局部偏移与 `maxShift` 都按模型米填写。
 - 物理子步结束后，再用 `passes` 轮迭代处理表面余量。先处理外部压力和内部支撑，再处理层间距和额外伸长。`smoothing` 沿原关节的邻边分摊位移，`compliance` 越大单次位移越小。`response`、`release` 分别给出表面响应与卸载的半衰期，单位秒。`maxShift` 只限制这部分平移，不改刚体运动或关节限位。位移不回写刚体速度，避免把表面修正当成下一步的弹射力。
 - 成对接触 `{a, b, fraction}` 仅限制朝向外层的法向间距，`fraction` 取当前动画间隔的比例。`anchorA=true` 可以固定内侧受力端。用 `maxStretch` 代替 `fraction` 可限制单条边因接触修正产生的额外拉长，取当前模拟长度和动画长度乘倍数的较大值为上限。
-- `surfaceImpulses` 是本次所有子步施加的冲量数，`surfaceSweeps` 是子步两端在外、途中进入的样点命中数。后者可包含同一刚体上的多个点。`skinContacts` 统计表面首轮的活动约束，`maxShift` 报告最终附加位移的最大值。比较离散与扫掠时固定动作、模拟时钟、碰撞半径和迭代数，再用渲染网格复核实际交线与回弹。
+- `surfaceImpulses` 统计所有子步受压的胶囊接触行，`supportImpulses` 统计受压的三角面接触行。`surfaceSweeps` 是子步两端在外、途中进入的样点命中数。后者可包含同一刚体上的多个点。`skinContacts` 统计表面首轮的活动约束，`maxShift` 报告最终附加位移的最大值。比较离散与扫掠时固定动作、模拟时钟、碰撞半径和迭代数，再用渲染网格复核实际交线与回弹。
 
 这一扩展借鉴了 [PhysX 虚拟粒子](https://nvidiagameworks.github.io/PhysX/3.4/PhysXGuide/Manual/Cloth.html)和 [Bridson 等人的衣料接触与摩擦处理](https://www.cs.ubc.ca/~rbridson/docs/cloth2002.pdf)。它依赖制作时选出的局部样点和层序，不保证全网格无交叉。
+
+### 让两块蒙皮相互传力
+
+在同一配方的 `skinContacts` 增加 `support`。对照中用实际蒙皮验证碰撞带，减少运动学代理与最终表面之间的偏差。以下例子使用上面的 `profile`、`panel` 和 `scene`，`leg_slots` 是身体表面材质编号。
+
+```python
+legs = scene.skin_surface(scene.triangles(*leg_slots))
+legs.update(thickness=.04, friction=.12)
+profile["skinContacts"].append(dict(support=legs, samples=scene.skin_samples(panel, .015),
+                                    radius=.003, compliance=.02))
+```
+
+- `vertices` 为带权重点，`triangles` 为从零开始的三角形索引。所有支撑面合计不超过 65536 面，顶点和对应样点合计不超过 32768。角色共享绑定态 Jolt 包围盒树的拓扑，按子步更新各自的包围盒。Windows 在样点较多时并行查询，按固定顺序汇总。
+- 普通支撑面取最近三角形。保持法线朝外，`thickness` 是背面搜索深度，`radius` 是接触距离，两者单位均为米。每个样点主承载体在同一接触带内只取最深的一处，避免密集采样放大载荷。速度求解通过实际重心坐标和蒙皮权重同时作用于双方的模式 1 刚体。动画骨只提供速度。即使身体软组织不属于 `surfaceFit.groups` 也可接收物理冲量。
+- 嵌套衣层可给内层 `support` 加 `inside="Hip"` 和可选 `insideOffset`。沿从该点指向外层样点的方向查询内层最外表面。对反向的接触带交换两层，再设 `reverse=true`，适合检测敞开的边缘。每轮布面修正重新查找接触三角形，两侧受力骨不可共用。适用于有明确内外顺序的局部层叠。长拖尾自由翻转处不宜据此强制分层。
+- 三角面接触按物理子步采样，未实现连续边边碰撞。胶囊的 `continuous` 不改变三角面采样时钟。
 
 ### 从物理绑定提取制作数据
 
@@ -183,6 +199,7 @@ profile.update(
 | `panel = model.panel(roots, ends)` | 按列给出相同数量的首尾骨编号。逆向追踪父级，尾骨只作末端参照。`longitudinal` 为各驱动骨到父骨的关节，`transverse` 为逐排横向关节。缺失、重复、列长不一或部分闭合都会报错。用 `panel.spring_chains()` 和 `panel.closed` 写入衣片。 |
 | `scene.smooth_skin(vertices, bones, sigma)` | 导出前按绑定空间距离平滑一组骨的权重。给贴合的多层衣料、皮肤与滚边一起选点，离散的 UV 缝也能传递运动。其余骨权重不变，每顶点仍最多四影响。 |
 | `scene.skin_point(vertex)` | 取一个顶点的归一化权重与各骨局部偏移，可直接用作 `skinContacts` 中的单点。 |
+| `scene.skin_surface(triangles)` | 按原 PMX 绕序传入三角形。输出匹配 GLB 手性、可用于 `support` 的压缩索引和蒙皮权重。 |
 | `scene.skin_triangle(vertices, barycentric)` | 用三顶点和重心坐标建立三角面内的蒙皮样点。同一骨骼上的贡献会合并。 |
 | `skin_contacts.closest_surface(positions, triangles, points)` | 为每个查询点找到最近的三角形及重心坐标。先排除邻近的反面与无关衣层。 |
 | `skin_contacts.strain_edges(positions, edges, joints, weights, spacing=…, min_gradient=…)` | 按单位长度的权重变化筛选应检查的短边。 |

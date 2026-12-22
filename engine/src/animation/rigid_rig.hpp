@@ -49,7 +49,7 @@ struct RigidPose {
     std::vector<Tracking> tracking;
     articulation::History history;
     std::vector<Mat4> correction;
-    std::vector<Vec3> shifts, surfaceOffsets;
+    std::vector<Vec3> shifts, surfaceOffsets, inside;
     float scale{};
 };
 std::unique_ptr<articulation::Surface> rigidPressure(const Pose& source, SpringPose& next, RigidPose& pose,

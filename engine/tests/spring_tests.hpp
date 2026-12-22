@@ -64,7 +64,87 @@ void rigidRigProxyTests() {
     check(advance(shared, other, Vec3(0), nullptr) == 0, "rigidRig unused scenery has no active contacts");
 }
 
+void rigidSkinSupportTests() {
+    using namespace animation;
+    auto rig = ribbonRig();
+    Mesh mesh;
+    mesh.model = "assets/ribbon.glb";
+    rig.bindPose = rig.evaluate(mesh);
+    // A light panel 4 mm in front of a four-times heavier, independently
+    // animated pad. Only the surface constraint transfers momentum.
+    auto data = Json::parse(R"({
+      "schema":"ifscape.rigidRig/1","unit":0.1,"gravity":[0,0,0],"substeps":1,
+      "bodies":[
+        {"node":"l-mid","mode":1,"group":6,"mask":0,"shape":0,"size":[0.2,0,0],
+         "center":[-0.4,-1.8,0],"yxz":[0,0,0],"mass":1},
+        {"node":"r-mid","mode":1,"group":15,"mask":0,"shape":0,"size":[0.2,0,0],
+         "center":[0.4,-1.8,0],"yxz":[0,0,0],"mass":4}],
+      "joints":[],
+      "surfaceFit":{"groups":[6],"pressureHz":10,"passes":1},
+      "skinContacts":[{"support":{"thickness":0.02,"friction":0.2,"triangles":[[0,1,2]],
+         "vertices":[[{"node":"r-mid","offset":[-0.076,-0.06,-0.05]}],
+                     [{"node":"r-mid","offset":[-0.076,-0.06,0.05]}],
+                     [{"node":"r-mid","offset":[-0.076,0.06,0]}]]},
+         "radius":0.014,"compliance":0,"samples":[[{"node":"l-mid","offset":[0,0,0]}]]}]
+    })");
+    const auto compile = [&] { return std::make_shared<const SpringProfile>(rig, mesh.model, data); };
+    const auto run = [&] {
+        auto actor = mesh;
+        auto profile = compile();
+        auto advance = [&] { return advanceSprings(rig, actor, Mat4(1), profile, {}); };
+        const auto initial = advance();
+        check(!initial.supportImpulses && std::abs(initial.maxShift - .01f) < 1.e-6f &&
+              rig.evaluate(actor).matrices[4][3].x == .04f, "skin support fits only the cloth without preloading");
+        auto earlier = actor;
+        const auto step = advance();
+        const auto state = actor.springs->rigid->history.solved;
+        const float a = state[0].center.x + .4f, b = state[1].center.x - .4f;
+        check(step.supportImpulses == 1 && !step.surfaceImpulses && a < 0 && b > 0 &&
+              std::abs(a+4*b) < 1.e-6f, "skin contact conserves momentum across dynamic groups");
+        actor = earlier;
+        advance();
+        check(actor.springs->rigid->history.solved[0].center == state[0].center,
+              "support constraint has no stale actor multipliers");
+        return a;
+    };
+    const auto first = run();
+    auto& contact = data["skinContacts"][0];
+    auto sample = contact["samples"][0];
+    contact["samples"].push_back(sample);
+    check(run() == first, "duplicate seam points do not multiply paired impulses");
+    contact["support"]["triangles"][0][2] = 3;
+    rejects(compile, "skin support rejects invalid indices");
+    contact["support"]["triangles"][0][2] = 2;
+    data["surfaceFit"]["groups"].push_back(15);
+    auto& surface = contact["support"];
+    rejects(compile, "moving sheets need an oriented order");
+    surface["reverse"] = true;
+    rejects(compile, "no reverse queries on an unoriented support");
+    surface["inside"] = "body";
+    const auto layer = [&](float pole, bool reverse) {
+        surface["insideOffset"] = {pole, -.18, 0};
+        surface["reverse"] = reverse;
+        auto actor = mesh;
+        auto profile = compile();
+        const auto fitted = advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto& shifts = actor.springs->rigid->shifts;
+        constexpr float expected = -.005f;
+        check(std::abs(fitted.maxShift - .005f) < 1.e-6f && std::abs(shifts[1].x - expected) < 1.e-6f &&
+                  std::abs(shifts[4].x + expected) < 1.e-6f,
+              "layer probes refit and share residual displacement on both sheets");
+        const auto report = advanceSprings(rig, actor, Mat4(1), profile, {});
+        check(report.supportImpulses == 1 &&
+                  std::abs(actor.springs->rigid->history.solved[0].center.x + .4f - first) < 1.e-6f,
+              "ordered ray returns the same momentum on either side of the common plane");
+    };
+    layer(.2f, false);
+    layer(-.2f, true);
+    surface["vertices"][0] = sample;
+    rejects(compile, "a fitted carrier cannot back its own surface");
+}
+
 void rigidRigTests() {
+    rigidSkinSupportTests();
     rigidRigProxyTests();
     using namespace animation;
     auto rig = ribbonRig();

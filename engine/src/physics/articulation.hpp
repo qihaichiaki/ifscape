@@ -44,13 +44,25 @@ struct Pressure {
     Vec3 point{}, separation{}, velocity{};
     float friction{}, share{1};
 };
+// A paired skin contact has a single moving point on each surface.
+// Coefficients of the two skins have opposite signs. A kinematic share
+// contributes to closing speed but has zero inverse mass.
+struct SkinPair {
+    size_t first{}, count{};
+    Vec3 point{}, normal{}, closing{};
+    float depth{}, friction{};
+};
+struct SkinShare {
+    size_t body{};
+    float weight{};
+};
 // A prescribed skin boundary can optionally have finite rotational inertia.
 // The contact point Jacobian is shared by both sides of each impulse.
 struct Boundary {
     virtual ~Boundary() = default;
     virtual float inverseMass(size_t body, Vec3 axis) const = 0;
     virtual Vec3 velocityChange(size_t body) const = 0;
-    virtual void apply(size_t body, Vec3 impulse, SpringReport3D& report) = 0;
+    virtual bool apply(size_t body, Vec3 impulse) = 0;
     virtual bool tracks(size_t body) const = 0;
     virtual void solved(size_t body, Vec3 center, Vec3 impulse, Vec3 angular) = 0;
     virtual void finish(SpringReport3D& report) = 0;
@@ -61,6 +73,8 @@ struct Surface {
     virtual ~Surface() = default;
     float frequency{};
     std::vector<Pressure> pressures;
+    std::vector<SkinPair> pairs;
+    std::vector<SkinShare> shares;
     virtual void sample(std::span<const MotionSample> state, float t, float fraction, float h,
                         SpringReport3D& report) = 0;
 };
