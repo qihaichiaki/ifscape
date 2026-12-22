@@ -1,0 +1,265 @@
+#include "rigid_drive.hpp"
+#include "spring_read.hpp"
+#include <numbers>
+
+namespace ifscape::animation {
+using articulation::Frame;
+namespace {
+glm::quat turn(Vec3 angle) {
+    const auto amount = glm::length(angle);
+    return amount > 1.e-9f ? glm::angleAxis(amount, angle / amount) : glm::quat(1, 0, 0, 0);
+}
+Vec3 move(const Frame& f, Vec3 p) {
+    return f.rotation * p + f.center;
+}
+} // namespace
+
+void RigidRig::readDrives(const Rig& rig, const SpringProfile& profile, const Json& data) {
+    using namespace spring_read;
+    if (!data.is_array() || data.empty() || data.size() > 16)
+        throw std::invalid_argument("rigidRig expected 1..16 tracked joints");
+    std::vector<const Json*> local(driver.size());
+    for (const auto& item : data) {
+        fields(item, {"node", "inertia", "frequency", "damping", "hinge", "swing"});
+        const auto i = rig.resolve(item.at("node").get_ref<const std::string&>(), profile.model);
+        if (local[i] || (item.contains("hinge") && item.contains("swing")))
+            throw std::invalid_argument("rigidRig duplicate drive or drive axis");
+        local[i] = &item;
+    }
+    std::vector<bool> blocked(driver.size());
+    for (const auto& a : rig.appends)
+        blocked[a.node] = true;
+    driveOf.assign(driver.size(), -1);
+    for (auto i : rig.hierarchy.order) {
+        const int p = rig.nodes[i].parent;
+        blocked[i] = blocked[i] || driver[i] != -1 || (p >= 0 && blocked[p]);
+        driveOf[i] = p < 0 ? -1 : driveOf[p];
+        if (!local[i])
+            continue;
+        if (blocked[i])
+            throw std::invalid_argument("rigidRig drives require an animated chain without physics or append writers");
+        const auto& item = *local[i];
+        const auto inertia = number(item, "inertia", 0, 1.e-6f, 1.e10f);
+        if (!inertia)
+            throw std::invalid_argument("rigidRig drive needs rotational inertia");
+        auto& d = drives.emplace_back();
+        d.node = i;
+        d.parent = driveOf[i];
+        d.inverseInertia = 1 / inertia;
+        d.omega = 2 * std::numbers::pi_v<float> * number(item, "frequency", 3, .01f, 120);
+        d.damping = number(item, "damping", 1, .01f, 10);
+        d.hinge = item.contains("hinge");
+        if (d.hinge || item.contains("swing")) {
+            const auto axis = point(item.at(d.hinge ? "hinge" : "swing"));
+            if (glm::dot(axis, axis) < 1.e-12f)
+                throw std::invalid_argument("rigidRig drive axis is zero");
+            d.axis = glm::normalize(axis);
+        }
+        driveOf[i] = int(drives.size()) - 1;
+    }
+    uint64_t active = 0;
+    for (const auto& c : profile.samples.contacts)
+        active |= c.mask;
+    std::vector<bool> used(drives.size());
+    for (size_t i = 0; i < profile.capsules.size(); ++i) {
+        const auto& capsule = profile.capsules[i];
+        // A segment ending exactly at a child pivot (forearm to wrist)
+        // belongs to the common chain, not to that child's hand.
+        int a = driveOf[capsule.first], b = driveOf[capsule.last];
+        while (a != b) {
+            auto& deeper = a > b ? a : b;
+            deeper = drives[deeper].parent;
+        }
+        driveForCapsule.push_back(a);
+        if (pressureHz && capsule.inside && (active & (uint64_t(1) << i)))
+            for (int k = a; k >= 0; k = drives[k].parent)
+                used[k] = true;
+    }
+    for (const auto& b : bindings)
+        if (!b.mode && b.node >= 0)
+            for (int k = driveOf[b.node]; k >= 0; k = drives[k].parent)
+                used[k] = true;
+    if (std::find(used.begin(), used.end(), false) != used.end())
+        throw std::invalid_argument("rigidRig drive needs a kinematic collider or pressure contact");
+}
+
+void rotateDrives(const RigidRig& rig, const RigidPose& state, Pose& pose, const Hierarchy& tree) {
+    for (size_t k = 0; k < rig.drives.size(); ++k) {
+        const auto angle = state.tracking[k].angle;
+        if (glm::dot(angle, angle) == 0)
+            continue;
+        const auto i = rig.drives[k].node;
+        const auto q = glm::normalize(glm::quat_cast(pose.matrices[i]));
+        const auto pivot = Vec3(pose.matrices[i][3]);
+        auto transform = glm::mat4_cast(glm::normalize(q * turn(angle) * glm::conjugate(q)));
+        transform[3] = Vec4(pivot - glm::mat3(transform) * pivot, 1);
+        for (auto child : tree.branch(i))
+            pose.matrices[child] = transform * pose.matrices[child];
+    }
+}
+void applyDrives(const Mesh& mesh, Pose& pose, const Hierarchy& tree) {
+    const auto& state = *mesh.springs;
+    if (state.rigid && !state.rigid->tracking.empty() && state.profile->model == mesh.model)
+        rotateDrives(*state.profile->rigid, *state.rigid, pose, tree);
+}
+
+SkinDrives::SkinDrives(const Pose& source, const SpringProfile& spec, RigidPose& out, const RigidPose* previous,
+                       glm::quat rotation)
+    : profile(spec), rig(*spec.rigid), state(out), prior(previous), joints(rig.drives.size()),
+      levers(joints.size() * rig.bindings.size()) {
+    state.tracking.resize(joints.size());
+    for (size_t k = 0; k < joints.size(); ++k) {
+        auto& value = state.tracking[k];
+        if (prior)
+            value = prior->tracking[k];
+        const auto& m = source.matrices[rig.drives[k].node];
+        value.target = {rotation * Vec3(m[3]) / rig.unit, rotation * glm::normalize(glm::quat_cast(m))};
+    }
+}
+
+// The transported rest frame includes all upstream turns, never the
+// current joint's own correction. Its error is stored in local coordinates.
+void SkinDrives::transform(float t, bool start, bool predict) {
+    for (size_t k = 0; k < joints.size(); ++k) {
+        auto& j = joints[k];
+        const auto& value = state.tracking[k];
+        const auto& to = value.target;
+        const auto& from = prior ? prior->tracking[k].target : to;
+        const int p = rig.drives[k].parent;
+        const Frame parent = p < 0 ? Frame{} : (start ? joints[p].start : joints[p].stop);
+        const Vec3 pivot = move(parent, glm::mix(from.center, to.center, t));
+        const auto basis = glm::normalize(parent.rotation * glm::slerp(from.rotation, to.rotation, t));
+        if (start) {
+            j.pivot = pivot;
+            j.basis = basis;
+        }
+        const auto theta = predict ? value.angle + step * j.freeVelocity : value.angle;
+        const auto q = glm::normalize(basis * turn(theta) * glm::conjugate(basis));
+        auto& out = start ? j.start : j.stop;
+        out = {pivot + q * (parent.center - pivot), glm::normalize(q * parent.rotation)};
+    }
+}
+void SkinDrives::sample(std::vector<springs::Capsule>& volumes, float t, float fraction, float h) {
+    std::fill(levers.begin(), levers.end(), Vec3(0));
+    step = h;
+    endTime = t + fraction;
+    // Backward Euler PD on the difference from the prescribed motion.
+    // Include motor impedance in the mass seen by a contacting panel.
+    for (size_t k = 0; k < joints.size(); ++k) {
+        auto& j = joints[k];
+        const auto& d = rig.drives[k];
+        const auto& s = state.tracking[k];
+        const float wh = d.omega * h;
+        const float gain = 1 / (1 + wh * (2 * d.damping + wh));
+        j.freeVelocity = (s.velocity - wh * d.omega * s.angle) * gain;
+        j.response = d.inverseInertia * gain;
+        j.delta = Vec3(0);
+    }
+    transform(t, true, false);
+    transform(endTime, false, true);
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        auto& c = volumes[i];
+        const auto& capsule = profile.capsules[i];
+        const int first = rig.driveOf[capsule.first], last = rig.driveOf[capsule.last];
+        if (capsule.inside) {
+            const int k = rig.driveOf[*capsule.inside];
+            if (k >= 0)
+                c.inside = move(joints[k].start, c.inside);
+        }
+        if (first < 0 && last < 0)
+            continue;
+        auto a = c.a, b = a + c.ab;
+        auto endA = a + c.da, endB = b + c.da + c.dab;
+        if (first >= 0) {
+            a = move(joints[first].start, a);
+            endA = move(joints[first].stop, endA);
+        }
+        if (last >= 0) {
+            b = move(joints[last].start, b);
+            endB = move(joints[last].stop, endB);
+        }
+        c.a = a;
+        c.ab = b - a;
+        c.da = endA - a;
+        c.dab = endB - b - c.da;
+        c.inv = 1 / std::max(glm::dot(c.ab, c.ab), 1.e-12f);
+        c.lo = glm::min(a, b) - c.reach(0);
+        c.hi = glm::max(a, b) + c.reach(0);
+    }
+}
+void SkinDrives::add(size_t body, size_t capsule, Vec3 point, float weight) {
+    for (int k = rig.driveForCapsule[capsule]; k >= 0; k = rig.drives[k].parent)
+        levers[body * joints.size() + k] += (point - joints[k].pivot) * weight;
+}
+void SkinDrives::normalize(size_t body, float total) {
+    for (size_t k = 0; k < joints.size(); ++k)
+        levers[body * joints.size() + k] /= total;
+}
+
+float SkinDrives::inverseMass(size_t body, Vec3 axis) const {
+    float value = 0;
+    for (size_t k = 0; k < joints.size(); ++k) {
+        const auto& j = joints[k];
+        const auto r = levers[body * joints.size() + k];
+        const auto torque = rig.drives[k].project(glm::conjugate(j.basis) * glm::cross(r, axis));
+        value += glm::dot(torque, torque) * j.response;
+    }
+    return value;
+}
+Vec3 SkinDrives::velocityChange(size_t body) const {
+    Vec3 velocity(0);
+    for (size_t k = 0; k < joints.size(); ++k) {
+        const auto& j = joints[k];
+        velocity += glm::cross(j.basis * j.delta, levers[body * joints.size() + k]);
+    }
+    return velocity;
+}
+void SkinDrives::apply(size_t body, Vec3 impulse, SpringReport3D& report) {
+    bool loaded = false;
+    for (size_t k = 0; k < joints.size(); ++k) {
+        auto& j = joints[k];
+        const auto r = levers[body * joints.size() + k];
+        const auto torque = rig.drives[k].project(glm::conjugate(j.basis) * glm::cross(r, impulse));
+        j.delta += torque * j.response;
+        loaded |= glm::dot(torque, torque) > 0;
+    }
+    report.trackedImpulses += loaded;
+}
+bool SkinDrives::tracks(size_t body) const {
+    const auto& b = rig.bindings[body];
+    return !b.mode && b.node >= 0 && rig.driveOf[b.node] >= 0;
+}
+// The Jolt velocity solve has already ended. Return its net wrench to
+// the articulated boundary as momentum for the *next* substep. Never
+// multiply an impulse by h, or run the actuator twice in one interval.
+void SkinDrives::solved(size_t body, Vec3 center, Vec3 impulse, Vec3 angular) {
+    for (int k = rig.driveOf[rig.bindings[body].node]; k >= 0; k = rig.drives[k].parent) {
+        const auto& j = joints[k];
+        const auto& d = rig.drives[k];
+        const auto moment = angular + glm::cross(center - j.pivot, impulse);
+        state.tracking[k].velocity += d.project(glm::conjugate(j.basis) * moment) * d.inverseInertia;
+    }
+}
+
+void SkinDrives::finish(SpringReport3D& report) {
+    for (size_t k = 0; k < joints.size(); ++k) {
+        const auto& j = joints[k];
+        auto& s = state.tracking[k];
+        s.velocity = j.freeVelocity + j.delta;
+        s.angle += step * s.velocity;
+        const auto v = s.velocity / rig.drives[k].omega;
+        if (glm::dot(s.angle, s.angle) + glm::dot(v, v) < 1.e-14f)
+            s.angle = s.velocity = Vec3(0);
+        report.maxDeflection = std::max(report.maxDeflection, glm::degrees(glm::length(s.angle)));
+    }
+    transform(endTime, false, false);
+}
+Frame SkinDrives::transfer(size_t body, Frame target) const {
+    const int node = rig.bindings[body].node;
+    const int k = node < 0 ? -1 : rig.driveOf[node];
+    if (k < 0)
+        return target;
+    const auto& f = joints[k].stop;
+    return {move(f, target.center), glm::normalize(f.rotation * target.rotation)};
+}
+} // namespace ifscape::animation

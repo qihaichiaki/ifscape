@@ -38,7 +38,7 @@ Mat4 correction(glm::quat rotation, Vec3 pivot, Vec3 moved) {
 RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
     using namespace spring_read;
     fields(data, {"schema", "unit", "teleport", "substeps", "iterations", "warmup", "gravity", "bodies", "joints",
-                  "grants", "colliders", "skinContacts", "surfaceFit"});
+                  "grants", "colliders", "skinContacts", "surfaceFit", "drives"});
     unit = number(data, "unit", 1, .0001f, 100);
     articulation::Settings settings;
     settings.gravity = point(data.at("gravity"));
@@ -168,12 +168,19 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
     solver = articulation::create(std::move(settings));
 }
 
-void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const SpringPose* prior, glm::quat rotation,
+void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const SpringPose* prior, glm::quat rotation,
                      float scale, const SpringTick3D& tick) {
     const auto& spec = *next.profile->rigid;
     const RigidPose* previous = prior ? prior->rigid.get() : nullptr;
     auto out = std::make_shared<RigidPose>();
     out->scale = scale;
+    std::vector<Mat4> base;
+    if (!spec.drives.empty() && !rig.appends.empty()) {
+        // Preserve the ungranted target. Helpers have to inherit the
+        // *result* of contact when fitting and publishing the final skin.
+        base = source.matrices;
+        rig.appendPose(source, rig.hierarchy);
+    }
     auto& state = out->history;
     state.targets.reserve(spec.bindings.size());
     auto& report = next.report;
@@ -191,9 +198,17 @@ void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const
             throw std::invalid_argument("rigidRig invalid body target");
         state.targets.push_back({center, q * b.offset.rotation});
     }
-    auto pressure = spec.pressureHz > 0 ? rigidPressure(source, next, *out, prior, rotation) : nullptr;
+    auto pressure = spec.pressureHz > 0 || !spec.drives.empty()
+                        ? rigidPressure(source, next, *out, prior, rotation)
+                        : nullptr;
     spec.solver->step(state, previous ? &previous->history : nullptr, next.origin, spec.unit * scale, tick, report,
                       pressure.get());
+    if (!base.empty())
+        source.matrices = std::move(base);
+    if (!spec.drives.empty()) {
+        rotateDrives(spec, *out, source, rig.hierarchy);
+        rig.appendPose(source, rig.hierarchy);
+    }
     const auto inverse = glm::conjugate(rotation);
     out->correction.resize(spec.driver.size(), Mat4(1));
     // Compute the physical delta of each driver before walking the hierarchy.

@@ -52,6 +52,10 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     springs::ContactGrid grid;
     if (samples.mask) {
         springs::prepareContacts(capsules, next, nullptr, 1, seconds, fit.passes);
+        // A margin can make up the difference between a sparse set of
+        // samples and the rendered envelope. It never creates momentum.
+        for (size_t i = 0; i < capsules.size(); ++i)
+            capsules[i].radius += spec.capsules[i].fitMargin;
         springs::sampleContacts(capsules, next, nullptr, 1, 1);
         grid.build(capsules, samples.mask);
     }

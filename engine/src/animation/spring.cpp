@@ -332,7 +332,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
 
     Pose source;
     PoseWorkspace work;
-    rig.evaluate(mesh, false, source, work, PoseOutput::SpringSource);
+    const bool tracking = profile->rigid && !profile->rigid->drives.empty();
+    rig.evaluate(mesh, false, source, work, tracking ? PoseOutput::SpringBase : PoseOutput::SpringSource);
     const auto point = [&](size_t node, Vec3 local = Vec3(0)) {
         const Vec3 p = axes * Vec3(source.matrices.at(node) * Vec4(local, 1));
         if (!(length2(p) < 1.e12f))

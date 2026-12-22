@@ -41,8 +41,10 @@ struct SpringReport3D {
     size_t sweepContacts{};   // swept particle contacts resolved across substeps
     size_t skinContacts{};    // weighted contacts on the last pass (first for rigidRig pressure)
     size_t softVertices{}, softSubsteps{}, softContacts{}; // last soft body manifold
-    float maxDeflection{};    // largest collision-induced hinge angle in degrees
+    float maxDeflection{};    // largest collision-induced joint angle in degrees
     size_t surfaceImpulses{}, surfaceSweeps{}; // applied loads and inter-sample crossings over all substeps
+    size_t trackedImpulses{}; // pressure impulses with a nonzero moment on a tracked joint
+    size_t rigidReactions{}; // kinematic body loads reported by Jolt over all substeps
     size_t rigidBodies{}, constraints{}, rigidSubsteps{}; // jointed skeleton, excludes scenery and self-links
 };
 

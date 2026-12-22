@@ -36,7 +36,7 @@ struct SpringProfile {
         Vec3 a{0}, b{0};
         std::optional<size_t> inside;
         Vec3 insideOffset{0};
-        float radius{}, contactHalfLife{}, friction{}, wrap{}, support{};
+        float radius{}, contactHalfLife{}, friction{}, wrap{}, support{}, fitMargin{};
         bool continuous{};
     };
     struct Group {
@@ -165,5 +165,6 @@ void advanceMounts(Pose& source, SpringPose& next, const SpringPose* prior, cons
 void applyMounts(const SpringPose& state, Pose& pose);
 SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                               const std::shared_ptr<const SpringProfile>& profile, const SpringTick3D& tick);
+void applyDrives(const Mesh& mesh, Pose& pose, const Hierarchy& tree);
 void applySprings(const Mesh& mesh, Pose& pose);
 } // namespace ifscape::animation

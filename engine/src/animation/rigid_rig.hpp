@@ -13,6 +13,20 @@ struct RigidRig {
         size_t node, source;
         float shift, turn;
     };
+    struct Drive {
+        size_t node{};
+        int parent{-1};
+        Vec3 axis{0};
+        bool hinge{};
+        float inverseInertia{}, omega{}, damping{};
+        Vec3 project(Vec3 torque) const {
+            const auto axial = axis * glm::dot(torque, axis);
+            return hinge ? axial : torque - axial;
+        }
+    };
+    std::vector<Drive> drives;
+    std::vector<int> driveOf, driveForCapsule;
+    void readDrives(const Rig& rig, const SpringProfile& profile, const Json& data);
     float unit{};
     std::vector<Binding> bindings;
     std::vector<int> driver;
@@ -28,6 +42,11 @@ struct RigidRig {
     RigidRig(const Rig& rig, const std::string& path, const Json& data);
 };
 struct RigidPose {
+    struct Tracking {
+        articulation::Frame target;
+        Vec3 angle{0}, velocity{0};
+    };
+    std::vector<Tracking> tracking;
     articulation::History history;
     std::vector<Mat4> correction;
     std::vector<Vec3> shifts, surfaceOffsets;
@@ -36,6 +55,7 @@ struct RigidPose {
 std::unique_ptr<articulation::Surface> rigidPressure(const Pose& source, SpringPose& next, RigidPose& pose,
                                                      const SpringPose* prior, glm::quat rotation);
 void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const RigidPose* previous, float seconds);
-void advanceRigidRig(const Rig& rig, const Pose& source, SpringPose& next, const SpringPose* prior, glm::quat rotation,
+void rotateDrives(const RigidRig& rig, const RigidPose& state, Pose& pose, const Hierarchy& tree);
+void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const SpringPose* prior, glm::quat rotation,
                      float scale, const SpringTick3D& tick);
 } // namespace ifscape::animation

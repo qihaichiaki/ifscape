@@ -269,7 +269,7 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             throw std::invalid_argument("spring3D expected up to 64 named colliders");
         for (const auto& [name, item] : it->items()) {
             fields(item, {"nodeA", "nodeB", "a", "b", "radius", "contactHalfLife", "inside", "insideOffset", "friction",
-                          "wrap", "support", "continuous"});
+                          "wrap", "support", "continuous", "fitMargin"});
             indices.emplace(name, capsules.size());
             auto& c = capsules.emplace_back();
             c.first = node(item.at("nodeA"));
@@ -284,6 +284,11 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
             c.wrap = number(item, "wrap", 0, 0, 10);
             c.support = number(item, "support", 0, 0, 1);
             c.continuous = item.value("continuous", false);
+            if (item.contains("fitMargin")) {
+                if (source.at("schema") != "ifscape.rigidRig/1")
+                    throw std::invalid_argument("fitMargin needs a rigidRig contact");
+                c.fitMargin = number(item, "fitMargin", 0, 0, 1);
+            }
             if (c.wrap > 0 && !c.inside)
                 throw std::invalid_argument("spring3D wrap requires an inside joint");
             if (item.contains("insideOffset")) {
@@ -298,7 +303,8 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
 
     if (source.at("schema") == "ifscape.rigidRig/1") {
         teleport = number(source, "teleport", 1.8f, .001f, 1.e6f);
-        rigid = std::make_shared<RigidRig>(rig, path, source);
+        auto skeleton = std::make_shared<RigidRig>(rig, path, source);
+        rigid = skeleton;
         if (source.contains("skinContacts")) {
             for (const auto& c : capsules) {
                 if (c.support > 0 || c.contactHalfLife > 0 ||
@@ -311,6 +317,8 @@ SpringProfile::SpringProfile(const Rig& rig, const std::string& path, const Json
         } else if (source.contains("colliders") || source.contains("surfaceFit")) {
             throw std::invalid_argument("rigidRig surfaceFit or colliders require skinContacts");
         }
+        if (source.contains("drives"))
+            skeleton->readDrives(rig, *this, source.at("drives"));
         return;
     }
     fields(source, {"schema", "substeps", "iterations", "teleport", "colliders", "groups", "separations",

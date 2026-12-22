@@ -162,6 +162,104 @@ void rigidRigTests() {
               swept.surfaceSweeps == 1 && swept.surfaceImpulses == 1 && swept.rmsSpeed > 0 &&
               !swept.maxShift && divided.surfaceImpulses == 1 && !divided.surfaceSweeps,
           "rigidRig sweep and substep sampling apply real contact impulses between logic ticks");
+    // Give only the moving body finite inertia about a tracked axis.
+    // The second kinematic witnesses the actual substep endpoint in Jolt.
+    auto tracked = swipe;
+    tracked["bodies"].push_back(Json::parse(R"({
+        "node":"body","mode":0,"group":0,"mask":0,"shape":0,"size":[0.1,0,0],
+        "center":[0,-3.6,0],"yxz":[0,0,0]})"));
+    auto& pad = tracked["colliders"]["sphere"];
+    pad["radius"] = .053;
+    pad["inside"] = "body";
+    pad["insideOffset"] = {-.14, -.36, 0};
+    auto& drives = tracked["drives"];
+    drives = Json::parse(R"([{"node":"body","inertia":26,"frequency":4,"hinge":[0,0,1]}])");
+    const auto push = [&](bool reacts) {
+        const auto config = compile(tracked);
+        Mesh actor;
+        actor.model = mesh.model;
+        const auto step = [&](float x) {
+            rig.nodes[6].translation.x = x;
+            return advanceSprings(rig, actor, identity, config, {});
+        };
+        step(.06f);
+        const auto clear = step(.06f);
+        check(!clear.trackedImpulses && !clear.maxDeflection &&
+                  rig.evaluate(actor).matrices[6] == glm::translate(Mat4(1), Vec3(.06f, 0, 0)),
+              "rigidRig no correction without pressure");
+        step(0);
+        auto earlier = actor;
+        const auto loaded = step(0);
+        const auto posed = rig.evaluate(actor).matrices;
+        const auto& history = actor.springs->rigid->history;
+        const auto tip = Vec3(posed[6] * Vec4(0, -.36f, 0, 1));
+        check(glm::distance(tip, history.solved[2].center * .1f) < 1.e-5f && history.targets[2].center.x == 0,
+              "rigidRig carries the changed pose to Jolt without moving the goal");
+        check(loaded.surfaceImpulses && (reacts ? loaded.trackedImpulses && loaded.maxDeflection > 0 && tip.x > 0
+                                                : !loaded.trackedImpulses && !loaded.maxDeflection && tip.x == 0),
+              "rigidRig actual pressure transfers an opposite moment, back-face correction cannot pull");
+        actor = earlier;
+        step(0);
+        check(rig.evaluate(actor).matrices == posed, "rigidRig restores actor-local joint history on retries");
+        const auto release = step(.20f);
+        if (reacts)
+            check(release.maxDeflection > 0 && !release.trackedImpulses, "rigidRig actuator coasts when contact ends");
+        for (int i = 0; i < 80; ++i)
+            step(.20f);
+        const auto rest = step(.20f);
+        check(!rest.maxDeflection && rig.evaluate(actor).matrices[6] == glm::translate(Mat4(1), Vec3(.2f, 0, 0)),
+              "rigidRig actuator returns to unmodified animation");
+        rig.nodes[6].translation.x = 0;
+        return loaded.rmsSpeed;
+    };
+    const auto compliant = push(true);
+    pad["fitMargin"] = .03;
+    check(push(true) == compliant, "rigidRig visual margin never generates pressure");
+    pad.erase("fitMargin");
+    drives[0]["inertia"] = 2600;
+    check(push(true) > compliant, "rigidRig finite angular inertia reduces pressure on the moving panel");
+    drives[0]["inertia"] = 26;
+    pad["insideOffset"] = {.14, -.36, 0};
+    push(false);
+    // No skin contacts at all: take the actual Jolt contact wrench,
+    // including its off-centre moment, on either side of the body pair.
+    const auto native = [&](bool reverse, bool collide) {
+        auto data = tracked;
+        data.erase("surfaceFit");
+        data.erase("skinContacts");
+        data.erase("colliders");
+        auto& padBody = data["bodies"][2];
+        padBody["center"] = {0, -1.8, 0};
+        padBody["size"] = {.18, 0, 0};
+        padBody["mask"] = collide ? 32768 : 1;
+        if (reverse)
+            std::swap(data["bodies"][1], data["bodies"][2]);
+        const auto config = compile(data);
+        Mesh actor;
+        actor.model = mesh.model;
+        advanceSprings(rig, actor, identity, config, {});
+        rig.nodes[6].translation.x = -.02f;
+        const auto hit = advanceSprings(rig, actor, identity, config, {});
+        const auto speed = actor.springs->rigid->tracking[0].velocity;
+        check(!hit.surfaceImpulses &&
+                  (collide ? hit.rigidReactions && speed.z > 0 : !hit.rigidReactions && speed == Vec3(0)),
+              "rigidRig Jolt solved impulse honours filtering and contact torque sign");
+        rig.nodes[6].translation.x = 0;
+        advanceSprings(rig, actor, identity, config, {});
+        const auto delta = actor.springs->rigid->tracking[0].angle;
+        check(collide ? delta.z > 0 : delta == Vec3(0), "rigidRig native impulse moves tracked joint on next substep");
+        return delta.z;
+    };
+    native(false, false);
+    check(std::abs(native(false, true) - native(true, true)) < 1.e-5f,
+          "rigidRig response independent of Jolt body order");
+    drives[0]["swing"] = {0, 1, 0};
+    rejects([&] { compile(tracked); }, "rigidRig one subspace per actuator");
+    drives[0].erase("hinge");
+    drives[0]["node"] = "l-tip";
+    rejects([&] { compile(tracked); }, "rigidRig tracked joint cannot descend from a dynamic writer");
+    drives[0]["node"] = "r";
+    rejects([&] { compile(tracked); }, "rigidRig drive needs a linked surface");
     swipe["surfaceFit"]["groups"] = {2};
     rejects([&] { compile(swipe); }, "rigidRig pressure cannot move an excluded group");
     swipe["surfaceFit"]["groups"] = {15,15};

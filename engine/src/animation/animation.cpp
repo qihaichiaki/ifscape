@@ -211,7 +211,7 @@ void Rig::layerPose(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work,
 }
 void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
     const bool constrained = !appends.empty() || !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
-    const bool secondary = mesh.springs && !lod && output != PoseOutput::SpringSource;
+    const bool secondary = mesh.springs && !lod && (output == PoseOutput::Skin || output == PoseOutput::Sockets);
     work.cursors.clear();
     if (output == PoseOutput::Sockets && !constrained && !secondary && !mesh.inertia && mesh.layers.empty() &&
         mesh.morphs.empty() && morphDefaults.empty() && !(mesh.graph && mesh.graph->transition) &&
@@ -258,7 +258,9 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
         transform(pose, work.base, i);
     if (constrained)
         constrain(mesh, pose, tree);
-    if (!appends.empty())
+    if (secondary)
+        applyDrives(mesh, pose, tree);
+    if (!appends.empty() && output != PoseOutput::SpringBase)
         appendPose(pose, tree);
     if (secondary)
         applySprings(mesh, pose);

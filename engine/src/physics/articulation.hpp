@@ -44,7 +44,20 @@ struct Pressure {
     Vec3 point{}, separation{}, velocity{};
     float friction{}, share{1};
 };
+// A prescribed skin boundary can optionally have finite rotational inertia.
+// The contact point Jacobian is shared by both sides of each impulse.
+struct Boundary {
+    virtual ~Boundary() = default;
+    virtual float inverseMass(size_t body, Vec3 axis) const = 0;
+    virtual Vec3 velocityChange(size_t body) const = 0;
+    virtual void apply(size_t body, Vec3 impulse, SpringReport3D& report) = 0;
+    virtual bool tracks(size_t body) const = 0;
+    virtual void solved(size_t body, Vec3 center, Vec3 impulse, Vec3 angular) = 0;
+    virtual void finish(SpringReport3D& report) = 0;
+    virtual Frame transfer(size_t body, Frame target) const = 0;
+};
 struct Surface {
+    Boundary* boundary{};
     virtual ~Surface() = default;
     float frequency{};
     std::vector<Pressure> pressures;

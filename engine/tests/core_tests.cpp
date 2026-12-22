@@ -26,6 +26,7 @@
 #include "animation/rig.hpp"
 #include "animation/inertia3d.hpp"
 #include "animation/spring.hpp"
+#include "animation/rigid_rig.hpp"
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
 #include "rendering/pose_pool.hpp"

@@ -128,7 +128,7 @@ struct PoseWorkspace {
     size_t blendStart{};
     float blendWeight{};
 };
-enum class PoseOutput { Skin, Sockets, SpringSource };
+enum class PoseOutput { Skin, Sockets, SpringSource, SpringBase };
 struct PoseTransition;
 struct MotionCorrection;
 // The static collider loader can use the same layout without decoding any

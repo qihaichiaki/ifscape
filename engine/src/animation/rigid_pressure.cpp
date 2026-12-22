@@ -1,5 +1,4 @@
-#include "rigid_rig.hpp"
-#include "spring_contact.hpp"
+#include "rigid_drive.hpp"
 
 namespace ifscape::animation {
 namespace {
@@ -17,7 +16,7 @@ float distance2(Vec3 p, Vec3 a, Vec3 edge) {
 
 // A skin point has no independent mass. Evaluate it on the moving rigid
 // bodies on each solver step. Only the selected carriers can receive an
-// impulse. The incoming animation is a prescribed, one-way boundary.
+// impulse. Unless finite joint inertias are supplied the boundary is kinematic.
 class SkinPressure final : public articulation::Surface {
     struct Weight {
         int body;
@@ -40,12 +39,17 @@ class SkinPressure final : public articulation::Surface {
     std::vector<Capsule> volumes;
     std::span<const SpringPose::Segment> starts, ends;
     uint64_t mask{}, sweep{};
+    std::optional<SkinDrives> drives;
 
   public:
     SkinPressure(const Pose& source, SpringPose& next, RigidPose& pose, const SpringPose* prior, glm::quat rotation) {
         const auto& profile = *next.profile;
         const auto& rig = *profile.rigid;
         frequency = rig.pressureHz;
+        if (!rig.drives.empty()) {
+            drives.emplace(source, profile, pose, prior ? prior->rigid.get() : nullptr, rotation);
+            boundary = &*drives;
+        }
         const float scale = 1 / rig.unit;
         const auto point = [&](size_t i, Vec3 offset) {
             return rotation * Vec3(source.matrices[i] * Vec4(offset, 1)) * scale;
@@ -61,7 +65,7 @@ class SkinPressure final : public articulation::Surface {
             volume.friction = c.friction;
             volume.wrap = c.wrap * scale;
             volume.guided = false; // Grid bounds use only true radii, including on the back.
-            if (c.inside) {
+            if (frequency > 0 && c.inside) {
                 mask |= uint64_t(1) << i;
                 if (c.continuous)
                     sweep |= uint64_t(1) << i;
@@ -98,9 +102,11 @@ class SkinPressure final : public articulation::Surface {
     void sample(std::span<const MotionSample> state, float t, float fraction, float h,
                 SpringReport3D& report) override {
         pressures.clear();
+        springs::sampleContacts(volumes, starts, ends, t, fraction);
+        if (drives)
+            drives->sample(volumes, t, fraction, h);
         if (particles.empty())
             return;
-        springs::sampleContacts(volumes, starts, ends, t, fraction);
         springs::ContactGrid grid;
         grid.build(volumes, mask, 1);
         std::fill(loads.begin(), loads.end(), Load{});
@@ -127,6 +133,8 @@ class SkinPressure final : public articulation::Surface {
             float depth = 0, friction = 0;
             Vec3 push(0), velocity(0);
             bool crossing = false;
+            size_t capsule = 0;
+            float compression = 0;
             for (; active; active &= active - 1) {
                 const size_t id = std::countr_zero(active);
                 const auto& c = volumes[id];
@@ -150,6 +158,13 @@ class SkinPressure final : public articulation::Surface {
                 const Vec3 tangent = hit.delta - n * along;
                 const auto normal = glm::normalize(n * (std::max(0.f, along) + std::max(c.wrap, 1.e-6f)) + tangent);
                 depth = overlap;
+                if (drives) {
+                    // A back-facing sample can require a one-sided layer
+                    // correction. Transfer only the compressive part of
+                    // the contact, never a pull from that correction.
+                    capsule = id;
+                    compression = std::max(0.f, glm::dot(normal, hit.delta) / std::sqrt(std::max(d2, 1.e-12f)));
+                }
                 push = normal * depth;
                 // approach reports relative travel at the swept material
                 // coordinate, which need not be nearest on the initial axis.
@@ -179,14 +194,19 @@ class SkinPressure final : public articulation::Surface {
                 load.share += weight * std::min(1.f, w.value / norm);
                 load.friction += friction * weight;
                 load.weight += weight;
+                if (drives && compression > 0)
+                    drives->add(w.body, capsule, point, weight * compression);
             }
         }
         // A tessellation change or UV split must not multiply the impulse.
         for (size_t i = 0; i < loads.size(); ++i) {
             const auto& l = loads[i];
-            if (l.weight > 1.e-8f)
+            if (l.weight > 1.e-8f) {
+                if (drives)
+                    drives->normalize(i, l.weight);
                 pressures.push_back({i, l.point / l.weight, l.separation / l.weight, l.velocity / l.weight,
                                      l.friction / l.weight, l.share / l.weight});
+            }
         }
     }
 };
