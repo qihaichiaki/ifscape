@@ -38,7 +38,9 @@ class SkinPressure final : public articulation::Surface {
     using Range = SpringProfile::Support::Point;
     struct Patch {
         const articulation::SkinShape* shape{};
-        std::vector<Range> vertices, samples;
+        std::vector<Range> vertices, samples, outer;
+        float outerRadius{};
+        bool continuous{};
         std::vector<Vec3> positions, moves, probes, deltas;
         std::vector<articulation::SkinShape::Hit> hits;
         std::vector<articulation::SkinShape::Bounds> bounds;
@@ -168,6 +170,7 @@ class SkinPressure final : public articulation::Surface {
                 p.shape = c.shape.get();
                 p.radius = c.radius * scale;
                 p.thickness = c.thickness * scale;
+                p.continuous = c.continuous;
                 p.friction = c.friction;
                 p.stiffness = c.stiffness;
                 p.dissipation = c.dissipation;
@@ -184,6 +187,12 @@ class SkinPressure final : public articulation::Surface {
                     p.vertices.push_back(cache(vertex));
                 for (const auto& probe : c.samples)
                     p.samples.push_back(cache(probe));
+                if (c.sweepOuter) {
+                    p.outerRadius = c.outerRadius * scale;
+                    p.outer.reserve(c.outerFit.size());
+                    for (const auto& v : c.outerFit)
+                        p.outer.push_back(cache(v));
+                }
                 p.positions.resize(p.vertices.size());
                 p.moves.resize(p.vertices.size());
                 p.probes.resize(p.samples.size());
@@ -196,23 +205,46 @@ class SkinPressure final : public articulation::Surface {
     void pairContacts(Patch& patch, const auto& evaluate, float h, float t, std::span<const MotionSample> state) {
         for (size_t i = 0; i < patch.vertices.size(); ++i)
             std::tie(patch.positions[i], patch.moves[i]) = evaluate(patch.vertices[i]);
-        patch.shape->refit(patch.positions, patch.bounds);
+        patch.shape->refit(patch.positions, patch.bounds,
+                           patch.outer.empty() && !patch.continuous ? std::span<const Vec3>{}
+                                                                    : std::span<const Vec3>(patch.moves));
+
+        for (size_t i = 0; i < patch.samples.size(); ++i)
+            std::tie(patch.probes[i], patch.deltas[i]) = evaluate(patch.samples[i]);
+        auto inside = patch.inside;
+        if (inside)
+            *inside += t * patch.motion;
+        if (patch.continuous)
+            patch.shape->predict(patch.positions, patch.moves, patch.bounds, patch.probes, patch.deltas, patch.hits,
+                                 patch.radius, patch.thickness, {});
+        else
+            patch.shape->contacts(patch.positions, patch.bounds, patch.probes, patch.hits, patch.radius,
+                                  patch.thickness, inside, patch.reverse);
+        rows(patch, patch.samples, h, t, state, false);
+        if (patch.outer.empty())
+            return;
+        patch.probes.resize(patch.outer.size());
+        patch.deltas.resize(patch.outer.size());
+        for (size_t i = 0; i < patch.outer.size(); ++i)
+            std::tie(patch.probes[i], patch.deltas[i]) = evaluate(patch.outer[i]);
+        patch.shape->predict(patch.positions, patch.moves, patch.bounds, patch.probes, patch.deltas, patch.hits,
+                             patch.outerRadius, 0, inside);
+        rows(patch, patch.outer, h, t, state, true);
+        patch.probes.resize(patch.samples.size());
+        patch.deltas.resize(patch.samples.size());
+    }
+
+    void rows(Patch& patch, std::span<const Range> probes, float h, float t, std::span<const MotionSample> state,
+              bool exterior) {
         struct Contact {
             articulation::SkinShape::Hit hit;
             Range range;
             Vec3 position, move;
         };
         std::vector<Contact> contacts(loads.size() + (drives ? drives->count() : 0));
-        for (size_t i = 0; i < patch.samples.size(); ++i)
-            std::tie(patch.probes[i], patch.deltas[i]) = evaluate(patch.samples[i]);
-        auto inside = patch.inside;
-        if (inside)
-            *inside += t * patch.motion;
-        patch.shape->contacts(patch.positions, patch.bounds, patch.probes, patch.hits, patch.radius, patch.thickness,
-                              inside, patch.reverse);
-        for (size_t i = 0; i < patch.samples.size(); ++i) {
+        for (size_t i = 0; i < probes.size(); ++i) {
             const auto hit = patch.hits[i];
-            const auto sample = patch.samples[i];
+            const auto sample = probes[i];
             if (hit.depth <= 0)
                 continue;
             int body = -1;
@@ -227,11 +259,16 @@ class SkinPressure final : public articulation::Surface {
                     }
                 }
             };
-            consider(sample, 1);
+            if (!exterior)
+                consider(sample, 1);
             // Animated points may instead load a deformable support.
             if (body < 0)
                 for (int k = 0; k < 3; ++k)
                     consider(patch.vertices[hit.face[k]], hit.barycentric[k]);
+            // A guide capsule on this carrier already supplies pressure
+            // and its reaction. Only fill uncovered parts of the sheet.
+            if (exterior && body >= 0 && size_t(body) < loads.size() && loads[body].weight > 1.e-8f)
+                continue;
             if (body >= 0 && hit.depth > contacts[body].hit.depth)
                 contacts[body] = {hit, sample, patch.probes[i], patch.deltas[i]};
         }
@@ -240,7 +277,14 @@ class SkinPressure final : public articulation::Surface {
             if (hit.depth <= 0)
                 continue;
             const size_t first = shares.size();
-            const auto at = c.position + hit.normal * (.5f * (hit.depth - patch.radius));
+            const auto radius = exterior ? patch.outerRadius : patch.radius;
+            float depth = hit.depth;
+            if (hit.swept) {
+                depth = radius;
+                for (int k = 0; k < 3; ++k)
+                    depth += hit.barycentric[k] * glm::dot(patch.positions[hit.face[k]] - c.position, hit.normal);
+            }
+            const auto at = c.position + hit.normal * (.5f * (depth - radius));
             const auto slot = loads.size() + pairs.size();
             bool tracked = false;
             const auto add = [&](Range span, float value) {
@@ -284,7 +328,7 @@ class SkinPressure final : public articulation::Surface {
                 move += patch.moves[i] * hit.barycentric[k];
                 add(patch.vertices[i], -hit.barycentric[k]);
             }
-            pairs.push_back({first, shares.size() - first, at, hit.normal, move / h, hit.depth, patch.friction,
+            pairs.push_back({first, shares.size() - first, at, hit.normal, move / h, depth, patch.friction,
                              patch.stiffness, patch.dissipation});
             if (tracked) {
                 drives->normalize(slot, 1);
@@ -330,8 +374,12 @@ class SkinPressure final : public articulation::Surface {
         };
         pairs.clear();
         shares.clear();
+        capsuleContacts(evaluate, h, report);
         for (auto& patch : patches)
             pairContacts(patch, evaluate, h, t, state);
+    }
+
+    void capsuleContacts(const auto& evaluate, float h, SpringReport3D& report) {
         if (particles.empty())
             return;
         springs::ContactGrid grid;

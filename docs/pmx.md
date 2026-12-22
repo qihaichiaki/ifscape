@@ -171,7 +171,7 @@ profile.update(
 - `inside` 和可选的 `insideOffset` 指向衣片应处的一侧。`wrap` 影响接触方向，实际半径仍是两个半径之和。没有 `inside` 的内部胶囊仅作用于最终蒙皮。这里的半径、局部偏移与 `maxShift` 都按模型米填写。
 - 物理子步结束后，再用 `passes` 轮迭代处理表面余量。先处理外部压力和内部支撑，再处理层间距和额外伸长。`smoothing` 沿原关节的邻边分摊位移，`compliance` 越大单次位移越小。`response`、`release` 分别给出表面响应与卸载的半衰期，单位秒。`maxShift` 只限制这部分平移，不改刚体运动或关节限位。位移不回写刚体速度，避免把表面修正当成下一步的弹射力。
 - 成对接触 `{a, b, fraction}` 仅限制朝向外层的法向间距，`fraction` 取当前动画间隔的比例。`anchorA=true` 可以固定内侧受力端。用 `maxStretch` 代替 `fraction` 可限制单条边因接触修正产生的额外拉长，取当前模拟长度和动画长度乘倍数的较大值为上限。
-- `surfaceImpulses` 统计所有子步受压的胶囊接触行，`supportImpulses` 统计受压的三角面接触行。`surfaceSweeps` 是子步两端在外、途中进入的样点命中数。后者可包含同一刚体上的多个点。`skinContacts` 统计表面首轮的活动约束，`maxShift` 报告最终附加位移的最大值。比较离散与扫掠时固定动作、模拟时钟、碰撞半径和迭代数，再用渲染网格复核实际交线与回弹。
+- `surfaceImpulses` 统计所有子步受压的胶囊接触行，`supportImpulses` 统计受压的三角面接触行。`surfaceSweeps` 只统计胶囊两端时刻在外、途中进入的样点命中数，可包含同一刚体上的多个点。`skinContacts` 统计表面首轮的活动约束，`maxShift` 报告最终附加位移的最大值。比较离散与扫掠时固定动作、模拟时钟、碰撞半径和迭代数，再用渲染网格复核实际交线与回弹。
 
 这一扩展借鉴了 [PhysX 虚拟粒子](https://nvidiagameworks.github.io/PhysX/3.4/PhysXGuide/Manual/Cloth.html)和 [Bridson 等人的衣料接触与摩擦处理](https://www.cs.ubc.ca/~rbridson/docs/cloth2002.pdf)。它依赖制作时选出的局部样点和层序，不保证全网格无交叉。
 
@@ -181,7 +181,7 @@ profile.update(
 
 ```python
 legs = scene.skin_surface(scene.triangles(*leg_slots))
-legs.update(thickness=.04, friction=.12)
+legs.update(thickness=.04, friction=.12, continuous=True)
 profile["skinContacts"].append(dict(support=legs, samples=scene.skin_samples(panel, .015),
                                     radius=.003, compliance=.02))
 ```
@@ -191,8 +191,9 @@ profile["skinContacts"].append(dict(support=legs, samples=scene.skin_samples(pan
 - `pressureHz` 非零时，`samples` 和支撑面顶点都可受 `drives` 控制。接触力沿相反方向传到两侧，带动相关关节和父链。纯动画骨只提供速度。样点完全由动画控制时，改由接触三角形的主要受力骨汇总。接触双方至少一侧要能响应。
 - 可在 `support` 同时给出 `stiffness` 和 `dissipation`，用 [Hunt–Crossley 接触](https://drake.mit.edu/doxygen_cxx/group__compliant__contact.html)描述柔软表面。闭合速度 `v` 为正，初始压入量 `x`，子步 `h`。每次速度迭代按 `k max(0, x + h v) max(0, 1 + d v)` 求法向力，将速度与压入量一起隐式求解。取一元二次方程较小的非负冲量根，分离时不施加拉力。`pressureHz` 仍须启用，该面不再使用频率确定刚度。若每个质量单位代表 `m` 千克，每个长度单位代表 `unit` 米，按 `k = 刚度(N/m) / m`、`d = 耗散(s/m) × unit` 换算。刚度按一个代表接触计，换网格需核对接触数量和合力。
 - 嵌套衣层可给内层 `support` 加 `inside="Hip"` 和可选 `insideOffset`。沿从该点指向外层样点的方向查询内层最外表面。对反向的接触带交换两层，再设 `reverse=true`，适合检测敞开的边缘。每轮布面修正重新查找接触三角形，两侧受力骨不可共用。适用于有明确内外顺序的局部层叠。长拖尾自由翻转处不宜据此强制分层。
-- 设置了 `inside` 的可动衣片可在 `support.outerFit` 提供 `samples`、`radius`、`thickness`。用最终关节姿态对应的外侧点拟合布面，例如在胶囊传力后补出手指轮廓。外侧点不可由拟合组驱动。此项只平移衣片，不产生第二次冲量。
-- 三角面接触按物理子步采样，未实现连续边边碰撞。胶囊的 `continuous` 不改变三角面采样时钟。
+- 设置了 `inside` 的可动衣片可在 `support.outerFit` 提供 `samples`、`radius`、`thickness`。用最终关节姿态对应的外侧点拟合布面，例如在胶囊传力后补出手指轮廓。外侧点不可由拟合组驱动。默认只平移衣片。
+- 对法线朝外且未设 `inside` 的支撑面，设置 `support.continuous=true`。对嵌套衣片的外侧样点，设置 `support.outerFit.continuous=true`。两者分别启用样点与运动三角形之间的预测接触，需要正的 `pressureHz` 和非零接触半径。每个子步按三角形三顶点和样点各自的线性运动更新包围盒和最近特征，法向允许先走完剩余间隙。外侧样点只给未被胶囊加载的主受力骨补充压力，显示拟合不再施加冲量。
+- 胶囊、普通支撑面、外侧样点分别配置扫掠。两层衣料之间的有序射线仍按子步离散查询。预测接触参考 [Frostbite 的布料碰撞](https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/gdc2018-chrislewin-clothselfcollisionwithpredictivecontacts.pdf)，使用 Jolt 的最近点和边缘法线修正。每对样点与面最多推进 12 次，仍可能漏掉高速旋转、边与边的交叉及样点之间的细褶。
 
 对于动画父骨下的 `grants` 接收骨及其普通子骨，`support` 在每个子步按实际平移、旋转比例和两套支点得到接触位置。源为模式 1 时，求解器用同一速度映射的转置把冲量传回源刚体，支持同一点混合源骨与接收骨的权重。转动部分使用 [SO(3) 左雅可比](https://borglab.github.io/gtsam/so3/) 计算部分旋转的变化率。此路径不处理源为模式 2 或接收骨另有物理父骨的组合。`surfaceFit.groups` 只决定显示修正的对象。
 

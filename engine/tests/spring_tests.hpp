@@ -188,6 +188,50 @@ void rigidSkinSupportTests() {
     const auto drive = Json::parse(R"([{"node":"body","hinge":[0,0,1],"frequency":4,"inertia":26}])");
     arm["drives"] = drive;
     const auto build = [&] { return std::make_shared<const SpringProfile>(rig, mesh.model, arm); };
+    // Entirely through the moving face in one solver step. The pulse
+    // must be absent for a parallel miss, a back face and a retreat.
+    const auto crossing = [&](bool continuous, bool exterior, float start, float end, float y) {
+        auto source = arm;
+        auto& c = source["skinContacts"][0];
+        auto& s = c["support"];
+        c["radius"] = .003;
+        if (exterior) {
+            source["surfaceFit"]["groups"].push_back(15);
+            s["inside"] = "r";
+            if (!continuous)
+                source.erase("drives");
+            s["outerFit"] = {{"samples", c["samples"]}, {"continuous", continuous}};
+            c["samples"] = Json::parse(R"([[{"node":"l-mid","offset":[-0.35,0,0]}]])");
+        } else {
+            s["continuous"] = continuous;
+            s["stiffness"] = 500;
+            s["dissipation"] = .125;
+        }
+        Mesh actor = mesh;
+        auto profile = std::make_shared<const SpringProfile>(rig, mesh.model, source);
+        rig.nodes[6].translation = {start, y, 0};
+        advanceSprings(rig, actor, Mat4(1), profile, {});
+        rig.nodes[6].translation.x = end;
+        const auto report = advanceSprings(rig, actor, Mat4(1), profile, {});
+        rig.nodes[6].translation = Vec3(0);
+        return report;
+    };
+    for (bool exterior : {false, true}) {
+        const auto hit = crossing(true, exterior, -.053f, .05f, 0);
+        check(hit.supportImpulses == 1 && hit.trackedImpulses == 1 && hit.maxDeflection > 0,
+              "predictive contact loads the arm and triangle before they exchange sides");
+        check(!crossing(false, exterior, -.053f, .05f, 0).supportImpulses &&
+                  !crossing(true, exterior, .05f, -.053f, 0).supportImpulses &&
+                  !crossing(true, exterior, -.053f, .05f, .1f).supportImpulses &&
+                  !crossing(true, exterior, -.053f, -.09f, 0).supportImpulses &&
+                  !crossing(true, exterior, -.053f, 0, 0).supportImpulses,
+              "swept skin rejects back travel, lateral misses and a close but open gap");
+    }
+    pad["continuous"] = true;
+    pad["inside"] = "r";
+    rejects(build, "continuous support requires an oriented patch");
+    pad.erase("inside");
+    pad.erase("continuous");
     pad["stiffness"] = 500;
     rejects(build, "skin support stiffness needs dissipation");
     pad["dissipation"] = .125;

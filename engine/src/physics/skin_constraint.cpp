@@ -86,7 +86,12 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
             rows.pop_back();
             return;
         }
-        if (stiffness) {
+        if (depth <= 0 && !stiffness) {
+            // Only prevent travel beyond the contact plane. Allow all
+            // closing motion up to the predicted time of impact.
+            r.spring.CalculateSpringPropertiesWithMassNormalizedStiffnessAndDamping(
+                h, inv, -depth / h, 0, share * omega * omega, 2 * share * omega, r.mass);
+        } else if (stiffness) {
             r.depth = depth;
             r.stiffness = stiffness;
             r.dissipation = dissipation;

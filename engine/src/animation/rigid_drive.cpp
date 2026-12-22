@@ -110,6 +110,9 @@ void RigidRig::bindContacts(const SpringProfile& profile) {
             bool moving = false;
             for (const auto& v : patch.vertices)
                 moving |= responds(v);
+            if (patch.sweepOuter)
+                for (const auto& v : patch.outerFit)
+                    responds(v);
             for (const auto& v : patch.samples)
                 if (!responds(v) && !moving)
                     throw std::invalid_argument("skin pressure needs a body or joint that can respond");

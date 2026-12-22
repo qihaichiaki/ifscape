@@ -209,7 +209,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
             fields(item, {"support", "samples", "radius", "compliance"});
             const auto& data = item.at("support");
             fields(data, {"vertices", "triangles", "thickness", "friction", "inside", "insideOffset", "reverse",
-                          "outerFit", "stiffness", "dissipation"});
+                          "outerFit", "stiffness", "dissipation", "continuous"});
             const auto& vertices = data.at("vertices");
             const auto& faces = data.at("triangles");
             const auto& probes = item.at("samples");
@@ -235,6 +235,9 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                     throw std::invalid_argument("skin support insideOffset requires inside");
                 patch.insideOffset = point(data.at("insideOffset"));
             }
+            patch.continuous = data.value("continuous", false);
+            if (patch.continuous && (patch.inside || !profile.rigid->pressureHz || patch.radius < 1.e-5f))
+                throw std::invalid_argument("continuous support needs oriented faces, pressure and nonzero radius");
             patch.reverse = data.value("reverse", false);
             if (patch.reverse && !patch.inside)
                 throw std::invalid_argument("reversing a skin support requires inside");
@@ -282,7 +285,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
             }
             if (data.contains("outerFit")) {
                 const auto& outer = data.at("outerFit");
-                fields(outer, {"samples", "thickness", "radius"});
+                fields(outer, {"samples", "thickness", "radius", "continuous"});
                 const auto& list = outer.at("samples");
                 meshVertices += list.size();
                 if (!patch.inside || !list.is_array() || list.empty() || meshVertices > 32768 ||
@@ -290,6 +293,9 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                     throw std::invalid_argument("outerFit requires a moving sheet with an inside direction");
                 patch.outerThickness = number(outer, "thickness", patch.thickness, 1.e-5f, 100);
                 patch.outerRadius = number(outer, "radius", patch.radius, 0, 100);
+                patch.sweepOuter = outer.value("continuous", false);
+                if (patch.sweepOuter && (!profile.rigid->pressureHz || patch.outerRadius < 1.e-5f))
+                    throw std::invalid_argument("continuous outerFit needs pressure and a nonzero radius");
                 for (const auto& v : list) {
                     const auto start = influences.size();
                     driven = false;

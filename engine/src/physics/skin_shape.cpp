@@ -4,6 +4,7 @@
 #include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Geometry/RayTriangle.h>
+#include <Jolt/Physics/Collision/ActiveEdges.h>
 #include <Jolt/TriangleSplitter/TriangleSplitterBinning.h>
 #include <stdexcept>
 #include <algorithm>
@@ -51,8 +52,8 @@ SkinShape::SkinShape(std::span<const Vec3> rest, std::span<const Face> faces) : 
     copy(copy, root);
 }
 
-void SkinShape::refit(std::span<const Vec3> points, std::vector<Bounds>& bounds) const {
-    if (points.size() != vertices)
+void SkinShape::refit(std::span<const Vec3> points, std::vector<Bounds>& bounds, std::span<const Vec3> moves) const {
+    if (points.size() != vertices || (!moves.empty() && moves.size() != vertices))
         throw std::invalid_argument("skin support vertex count");
     // Keep the entire tree in Jolt SIMD bounds. A moving sheet is
     // refitted again on each contact pass, including internal nodes.
@@ -67,8 +68,11 @@ void SkinShape::refit(std::span<const Vec3> points, std::vector<Bounds>& bounds)
         } else {
             JPH::AABox box;
             for (auto j = n.first; j < n.first + n.count; ++j)
-                for (auto index : triangles[j])
+                for (auto index : triangles[j]) {
                     box.Encapsulate(toJolt(points[index]));
+                    if (!moves.empty())
+                        box.Encapsulate(toJolt(points[index] + moves[index]));
+                }
             bounds[i] = box;
         }
     }
@@ -189,5 +193,109 @@ SkinShape::Hit SkinShape::contact(std::span<const Vec3> points, std::span<const 
         return {};
     const auto weights = glm::max(Vec3(u, v, w), Vec3(0));
     return {*face, fromJolt(normal), weights / (weights.x + weights.y + weights.z), radius - gap};
+}
+
+void SkinShape::predict(std::span<const Vec3> points, std::span<const Vec3> moves, std::span<const Bounds> bounds,
+                        std::span<const Vec3> probes, std::span<const Vec3> travel, std::vector<Hit>& hits,
+                        float radius, float thickness, std::optional<Vec3> inside) const {
+    JPH_ASSERT(points.size() == vertices && moves.size() == vertices && bounds.size() == nodes.size() &&
+               probes.size() == travel.size());
+    hits.resize(probes.size());
+    const auto query = [&](Vec3 point, Vec3 delta) {
+        if (!inside) {
+            auto touching = contact(points, bounds, point, radius, thickness);
+            if (touching.depth > 0)
+                return touching;
+        }
+        return sweep(points, moves, bounds, point, delta, radius, inside);
+    };
+#ifdef _MSC_VER
+    if (probes.size() >= 256) {
+        std::transform(std::execution::par, probes.begin(), probes.end(), travel.begin(), hits.begin(), query);
+        return;
+    }
+#endif
+    std::transform(probes.begin(), probes.end(), travel.begin(), hits.begin(), query);
+}
+
+// Advance a surface sample against a triangle whose three vertices can
+// move independently. Re-evaluate the nearest feature at each iterate.
+// Until the fastest vertex reaches the separating plane no other point
+// of this linear triangle can touch the sphere. No rest normals required.
+SkinShape::Hit SkinShape::sweep(std::span<const Vec3> points, std::span<const Vec3> moves,
+                                std::span<const Bounds> bounds, Vec3 point, Vec3 travel, float radius,
+                                std::optional<Vec3> inside) const {
+    using V = JPH::Vec3;
+    const auto p = toJolt(point), dp = toJolt(travel);
+    Bounds query(p, p);
+    query.Encapsulate(p + dp);
+    query.ExpandBy(V::sReplicate(radius));
+    const auto outward = p - toJolt(inside.value_or(point));
+    Hit hit;
+    float earliest = 1;
+    for (unsigned i = 0; i < nodes.size();) {
+        const auto& node = nodes[i];
+        if (!bounds[i].Overlaps(query)) {
+            i = node.skip;
+            continue;
+        }
+        for (auto j = node.first; j < node.first + node.count; ++j) {
+            const auto& face = triangles[j];
+            const auto [ia, ib, ic] = face;
+            const auto a0 = toJolt(points[ia]) - p, da = toJolt(moves[ia]) - dp;
+            const auto b0 = toJolt(points[ib]) - p, db = toJolt(moves[ib]) - dp;
+            const auto c0 = toJolt(points[ic]) - p, dc = toJolt(moves[ic]) - dp;
+            const float tolerance = radius * 1.e-4f;
+            float time = 0;
+            for (int k = 0; k < 12; ++k) {
+                const auto a = a0 + da * time, b = b0 + db * time, c = c0 + dc * time;
+                JPH::uint32 feature;
+                const auto q = JPH::ClosestPoint::GetClosestPointOnTriangle(a, b, c, feature);
+                const auto length = q.Length();
+                if (length <= 1.e-8f)
+                    break;
+                auto axis = -q / length;
+                if (length > radius + tolerance) {
+                    const auto approach = std::max({axis.Dot(da), axis.Dot(db), axis.Dot(dc)});
+                    if (approach <= 0)
+                        break;
+                    time += (length - radius) / approach;
+                    if (time >= earliest)
+                        break;
+                    continue;
+                }
+                // These samples live outside the garment. A folded back
+                // face passing on the far side cannot pull them inwards.
+                const auto normal = (b - a).Cross(c - a);
+                const auto direction = inside ? outward + dp * time : normal;
+                if (axis.Dot(direction) <= 0)
+                    break;
+                float u, v, w;
+                if (!JPH::ClosestPoint::GetBaryCentricCoordinates(a - q, b - q, c - q, u, v, w))
+                    break;
+                Vec3 bary = glm::max(Vec3(u, v, w), Vec3(0));
+                bary /= bary.x + bary.y + bary.z;
+                const auto relative = da * bary.x + db * bary.y + dc * bary.z;
+                // The thin surface can be approached from either side of
+                // a fold. Triangulation edges are not catches for a sleeve.
+                if (feature != 7) {
+                    auto n = normal.NormalizedOr(axis);
+                    if (n.Dot(axis) < 0)
+                        n = -n;
+                    axis = JPH::ActiveEdges::FixNormal(a, b, c, n, 0, q, axis, relative);
+                    if (axis.Dot(direction) <= 0)
+                        break;
+                }
+                const auto depth = radius + axis.Dot(q + (1.f - time) * relative);
+                if (depth > 0 && (time < earliest || (time == earliest && depth > hit.depth))) {
+                    hit = {face, fromJolt(axis), bary, depth, true};
+                    earliest = time;
+                }
+                break;
+            }
+        }
+        ++i;
+    }
+    return hit;
 }
 } // namespace ifscape::articulation
