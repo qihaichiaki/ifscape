@@ -3,9 +3,8 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 set(BOX2D_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(BOX2D_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
 add_subdirectory("${third_party}/box2d" "${PROJECT_BINARY_DIR}/third_party/box2d" EXCLUDE_FROM_ALL)
-add_subdirectory("${third_party}/reactphysics3d" "${PROJECT_BINARY_DIR}/third_party/reactphysics3d" EXCLUDE_FROM_ALL)
-set_target_properties(box2d reactphysics3d PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
-set_property(TARGET box2d reactphysics3d PROPERTY SYSTEM TRUE)
+set_target_properties(box2d PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
+set_property(TARGET box2d PROPERTY SYSTEM TRUE)
 
 add_library(ifscape_audio STATIC src/audio/miniaudio.c src/audio/vorbis.c)
 target_include_directories(ifscape_audio PRIVATE "${third_party}/include")
@@ -80,6 +79,7 @@ add_library(ifscape_core STATIC
   src/physics/cloth/proxy.cpp
   src/physics/cloth/surface.cpp
   src/physics/buoyancy3d.cpp
+  src/physics/capsule_motion.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
   src/physics/dynamics3d.cpp
@@ -125,7 +125,7 @@ if(IFSCAPE_DEV)
 endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
-target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua ifscape_codecs)
+target_link_libraries(ifscape_core PRIVATE box2d ifscape_audio ifscape_lua ifscape_codecs)
 include(src/physics/Jolt.cmake)
 if(WIN32)
   target_sources(ifscape_core PRIVATE src/audio/headphones.cpp src/animation/spring_fabric.cpp src/physics/fabric/jolt.cpp)
@@ -183,8 +183,7 @@ if(MSVC)
 endif()
 
 if(IFSCAPE_EXPORT_ENGINE)
-  set(public_targets ifscape_navigation ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
-  list(APPEND public_targets Jolt)
+  set(public_targets ifscape_navigation ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d Jolt)
   if(NOT EMSCRIPTEN)
     # A shared tree holds one platform and profile. WinMain and the Lua
     # adapter never read project headers or depend on a game's ID. Export

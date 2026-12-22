@@ -212,4 +212,40 @@ return {
         for (int i = 0; i < 3; ++i)
             near(glm::distance(lower.matrix()[i], expected[i]), 0, .00001f, "recover near-vertical body axes");
     }
+
+    // A joint created on a touching pair invalidates contacts. Detaching it
+    // must restore collision without replacing either endpoint.
+    World pair;
+    auto& base = pair.create("base");
+    base.body3d.emplace();
+    auto& block = pair.create("block");
+    block.position = {0, .99f, 0};
+    auto& dynamic = block.body3d.emplace();
+    dynamic.type = "dynamic";
+    dynamic.gravity = false;
+    dynamic.lockRotation = false;
+    rig.step(pair, c.contacts);
+    check(c.contacts.size() == 1, "initial resting pair");
+    Joint3D pinJoint;
+    pinJoint.a = "base";
+    pinJoint.b = "block";
+    pinJoint.type = "hinge";
+    pinJoint.axis = {2, 1, 3};
+    pinJoint.anchor = block.position;
+    pair.setJoint3D("pin", pinJoint);
+    const Vec3 transverse{3, -3, -1};
+    pair.torque3D("block", transverse);
+    rig.step(pair, c.contacts);
+    check(c.contacts.empty(), "joint suppresses an existing contact");
+    near(glm::length(pair.joints3D().at("pin").state.torque + transverse), 0, .001f,
+         "hinge transverse reaction is expressed in world axes");
+    pinJoint.type = "slider";
+    pair.setJoint3D("pin", pinJoint);
+    pair.force3D("block", transverse);
+    rig.step(pair, c.contacts);
+    near(glm::length(pair.joints3D().at("pin").state.force + transverse), 0, .001f,
+         "slider transverse reaction is expressed in world axes");
+    pair.setJoint3D("pin", {});
+    rig.step(pair, c.contacts);
+    check(c.contacts.size() == 1 && c.contacts[0].began, "detaching restores collision on the same pair");
 }

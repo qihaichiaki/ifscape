@@ -90,12 +90,33 @@ void collision3DTests() {
     ball.mask=4;
     physics.step(world,contacts);
     check(contacts.size()==1 && contacts[0].sensor,"runtime mask change takes effect");
+    moving.category=0x8000;
+    ball.mask=0x8000;
+    physics.step(world,contacts);
+    hit=query.sweep(probe,20.f*dx,{"",0x8000});
+    const auto topRay=physics.raycast({-10,0,0},dx,20,"",0x8000);
+    check(contacts.size()==1 && hit && topRay && topRay->id=="platform" && hit->id=="platform" &&
+          !query.sweep(probe,20.f*dx,{"",0x7fff}) && !physics.raycast({-10,0,0},dx,20,"",0x7fff),
+          "highest category bit survives body filtering, raycasts and sweeps");
+    moving.category=4;
+    ball.mask=4;
     const auto doc=world.toJson();
     check(World::fromJson(doc).get("ball").body3d->mask==4,"category and mask round trip");
     for (const auto* key:{"category","mask"}) for (const auto& bad:Json::parse("[-1,65536,1.5,true,4294967297]")) {
         auto invalid=doc;
         invalid["entities"][0]["body3d"][key]=bad;
         rejects([&]{World::fromJson(invalid);},"invalid collision bit field");
+    }
+    world.destroy("ball");
+    moving.type="static";
+    moving.size={100,1,100};
+    platform.position={0,-.5f,0};
+    physics.sync(world);
+    for (float x:{-43.0247f,-30.f,17.2f,37.6838f}) for (float z:{-18.123f,0.f,32.68f,43.0247f}) {
+        const auto feet=upright({x,0,z},.32f,1.75f);
+        check(query.overlap(feet).size()==1 && query.sweep(feet,-.15f*dy) &&
+              !query.sweep(feet,.15f*dy) && !query.sweep(feet,.1f*dx+.2f*dz),
+              "standing on a large surface remains grounded without lateral blocking");
     }
 }
 

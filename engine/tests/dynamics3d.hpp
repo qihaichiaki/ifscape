@@ -90,8 +90,9 @@ return {
     check(c.contacts.size() == 1 && c.contacts[0].points == 1, "sphere contact");
     const auto& hit = c.contacts[0];
     check(hit.spatial && hit.began && !hit.sensor && close(hit.normal.y, -1) && close(hit.depth, .05f) &&
-              close(hit.point.y, -.025f) && close(hit.closingSpeed, 3) && close(hit.slidingSpeed, 2.95f),
-          "contact midpoint and pre-solve relative velocity include spin");
+              close(hit.point.y, -.025f) && close(hit.closingSpeed, 3 - world.gravity3d.y * dt) &&
+              close(hit.slidingSpeed, 2.95f),
+          "contact midpoint and pre-solve relative velocity include gravity and spin");
     script.call("update", c);
     step();
     check(c.contacts.size() == 1 && !c.contacts[0].began, "continued contact");
@@ -130,4 +131,48 @@ return {
     check(c.contacts.size() == 1 && c.contacts[0].sensor && c.contacts[0].began, "one transient trigger per tick");
     sample.step(throwTest, c.contacts);
     check(c.contacts.empty() && close(load.velocity.x, 73), "no stale contacts or repeated substep load");
+
+    // Distinguish near pairs from a collision that the solver is about to stop.
+    ball.position = {0, .51f, 0};
+    sphere.gravity = false;
+    sphere.velocity = {1, 0, 0};
+    sphere.angularVelocity = Vec3(0);
+    floor.body3d->sensor = false;
+    step();
+    check(c.contacts.empty(), "motion parallel to a surface with clearance is not a contact");
+    sphere.velocity = {0, -2, 0};
+    step();
+    check(c.contacts.size() == 1 && c.contacts[0].began && close(c.contacts[0].point.y, 0) &&
+              close(c.contacts[0].closingSpeed, 2) && close(c.contacts[0].depth, 0),
+          "speculative contact captures approach speed and impact point before braking");
+    step();
+    check(c.contacts.size() == 1 && !c.contacts[0].began, "touch after predicted collision is continuous");
+    sphere.type = "kinematic";
+    sphere.sensor = true;
+    sphere.velocity = Vec3(0);
+    ball.position.y = .4f;
+    step();
+    check(c.contacts.size() == 1 && c.contacts[0].sensor && c.contacts[0].began,
+          "moving trigger detects a static collider");
+    step();
+    check(c.contacts.size() == 1 && !c.contacts[0].began, "persistent trigger without motion");
+
+    floor.body3d->size = {.01f, 6, 6};
+    floor.position = Vec3(0);
+    sphere.type = "dynamic";
+    sphere.sensor = false;
+    ball.rotation = Vec3(0);
+    sphere.lockRotation = true;
+    sphere.angularVelocity = Vec3(0);
+    for (const auto* shape : {"sphere", "box", "capsule"}) {
+        sphere.shape = shape;
+        sphere.size = {.15f, .6f, .15f};
+        sphere.velocity = {200, 0, 0};
+        ball.position = {-1, 0, 0};
+        step();
+        check(ball.position.x < -.07f && ball.position.x > -.09f && close(sphere.velocity.x, 0) &&
+                  c.contacts.size() == 1 && c.contacts[0].began && close(c.contacts[0].closingSpeed, 200) &&
+                  close(c.contacts[0].point.x, -.005f),
+              "continuous collision stops fast solid before a centimetre wall in one step");
+    }
 }

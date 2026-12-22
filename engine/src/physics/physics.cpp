@@ -10,15 +10,20 @@ void Physics::sync(World& world) {
     const auto [flat, spatial] = world.validatePhysics(true);
     if (flat && !plane_)
         plane_ = std::make_unique<Plane>();
-    if (spatial && !space_)
+    if (spatial && !space_) {
+        jolt::initialize();
         space_ = std::make_unique<Space>();
-    if (plane_) plane_->sync(world);
-    if (space_) space_->sync(world);
+    }
+    if (plane_)
+        plane_->sync(world);
+    if (space_)
+        space_->sync(world);
 }
-void Physics::step(World& world,std::vector<Contact>& contacts) {
+void Physics::step(World& world, std::vector<Contact>& contacts) {
     sync(world);
     contacts.clear();
-    if (plane_) plane_->simulate(world,contacts);
+    if (plane_)
+        plane_->simulate(world, contacts);
     if (space_)
         space_->simulate(world, contacts);
     for (auto& c : contacts)
@@ -29,10 +34,11 @@ void Physics::step(World& world,std::vector<Contact>& contacts) {
     const auto order = [](const auto& a, const auto& b) {
         return std::tie(a.a, a.b, a.spatial) < std::tie(b.a, b.b, b.spatial);
     };
-    if (world.solver3d.substeps == 1 || !space_) {
+    if (!space_) {
         std::sort(contacts.begin(), contacts.end(), order);
         return;
     }
+    // A pair can produce multiple manifolds, even in one substep.
     // Report even a short-lived impact. Keep one coherent sample per 3D
     // pair, including its point, normal and pre-solve surface velocities.
     std::stable_sort(contacts.begin(), contacts.end(), order);
@@ -52,8 +58,9 @@ void Physics::step(World& world,std::vector<Contact>& contacts) {
     }
     contacts.resize(written);
 }
-std::optional<Hit> Physics::raycast(Vec3 origin,Vec3 direction,float distance,const std::string& ignore,uint16_t mask) const {
-    return space_ ? space_->raycast(origin,direction,distance,ignore,mask) : std::nullopt;
+std::optional<Hit> Physics::raycast(Vec3 origin, Vec3 direction, float distance, const std::string& ignore,
+                                    uint16_t mask) const {
+    return space_ ? space_->raycast(origin, direction, distance, ignore, mask) : std::nullopt;
 }
 size_t Physics::count() const {
     return (space_ ? space_->items.size() : 0) + (plane_ ? plane_->items.size() : 0);

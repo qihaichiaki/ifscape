@@ -20,7 +20,7 @@
 同一个场景文件里可以有多个独立网格分支。[按节点选择子树](model_nodes.md)时，未指定碰撞模型与规则的静态网格继承 `mesh.nodes`。如果碰撞面单独放在 `Walkable` 分支，则给 `body3d` 配置 `"nodes":{"*":false,"Walkable":true}`，并在 `mesh.nodes` 隐藏该分支。射线、扫掠、角色控制器和导航烘焙都读取这份碰撞几何。
 
 - 网格限静态根实体。它使用实体的 `position`、`rotation` 和 `scale`，忽略基本体的 `size`。支持镜像和非均匀缩放。各轴缩放绝对值须在 0.000001 到 100000 之间。`offset` 按世界轴平移，`localOffset` 随实体旋转，两者以米计。
-- `visible`、可见模型的 LOD、材质动画和相机剔除不改变物理形状。需要行驶的物体、门或升降台请用简单刚体。网格表面没有实体内部，传感器只感应与表面相交的形状。两个凹网格之间不做刚体碰撞。参见 [ReactPhysics3D 静态网格说明](https://reactphysics3d.com/documentation/)。
+- `visible`、可见模型的 LOD、材质动画和相机剔除不改变物理形状。需要行驶的物体、门或升降台请用简单刚体。网格表面没有实体内部。动态刚体要从正面接触三角形，制作薄墙时注意两侧的绕序。两个凹网格之间不做刚体碰撞。参见 [Jolt MeshShape](https://github.com/jrouwe/JoltPhysics/blob/v5.7.0/Jolt/Physics/Collision/Shape/MeshShape.h)。
 - 文件读取 glTF 默认场景的静态节点变换，包含嵌套节点与同一模型的多次实例化。未指定默认场景时选第一个。旋转和负缩放遵循 [glTF 节点实例规则](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation)。查询检测两面，导航按朝上的绕序和允许坡度判定可走面。检查 Blender 的面朝向可以快速定位烘焙缺口。
 - 接受未压缩三角形的 `.glb` 或 `.gltf`，碰撞源须去掉蒙皮、形态目标、GPU 实例扩展和稀疏索引。播放动画不会改变碰撞。一个来源上限 262144 面、786432 顶点，坐标各分量绝对值不超过 100000。导航烘焙另有整张地图的总面数上限。大场景宜分区制作小型代理。
 
@@ -56,6 +56,6 @@ void makeRamp(ifscape::World& world) {
 
 ## 检查导入
 
-先执行 `python ifscape.py validate ./MyGame`，再执行 `python ifscape.py inspect ./MyGame --select /resources/collision --json`。资源统计列出网格来源、去重顶点数、面数、退化面数、材质名与实例数。相同来源且各轴正负号相同的实体共用空间索引，缩放值也相同时还共用形状。材质名最多展示 64 个。
+先执行 `python ifscape.py validate ./MyGame`，再执行 `python ifscape.py inspect ./MyGame --select /resources/collision --json`。资源统计列出网格来源、去重顶点数、面数、退化面数、材质名与实例数。相同碰撞几何共用一个 Jolt 空间索引，包含镜像实例。各轴缩放值也相同时还共用形状。材质名最多展示 64 个。
 
 源码验证可运行 `python -B -m tests core mesh3d`。用例含跨材质斜坡、嵌套镜像、外部缓冲、低模代理、共边接触、动态落球、胶囊高速扫掠、导航与两端逐步落点比较。

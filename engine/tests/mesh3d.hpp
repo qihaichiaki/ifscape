@@ -93,6 +93,17 @@ void mesh3DTests() {
     physics.sync(world);
     auto all = query.sweepAll(probe, -up * 10.f);
     check(all.size() == 2 && all[0].id == "other" && all[1].id == "floor", "one mesh serves multiple bodies");
+    copy.scale = {-.75f, 1, 1};
+    physics.sync(world);
+    Json resources;
+    physics.describeMeshes(world, resources);
+    const auto& stats = resources.at("collision");
+    check(stats.at("trees") == 1 && stats.at("shapes") == 2 && stats.at("instances") == 2,
+          "reflections share the native collision tree");
+    const auto reflected = query.trace(Shape::sphere({-2, 5, 0}, .1f), Shape::sphere({-2, 0, 0}, .3f));
+    check(reflected && reflected->id == "other" && reflected->material == "oak" && reflected->triangle == 1 &&
+              close(reflected->fraction, 2.9f / 5.2f) && reflected->normal.y > .99f,
+          "deforming probe keeps original triangle identity through mirrored scale");
     copy.body3d->sensor = true;
     copy.scale = {.75f, 1, 1};
     physics.sync(world);
