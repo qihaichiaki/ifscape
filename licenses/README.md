@@ -4,7 +4,7 @@
 
 | 来源与版本 | 使用方式 | 许可文本 |
 |---|---|---|
-| [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/cf16769bb0ede9c45d57d06068ff0689e9702f5c) | 3D 场景刚体、关节、接触和空间查询，角色刚体链与 Windows 衣片软体模拟。保留上游 Jolt 源码和 Build/CMakeLists.txt | [MIT](Jolt.txt) |
+| [Jolt Physics 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/cf16769bb0ede9c45d57d06068ff0689e9702f5c) | 3D 场景刚体、关节、接触和空间查询，角色刚体链与 Windows 衣片软体模拟。保留上游 Jolt 源码和 Build/CMakeLists.txt，单独移入上游 [#2300 的求解冲量回调](https://github.com/jrouwe/JoltPhysics/commit/c796df02483d8262e5bfea846862304b4b64e033) | [MIT](Jolt.txt) |
 | [Motion Matching 57b7250e](https://github.com/orangeduck/Motion-Matching/tree/57b7250e0d34a4e456a34d47e24c2f05fdcc711e) | Daniel Holden 的四元数弹簧与角速度，用于分层动画合成后的惯性过渡。仅保留 common、vec、quat、spring 四个头文件，统一换行和行尾空白 | [MIT](motion-matching.txt) |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer/tree/v1.3) | 静态资产离线分块和分级简化，Windows 读取分块索引。保留 [clusterlod.h](https://github.com/zeux/meshoptimizer/blob/v1.3/demo/clusterlod.h) 和依赖的源码子集，未改动上游文件 | [MIT](meshoptimizer.txt) |
 | [Lua 5.5.1](https://www.lua.org/ftp/lua-5.5.1.tar.gz) | 玩法虚拟机与受限标准库。源压缩包 SHA-256 为 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | [MIT](Lua.txt) |
