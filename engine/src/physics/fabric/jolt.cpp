@@ -1,8 +1,6 @@
 #include "jolt.hpp"
-#include <Jolt/Jolt.h>
-#include <Jolt/Core/Factory.h>
+#include "physics/jolt.hpp"
 #include <Jolt/Core/TempAllocator.h>
-#include <Jolt/RegisterTypes.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorder.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterMask.h>
@@ -55,27 +53,9 @@ struct PoseStream final : JPH::StateRecorder {
     bool IsFailed() const override { return false; }
 };
 
-struct Runtime {
-    bool owns = !JPH::Factory::sInstance;
-    Runtime() {
-        if (owns) {
-            JPH::RegisterDefaultAllocator();
-            JPH::Factory::sInstance = new JPH::Factory();
-            JPH::RegisterTypes();
-        }
-    }
-    ~Runtime() {
-        if (owns) {
-            JPH::UnregisterTypes();
-            delete JPH::Factory::sInstance;
-            JPH::Factory::sInstance = nullptr;
-        }
-    }
-};
-
-V vec(glm::vec3 p) { return V(p.x, p.y, p.z); }
-glm::vec3 vector(V p) { return {p.GetX(), p.GetY(), p.GetZ()}; }
-Q quat(glm::quat q) { return Q(q.x, q.y, q.z, q.w); }
+V vec(glm::vec3 p) { return jolt::toJolt(p); }
+glm::vec3 vector(V p) { return jolt::fromJolt(p); }
+Q quat(glm::quat q) { return jolt::toJolt(q); }
 V limited(V value, float maxLength) {
     const auto len = value.Length();
     return len > maxLength ? value * (maxLength / len) : value;
@@ -254,19 +234,19 @@ class Simulation final : public Solver, private JPH::SoftBodyContactListener {
             throw std::runtime_error("mismatched soft body snapshot");
     }
 
-    void drive(History& next, const History* prior, glm::vec3 wind, float dt, int steps) {
+    void drive(History& next, const History* prior, glm::vec3 wind, float duration, int steps) {
         const auto& now = next.frame;
         const auto& old = prior ? prior->frame : now;
-        const float inv = 1 / (now.scale * dt);
+        const float inv = 1 / (now.scale * duration);
         const V root = vec(now.origin - old.origin) * inv;
         const V pivot = vec(now.pivot - old.pivot) * inv;
         const auto rotation = quat(now.rotation), last = quat(old.rotation);
         size_t start = 0;
         for (const auto& p : config.sheets) {
-            const float alpha = p.halfLife > 0 ? 1 - std::exp2(-dt / p.halfLife) : 1;
+            const float alpha = p.halfLife > 0 ? 1 - std::exp2(-duration / p.halfLife) : 1;
             for (int i = p.columns; i < int(p.rest.size()); ++i) {
                 const size_t j = start + i;
-                const auto spin = (rotation * vec(now.target[j]) - last * vec(old.target[j])) / dt;
+                const auto spin = (rotation * vec(now.target[j]) - last * vec(old.target[j])) / duration;
                 const V velocity = root + config.animation * (pivot + spin);
                 auto& speed = next.speed[j];
                 const V delta = alpha * (velocity - speed);
@@ -324,9 +304,9 @@ class Simulation final : public Solver, private JPH::SoftBodyContactListener {
         }
     }
 
-    void advance(const Frame& old, const Frame& now, float dt, int steps, bool reset) {
+    void advance(const Frame& old, const Frame& now, float duration, int steps, bool reset) {
         auto& bi = world.GetBodyInterface();
-        const float h = dt / steps;
+        const float h = duration / steps;
         for (int step = 1; step <= steps; ++step) {
             const float t = float(step) / steps;
             for (size_t i = 0; i < ids.size(); ++i) {
@@ -339,7 +319,7 @@ class Simulation final : public Solver, private JPH::SoftBodyContactListener {
                 float angle;
                 Q::sFromTo(na, nb).GetAxisAngle(axis, angle);
                 bi.SetPositionRotationAndVelocity(ids[i], center(a) + t * delta, Q::sFromTo(V::sAxisY(), normal),
-                                                  delta / dt, axis * (angle / dt));
+                                                  delta / duration, axis * (angle / duration));
             }
             auto frame = quat(old.rotation).SLERP(quat(now.rotation), t);
             world.SetGravity(frame.Conjugated() * V(0, -9.81f / now.scale, 0));
@@ -457,7 +437,7 @@ class Simulation final : public Solver, private JPH::SoftBodyContactListener {
 } // namespace
 
 std::unique_ptr<Solver> Solver::create(Settings settings) {
-    static Runtime runtime;
+    jolt::initialize();
     return std::make_unique<Simulation>(std::move(settings));
 }
 } // namespace ifscape::fabric

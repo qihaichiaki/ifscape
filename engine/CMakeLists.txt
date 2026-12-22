@@ -124,10 +124,10 @@ endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
 target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua ifscape_codecs)
+include(src/physics/Jolt.cmake)
 if(WIN32)
-  target_sources(ifscape_core PRIVATE src/audio/headphones.cpp src/animation/spring_fabric.cpp)
+  target_sources(ifscape_core PRIVATE src/audio/headphones.cpp src/animation/spring_fabric.cpp src/physics/fabric/jolt.cpp)
   target_link_libraries(ifscape_core PRIVATE hrtfapo)
-  include(src/physics/fabric/Jolt.cmake)
 endif()
 
 include(src/navigation/Navigation.cmake)
@@ -182,9 +182,7 @@ endif()
 
 if(IFSCAPE_EXPORT_ENGINE)
   set(public_targets ifscape_navigation ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
-  if(WIN32)
-    list(APPEND public_targets ifscape_fabric Jolt)
-  endif()
+  list(APPEND public_targets Jolt)
   if(NOT EMSCRIPTEN)
     # A shared tree holds one platform and profile. WinMain and the Lua
     # adapter never read project headers or depend on a game's ID. Export
