@@ -194,6 +194,21 @@ profile["skinContacts"].append(dict(support=legs, samples=scene.skin_samples(pan
 - 设置了 `inside` 的可动衣片可在 `support.outerFit` 提供 `samples`、`radius`、`thickness`。用最终关节姿态对应的外侧点拟合布面，例如在胶囊传力后补出手指轮廓。外侧点不可由拟合组驱动。此项只平移衣片，不产生第二次冲量。
 - 三角面接触按物理子步采样，未实现连续边边碰撞。胶囊的 `continuous` 不改变三角面采样时钟。
 
+### 把已求解的挂点烘成独立 GLB
+
+离线参考、实时解算与普通骨骼回放可以共用同一份模型和镜头。用 `socket` 记录最终挂点的 `x`、`y`、`z`、`position` 四行，转换到统一的模型空间，保留需要比较的根运动。下面假定 `frames` 是 NumPy 数组，形状为 `(帧数, 骨数, 4, 3)`，`nodes` 是对应的 GLB 节点序号，包含所有祖先。
+
+```python
+from pathlib import Path
+import numpy as np
+from toolchain.assets.solved_pose import bake_solved
+
+times = np.arange(len(frames)) / 60
+bake_solved(Path("bell.glb"), Path("take.glb"), nodes, [("Drop", times, frames)])
+```
+
+输入须为刚性、单位缩放的 TRS 层级。每段时钟从零开始、严格递增，可以一次写多段。目标文件必须尚未存在。工具按父子变换还原局部平移和旋转，替换动画列表，去掉已录节点的 `ifscapeAppend`。回放这份副本时关闭实时物理和 IK。骨骼之外的表情、音频和材质变化需要另行记录。烘焙副本沿用原模型的使用限制。
+
 ### 从物理绑定提取制作数据
 
 解析器保留 IK、追加变换、刚体和关节等创作信息。下列方法将选中的数据用于 [spring3D 衣片和身体随动](garment3d.md)。原始编号来自 `--details`。先确认材质与权重，再定响应参数。

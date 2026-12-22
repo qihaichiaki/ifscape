@@ -96,6 +96,22 @@ class Frame:
         return self.p + rotate(self.q, self.scale*np.asarray(offset))
 
 
+def quaternion_from_matrix(r):
+    """Convert proper orthogonal rotation matrices to XYZW, also near pi."""
+    # Each row of 4qq^T is a multiple of the same quaternion. Pick the
+    # largest diagonal entry to avoid cancellation for half turns.
+    trace = np.trace(r, axis1=-2, axis2=-1)
+    v = r + r.swapaxes(-1, -2) + np.eye(3)*(1-trace)[..., None, None]
+    w = np.stack((r[..., 2, 1]-r[..., 1, 2], r[..., 0, 2]-r[..., 2, 0],
+                  r[..., 1, 0]-r[..., 0, 1]), axis=-1)
+    outer = np.empty((*trace.shape, 4, 4), dtype=float)
+    outer[..., :3, :3] = v
+    outer[..., :3, 3] = outer[..., 3, :3] = w
+    outer[..., 3, 3] = 1+trace
+    best = np.argmax(np.diagonal(outer, axis1=-2, axis2=-1), axis=-1)
+    return unit(np.take_along_axis(outer, best[..., None, None], axis=-2)[..., 0, :])
+
+
 def rest_frame(rig, i):
     node = rig.nodes[i]
     if "matrix" not in node:
@@ -109,11 +125,7 @@ def rest_frame(rig, i):
         r = m[:3, :3]/max(scale, 1.e-12)
         if (scale > 0 and np.allclose(r.T@r, np.eye(3), atol=1.e-5) and np.linalg.det(r) > 0
                 and np.allclose(m[3], [0, 0, 0, 1])):
-            # Each column of 4qq^T is a multiple of the same quaternion.
-            v = (r + r.T) + np.eye(3)*(1-np.trace(r))
-            w = np.array([r[2, 1]-r[1, 2], r[0, 2]-r[2, 0], r[1, 0]-r[0, 1]])
-            outer = np.block([[v, w[:, None]], [w[None, :], np.array([[1+np.trace(r)]])]])
-            return Frame(m[:3, 3], unit(outer[np.argmax(np.diag(outer))]), float(scale))
+            return Frame(m[:3, 3], quaternion_from_matrix(r), float(scale))
     raise Problem("retarget_scale", "Apply nonuniform scale or shear on the rig before transfer",
                   file=str(rig.file), node=rig.label(i))
 

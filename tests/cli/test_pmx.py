@@ -14,6 +14,8 @@ from toolchain.assets import art, pmx
 from toolchain.assets.pmx_glb import PmxScene, texture_path, toon_curve
 from toolchain.assets.pmx_physics import animation_appends, rigid_profile
 from toolchain.assets.skin_contacts import closest_surface, strain_edges
+from toolchain.assets.retarget_io import library
+from toolchain.assets.solved_pose import bake_solved
 from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
@@ -94,6 +96,43 @@ class PmxTests(unittest.TestCase):
                 weights = self.read_array(scene, part["attributes"]["WEIGHTS_0"])
                 np.testing.assert_allclose(weights[1], (.3, .7, 0, 0))
                 np.testing.assert_allclose(weights.sum(axis=1), 1)
+
+    def test_bake_solved_parent_child_and_half_turn(self):
+        model = pmx.load(self.source)
+        model.rigid_bodies = []
+        model.skeleton[1] = replace(model.skeleton[1], flags=0x100, inherit=0, factor=.6)
+        scene = PmxScene(model, scale=.1)
+        animation_appends(scene, [1])
+        scene.add_mesh("Flag", {"Fabric": (scene.triangles(0), {})})
+        scene.clip("Preview", [0, 1], {0: [[0, 0, 0, 1]] * 2})
+        src = self.source.with_suffix(".glb")
+        src.write_bytes(scene.bytes())
+        frames = np.zeros((3, 2, 4, 3))
+        # Child first. The parent translates while rotating through pi.
+        for k, theta in enumerate((0., np.pi/2, np.pi)):
+            c, s = np.cos(theta), np.sin(theta)
+            basis = [[c, s, 0], [-s, c, 0], [0, 0, 1]]
+            frames[k, :, :3] = basis
+            frames[k, 1, 3] = [k, 1, 0]
+            frames[k, 0, 3] = [k+s, 1-c, 0]
+        times = np.arange(3) / 60
+        self.dest.parent.mkdir()
+        bake_solved(src, self.dest, [1, 0], [("Take", times, frames)])
+        with library(self.dest) as rig:
+            self.assertNotIn("ifscapeAppend", rig.nodes[1]["extras"])
+            self.assertEqual(list(rig.clips), ["Take"])
+            pose = rig.sample("Take", times)
+            np.testing.assert_allclose(pose[1, "translation"], [[0, -1, 0]] * 3, atol=1.e-6)
+            np.testing.assert_allclose(pose[1, "rotation"], [[0, 0, 0, 1]] * 3, atol=1.e-6)
+            np.testing.assert_allclose(pose[0, "rotation"][-1], [0, 0, 1, 0], atol=1.e-6)
+        with library(src) as original:
+            self.assertIn("ifscapeAppend", original.nodes[1]["extras"])
+            self.assertEqual(list(original.clips), ["Preview"])
+        with self.assertRaisesRegex(Problem, "parent"):
+            bake_solved(src, self.dest, [1], [("Take", times, frames[:, :1])])
+        frames[0, 0, 0] *= -1
+        with self.assertRaisesRegex(Problem, "proper rotation"):
+            bake_solved(src, self.dest, [1, 0], [("Take", times, frames)])
 
     def test_appends_read_authored_components_and_reject_feedback(self):
         model = pmx.load(self.source)
