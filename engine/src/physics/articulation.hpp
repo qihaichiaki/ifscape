@@ -1,6 +1,7 @@
 #pragma once
 #include <ifscape/spring3d.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <optional>
 
 namespace ifscape::articulation {
 // World-aligned, relative to the moving actor origin. All lengths in this
@@ -56,6 +57,9 @@ struct SkinPair {
 struct SkinShare {
     size_t body{};
     float weight{};
+    // A receiver of a partial rotation grant has a non-rigid point
+    // Jacobian. For a direct bone use the ordinary r x (weight p).
+    std::optional<glm::mat3> torque;
 };
 // A prescribed skin boundary can optionally have finite rotational inertia.
 // The contact point Jacobian is shared by both sides of each impulse.

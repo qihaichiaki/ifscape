@@ -64,6 +64,31 @@ void rigidRigProxyTests() {
     check(advance(shared, other, Vec3(0), nullptr) == 0, "rigidRig unused scenery has no active contacts");
 }
 
+void grantLoadTests() {
+    using animation::GrantTransform;
+    using articulation::Frame;
+    // Compare virtual work at an inherited child with work at its
+    // author's source body. Pivots differ and angular axes do not align.
+    const Vec3 pivot(-.2f, .6f, .14f), point(.3f, .9f, .21f), lever(.11f, .01f, -.17f);
+    const Vec3 force(-.6f, .28f, .14f), speed(.7f, .12f, -.9f), spin(.3f, -.6f, .11f);
+    const Frame target{{.25f, -.1f, 0}, glm::angleAxis(.32f, Vec3(1, 0, 0))};
+    for (const float turn : {0.f, .9f, -.8f, 1.f, 1.5f})
+        for (const float theta : {0.f, 1.2f, 3.12f}) {
+            const auto initial = glm::angleAxis(theta, Vec3(0, 1, 0)) * target.rotation;
+            const auto at = [&](float dt) {
+                const Frame body{speed * dt, glm::angleAxis(dt * glm::length(spin), glm::normalize(spin)) * initial};
+                return GrantTransform(body, target, lever, pivot, .35f, turn);
+            };
+            constexpr float h = .002f;
+            const auto velocity = (at(h).point(point) - at(-h).point(point)) / (2*h);
+            const auto grant = at(0);
+            const auto torque = grant.torque(grant.point(point)) * force;
+            const auto work = glm::dot(spin, torque) + .35f * glm::dot(speed, force);
+            check(std::abs(work - glm::dot(velocity, force)) < .0001f,
+                  "pulling back a grant impulse preserves virtual work");
+        }
+}
+
 void rigidSkinSupportTests() {
     using namespace animation;
     auto rig = ribbonRig();
@@ -133,6 +158,27 @@ void rigidSkinSupportTests() {
     auto sample = contact["samples"][0];
     contact["samples"].push_back(sample);
     check(run() == first, "duplicate seam points do not multiply paired impulses");
+    {
+        // The weighted tip's parent receives half of the motion of
+        // a separate dynamic source on another branch.
+        auto inherited = data;
+        auto& body = inherited["bodies"][1];
+        body["node"] = "body";
+        body["center"] = {.4, 0, 0};
+        inherited["grants"] = Json::parse(R"([{"source":"body","node":"r-mid","shift":0.5,"turn":0.9}])");
+        for (auto& v : inherited["skinContacts"][0]["support"]["vertices"]) {
+            v[0]["node"] = "r-tip";
+            v[0]["offset"][1] = v[0]["offset"][1].get<float>() + .18f;
+        }
+        auto actor = mesh;
+        auto profile = std::make_shared<const SpringProfile>(rig, mesh.model, inherited);
+        advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto report = advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto& solved = actor.springs->rigid->history.solved;
+        const auto a = solved[0].center.x + .4f, b = solved[1].center.x - .4f;
+        check(report.supportImpulses == 1 && a < 0 && b > 0 && std::abs(.5f*a + 4*b) < 1.e-6f,
+              "inherited support transfers contact through its source writer only once");
+    }
     // Use a tracked arm instead of the translating panel. Skin probes
     // alone can drive a joint, without any auxiliary collision bodies.
     auto arm = data;
@@ -252,6 +298,7 @@ void articulatedDriveTests() {
 
 void rigidRigTests() {
     articulatedDriveTests();
+    grantLoadTests();
     rigidSkinSupportTests();
     rigidRigProxyTests();
     using namespace animation;

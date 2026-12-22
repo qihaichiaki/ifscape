@@ -95,6 +95,8 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     std::vector<Sheet> sheets;
     std::vector<Sample> supported;
     for (const auto& c : samples.supports) {
+        if (!c.inside && !c.fitSamples)
+            continue; // pressure-only pair, no independent render displacement
         if (c.inside) {
             auto& sheet = sheets.emplace_back();
             sheet.patch = &c;

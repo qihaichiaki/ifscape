@@ -1,4 +1,5 @@
 #include "rigid_drive.hpp"
+#include "rigid_grant.hpp"
 #include "physics/skin_shape.hpp"
 
 namespace ifscape::animation {
@@ -20,7 +21,7 @@ float distance2(Vec3 p, Vec3 a, Vec3 edge) {
 // impulse. Unless finite joint inertias are supplied the boundary is kinematic.
 class SkinPressure final : public articulation::Surface {
     struct Weight {
-        int body, motor;
+        int body, motor, grant;
         float value;
         bool free;
         Vec3 start, change;
@@ -46,6 +47,24 @@ class SkinPressure final : public articulation::Surface {
         bool reverse{};
         Vec3 motion{0};
     };
+    struct Inheritance {
+        int body;
+        float shift, turn;
+        Vec3 arm, first, last;
+        articulation::Frame start, end;
+        std::optional<GrantTransform> current, next;
+
+        void sample(const articulation::Frame& solved, float t, float fraction) {
+            const auto at = [&](float time) {
+                return articulation::Frame{glm::mix(start.center, end.center, time),
+                                           glm::slerp(start.rotation, end.rotation, time)};
+            };
+            current.emplace(solved, at(t), arm, glm::mix(first, last, t), shift, turn);
+            // Hold the body still while differencing the animated part.
+            next.emplace(solved, at(t + fraction), arm, glm::mix(first, last, t + fraction), shift, turn);
+        }
+    };
+    std::vector<Inheritance> grants;
     std::vector<Patch> patches;
     std::vector<Weight> weights;
     std::vector<Particle> particles;
@@ -68,6 +87,26 @@ class SkinPressure final : public articulation::Surface {
         const auto point = [&](size_t i, Vec3 offset) {
             return rotation * Vec3(source.matrices[i] * Vec4(offset, 1)) * scale;
         };
+        for (const auto& g : rig.grants) {
+            const int body = rig.driver[g.source];
+            const auto& offset = rig.bindings[body].offset;
+            const auto pivot = point(g.node, Vec3(0));
+            const auto& target = pose.history.targets[body];
+            const auto* before = prior ? prior->rigid.get() : nullptr;
+            const auto first = before ? before->grantPivots.at(grants.size()) : pivot;
+            const auto start = before ? before->history.targets[body] : target;
+            grants.push_back({body,
+                              g.shift,
+                              g.turn,
+                              glm::conjugate(offset.rotation) * -offset.center,
+                              first,
+                              pivot,
+                              start,
+                              target,
+                              {},
+                              {}});
+            pose.grantPivots.push_back(pivot);
+        }
         volumes.resize(profile.capsules.size());
         next.animated.reserve(volumes.size());
         for (size_t i = 0; i < volumes.size(); ++i) {
@@ -107,8 +146,10 @@ class SkinPressure final : public articulation::Surface {
                     offset = glm::conjugate(f.rotation) * (offset - f.center);
                 }
                 const auto from = prior ? prior->rigid->surfaceOffsets.at(weights.size()) : offset;
-                const int motor = drives && !attached ? rig.driveOf[w.node] : -1;
-                weights.push_back({attached ? d : -1, motor, w.weight, w.link.has_value(), from, offset - from});
+                const auto grant = rig.pressureGrant[w.node];
+                const auto body = grant >= 0 ? grants[grant].body : (attached ? d : -1);
+                const int motor = drives && body < 0 ? rig.driveOf[w.node] : -1;
+                weights.push_back({body, motor, grant, w.weight, w.link.has_value(), from, offset - from});
                 pose.surfaceOffsets.push_back(offset);
             }
             return range;
@@ -152,7 +193,7 @@ class SkinPressure final : public articulation::Surface {
 
     // One representative contact per primary carrier and patch. This
     // keeps a change in sampling density from multiplying the load.
-    void pairContacts(Patch& patch, const auto& evaluate, float h, float t) {
+    void pairContacts(Patch& patch, const auto& evaluate, float h, float t, std::span<const MotionSample> state) {
         for (size_t i = 0; i < patch.vertices.size(); ++i)
             std::tie(patch.positions[i], patch.moves[i]) = evaluate(patch.vertices[i]);
         patch.shape->refit(patch.positions, patch.bounds);
@@ -217,8 +258,23 @@ class SkinPressure final : public articulation::Surface {
                     while (k < shares.size() && shares[k].body != size_t(w.body))
                         ++k;
                     if (k == shares.size())
-                        shares.push_back({size_t(w.body), 0});
-                    shares[k].weight += value * w.value;
+                        shares.push_back({size_t(w.body), 0, {}});
+                    auto& term = shares[k];
+                    const float scale = value * w.value;
+                    if (w.grant >= 0) {
+                        // Sum the Jacobians first. A vertex can blend a
+                        // direct writer and a grant of that same writer.
+                        const auto& g = *grants[w.grant].current;
+                        if (!term.torque)
+                            term.torque = term.weight * torqueMatrix(at - state[w.body].pose.center);
+                        const auto original = w.start + w.change * t;
+                        *term.torque += scale * g.torque(g.point(original));
+                        term.weight += scale * g.factor;
+                    } else {
+                        if (term.torque)
+                            *term.torque += scale * torqueMatrix(at - state[w.body].pose.center);
+                        term.weight += scale;
+                    }
                 }
             };
             add(c.range, 1);
@@ -243,6 +299,8 @@ class SkinPressure final : public articulation::Surface {
         springs::sampleContacts(volumes, starts, ends, t, fraction);
         if (drives)
             drives->sample(volumes, t, fraction, h);
+        for (auto& g : grants)
+            g.sample(state[g.body].pose, t, fraction);
         const auto evaluate = [&](Range p) {
             Vec3 point(0), dp(0);
             for (size_t j = p.first; j < p.first + p.count; ++j) {
@@ -251,7 +309,14 @@ class SkinPressure final : public articulation::Surface {
                 auto move = w.change * fraction;
                 if (w.motor >= 0)
                     drives->movePoint(w.motor, at, move);
-                if (w.body < 0) {
+                if (w.grant >= 0) {
+                    const auto& b = state[w.body];
+                    const auto& g = grants[w.grant];
+                    const auto x = g.current->point(at);
+                    const auto velocity = b.velocity * g.shift + glm::transpose(g.current->torque(x)) * b.spin;
+                    point += x * w.value;
+                    dp += (g.next->point(at + move) - x + h * velocity) * w.value;
+                } else if (w.body < 0) {
                     point += at * w.value;
                     dp += move * w.value;
                 } else {
@@ -266,7 +331,7 @@ class SkinPressure final : public articulation::Surface {
         pairs.clear();
         shares.clear();
         for (auto& patch : patches)
-            pairContacts(patch, evaluate, h, t);
+            pairContacts(patch, evaluate, h, t, state);
         if (particles.empty())
             return;
         springs::ContactGrid grid;

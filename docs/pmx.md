@@ -189,10 +189,12 @@ profile["skinContacts"].append(dict(support=legs, samples=scene.skin_samples(pan
 - `vertices` 为带权重点，`triangles` 为从零开始的三角形索引。所有支撑面合计不超过 65536 面，顶点和对应样点合计不超过 32768。角色共享绑定态 Jolt 包围盒树的拓扑，按子步更新各自的包围盒。Windows 在样点较多时并行查询，按固定顺序汇总。
 - 普通支撑面取最近三角形。保持法线朝外，`thickness` 是背面搜索深度，`radius` 是接触距离，两者单位均为米。每个样点主承载体在同一接触带内只取最深的一处，避免密集采样放大载荷。速度求解通过实际重心坐标和蒙皮权重同时作用于双方的模式 1 刚体。即使身体软组织不属于 `surfaceFit.groups` 也可接收物理冲量。
 - `pressureHz` 非零时，`samples` 和支撑面顶点都可受 `drives` 控制。接触力沿相反方向传到两侧，带动相关关节和父链。纯动画骨只提供速度。样点完全由动画控制时，改由接触三角形的主要受力骨汇总。接触双方至少一侧要能响应。
-- 可在 `support` 同时给出 `stiffness` 和 `dissipation`，用 [Hunt–Crossley 接触](https://drake.mit.edu/doxygen_cxx/group__compliant__contact.html)描述柔软表面。每个子步先取压入量 `x`，再隐式求接近速度 `v`，法向力为 `k x max(0, 1 + d v)`。这使刚触及时的耗散随压入量趋零，避免轻微擦碰产生过大制动力。`pressureHz` 仍须启用，该面不再使用频率确定刚度。若每个质量单位代表 `m` 千克，每个长度单位代表 `unit` 米，按 `k = 刚度(N/m) / m`、`d = 耗散(s/m) × unit` 换算。刚度按一个代表接触计，换网格需核对接触数量和合力。
+- 可在 `support` 同时给出 `stiffness` 和 `dissipation`，用 [Hunt–Crossley 接触](https://drake.mit.edu/doxygen_cxx/group__compliant__contact.html)描述柔软表面。闭合速度 `v` 为正，初始压入量 `x`，子步 `h`。每次速度迭代按 `k max(0, x + h v) max(0, 1 + d v)` 求法向力，将速度与压入量一起隐式求解。取一元二次方程较小的非负冲量根，分离时不施加拉力。`pressureHz` 仍须启用，该面不再使用频率确定刚度。若每个质量单位代表 `m` 千克，每个长度单位代表 `unit` 米，按 `k = 刚度(N/m) / m`、`d = 耗散(s/m) × unit` 换算。刚度按一个代表接触计，换网格需核对接触数量和合力。
 - 嵌套衣层可给内层 `support` 加 `inside="Hip"` 和可选 `insideOffset`。沿从该点指向外层样点的方向查询内层最外表面。对反向的接触带交换两层，再设 `reverse=true`，适合检测敞开的边缘。每轮布面修正重新查找接触三角形，两侧受力骨不可共用。适用于有明确内外顺序的局部层叠。长拖尾自由翻转处不宜据此强制分层。
 - 设置了 `inside` 的可动衣片可在 `support.outerFit` 提供 `samples`、`radius`、`thickness`。用最终关节姿态对应的外侧点拟合布面，例如在胶囊传力后补出手指轮廓。外侧点不可由拟合组驱动。此项只平移衣片，不产生第二次冲量。
 - 三角面接触按物理子步采样，未实现连续边边碰撞。胶囊的 `continuous` 不改变三角面采样时钟。
+
+对于动画父骨下的 `grants` 接收骨及其普通子骨，`support` 在每个子步按实际平移、旋转比例和两套支点得到接触位置。源为模式 1 时，求解器用同一速度映射的转置把冲量传回源刚体，支持同一点混合源骨与接收骨的权重。转动部分使用 [SO(3) 左雅可比](https://borglab.github.io/gtsam/so3/) 计算部分旋转的变化率。此路径不处理源为模式 2 或接收骨另有物理父骨的组合。`surfaceFit.groups` 只决定显示修正的对象。
 
 ### 把已求解的挂点烘成独立 GLB
 

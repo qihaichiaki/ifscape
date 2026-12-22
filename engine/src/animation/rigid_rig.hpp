@@ -22,7 +22,7 @@ struct RigidRig {
     void bindContacts(const SpringProfile& profile);
     float unit{};
     std::vector<Binding> bindings;
-    std::vector<int> driver;
+    std::vector<int> driver, pressureGrant;
     std::vector<Grant> grants;
     std::vector<size_t> order;
     // Optional render-space correction. Only mode 1 allows translation.
@@ -42,7 +42,7 @@ struct RigidPose {
     std::vector<Tracking> tracking;
     articulation::History history;
     std::vector<Mat4> correction;
-    std::vector<Vec3> shifts, surfaceOffsets, inside;
+    std::vector<Vec3> shifts, surfaceOffsets, inside, grantPivots;
     float scale{};
 };
 std::unique_ptr<articulation::Surface> rigidPressure(const Pose& source, SpringPose& next, RigidPose& pose,

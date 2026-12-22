@@ -150,13 +150,22 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
         pressureHz = number(fit, "pressureHz", 0, 0, 120);
         response = number(fit, "response", 0, 0, 1);
         smoothing = number(fit, "smoothing", .25f, 0, 1);
+        // Only a receiver on an animated parent can be represented by
+        // one source Jacobian. Never redirect a second physics writer.
+        pressureGrant.assign(driver.size(), -1);
         carrier.resize(driver.size());
         for (auto i : order) {
             auto parent = rig.nodes[i].parent;
             if (int d = driver[i]; d >= 0 && bindings[d].mode == 1 && (groups & (1u << settings.bodies[d].group)))
                 carrier[i] = i;
-            else if (d == -1 && parent >= 0)
+            else if (d == -1 && parent >= 0) {
                 carrier[i] = carrier[parent];
+                pressureGrant[i] = pressureGrant[parent];
+            } else if (d < -1 && (parent < 0 || !affected[parent])) {
+                const auto& g = grants[-d - 2];
+                if (bindings[driver[g.source]].mode == 1 && (g.shift || g.turn))
+                    pressureGrant[i] = -d - 2;
+            }
         }
         for (const auto& j : settings.joints) {
             const auto a = bindings[j.a].node, b = bindings[j.b].node;
@@ -198,9 +207,8 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
             throw std::invalid_argument("rigidRig invalid body target");
         state.targets.push_back({center, q * b.offset.rotation});
     }
-    auto pressure = spec.pressureHz > 0 || !spec.drives.empty()
-                        ? rigidPressure(source, next, *out, prior, rotation)
-                        : nullptr;
+    auto pressure =
+        spec.pressureHz > 0 || !spec.drives.empty() ? rigidPressure(source, next, *out, prior, rotation) : nullptr;
     spec.solver->step(state, previous ? &previous->history : nullptr, next.origin, spec.unit * scale, tick, report,
                       pressure.get());
     if (!base.empty())

@@ -277,6 +277,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 for (auto j = start; j < influences.size(); ++j)
                     if (const auto carrier = influences[j].link; carrier && inner[*carrier])
                         throw std::invalid_argument("skin contact must separate disjoint carriers");
+                patch.fitSamples |= driven;
                 patch.samples.push_back({start, v.size()});
             }
             if (data.contains("outerFit")) {

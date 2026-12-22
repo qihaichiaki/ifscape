@@ -92,7 +92,7 @@ struct SpringProfile {
         std::optional<size_t> inside;
         Vec3 insideOffset{0};
         float radius{}, thickness{}, compliance{}, friction{}, stiffness{}, dissipation{};
-        bool reverse{};
+        bool reverse{}, fitSamples{};
     };
     struct SkinContact {
         size_t first{}, count{};

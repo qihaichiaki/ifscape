@@ -15,12 +15,20 @@ class SkinConstraint final : public JPH::Constraint {
         JPH::Body* body;
         float weight;
         V lever;
+        std::optional<JPH::Mat44> torque;
+
+        V motion() const {
+            if (torque)
+                return body->GetLinearVelocity() * weight + torque->Multiply3x3Transposed(body->GetAngularVelocity());
+            return body->GetPointVelocityCOM(lever) * weight;
+        }
     };
     struct Row {
         V velocity, normal, u, v;
         size_t start{}, count{}, tracked{};
         float friction{}, mass{}, massU{}, massV{}, lambda{}, slipU{}, slipV{};
         JPH::SpringPart spring;
+        float depth{}, stiffness{}, dissipation{}, inverseMass{};
         bool reacted{}, paired{};
     };
     std::vector<Term> terms;

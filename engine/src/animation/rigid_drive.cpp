@@ -96,7 +96,7 @@ void RigidRig::bindContacts(const SpringProfile& profile) {
                 if (!w.weight)
                     continue;
                 const auto d = driver[w.link.value_or(w.node)];
-                if (d >= 0 && bindings[d].mode == 1)
+                if ((d >= 0 && bindings[d].mode == 1) || pressureGrant[w.node] >= 0)
                     free = true;
                 else
                     for (int k = driveOf[w.node]; k >= 0; k = drives[k].parent) {

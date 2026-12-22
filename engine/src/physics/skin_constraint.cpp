@@ -2,7 +2,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
 #include <numbers>
-#include <limits>
+#include <cmath>
 
 namespace ifscape::articulation {
 using jolt::fromJolt;
@@ -40,10 +40,13 @@ JPH::uint SkinConstraint::BuildIslandSplits(JPH::LargeIslandSplitter& splitter) 
 float SkinConstraint::inverse(const Row& row, V axis) const {
     float value = row.tracked != untracked ? boundary->inverseMass(row.tracked, fromJolt(axis)) : 0;
     for (const auto& t : span(row)) {
-        const auto spin = t.lever.Cross(axis);
+        const auto spin = t.torque ? t.torque->Multiply3x3(axis) : t.lever.Cross(axis);
         const auto* p = t.body->GetMotionProperties();
         const auto angular = p->MultiplyWorldSpaceInverseInertiaByVector(t.body->GetRotation(), spin);
-        value += t.weight * t.weight * (p->GetInverseMass() + spin.Dot(angular));
+        if (t.torque)
+            value += t.weight * t.weight * p->GetInverseMass() + spin.Dot(angular);
+        else
+            value += t.weight * t.weight * (p->GetInverseMass() + spin.Dot(angular));
     }
     return value;
 }
@@ -53,7 +56,7 @@ JPH::Vec3 SkinConstraint::closing(const Row& row) const {
     if (row.tracked != untracked)
         result += toJolt(boundary->velocityChange(row.tracked));
     for (const auto& t : span(row))
-        result -= t.body->GetPointVelocityCOM(t.lever) * t.weight;
+        result -= t.motion();
     return result;
 }
 
@@ -64,8 +67,8 @@ void SkinConstraint::apply(Row& row, V impulse) {
         auto* p = t.body->GetMotionProperties();
         const auto force = impulse * t.weight;
         p->AddLinearVelocityStep(force * p->GetInverseMass());
-        p->AddAngularVelocityStep(
-            p->MultiplyWorldSpaceInverseInertiaByVector(t.body->GetRotation(), t.lever.Cross(force)));
+        const auto twist = t.torque ? t.torque->Multiply3x3(impulse) : t.lever.Cross(force);
+        p->AddAngularVelocityStep(p->MultiplyWorldSpaceInverseInertiaByVector(t.body->GetRotation(), twist));
     }
     if (row.tracked != untracked)
         row.reacted |= boundary->apply(row.tracked, -fromJolt(impulse));
@@ -78,19 +81,16 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
     const auto omega = 2 * std::numbers::pi_v<float> * surface.frequency;
     const auto commit = [&](Row& r, float depth, float share, float stiffness = 0, float dissipation = 0) {
         const auto inv = inverse(r, r.normal);
-        const auto damping = stiffness * depth * dissipation;
-        if (inv <= 1.e-10f || share <= 0 || omega <= 0 ||
-            (stiffness && h * damping < std::numeric_limits<float>::min())) {
+        if (inv <= 1.e-10f || share <= 0 || omega <= 0) {
             terms.resize(r.start);
             rows.pop_back();
             return;
         }
         if (stiffness) {
-            // Hunt-Crossley point contact. Sample indentation now and
-            // solve the dissipation term implicitly with Jolt. The normal
-            // force k x (1 + d v_close) goes to zero at first touch, even
-            // on a massive driven limb approaching an animated support.
-            r.spring.CalculateSpringPropertiesWithStiffnessAndDamping(h, inv, -1 / dissipation, 0, 0, damping, r.mass);
+            r.depth = depth;
+            r.stiffness = stiffness;
+            r.dissipation = dissipation;
+            r.inverseMass = inv;
         } else
             r.spring.CalculateSpringPropertiesWithMassNormalizedStiffnessAndDamping(
                 h, inv, 0, -depth, share * omega * omega, 2 * share * omega, r.mass);
@@ -114,7 +114,7 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
         row.velocity = toJolt(p.velocity);
         row.friction = p.friction;
         auto* body = bodies[p.body];
-        terms.push_back({body, 1, toJolt(p.point) - body->GetCenterOfMassPosition()});
+        terms.push_back({body, 1, toJolt(p.point) - body->GetCenterOfMassPosition(), {}});
         commit(row, depth, p.share);
     }
     for (const auto& p : surface.pairs) {
@@ -128,11 +128,16 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
         row.friction = p.friction;
         // Remove the velocity of the simulated components of the two
         // surfaces. The remaining term is the animated part of the motion.
-        for (const auto [i, weight] : std::span(surface.shares).subspan(p.first, p.count)) {
+        for (const auto& [i, weight, torque] : std::span(surface.shares).subspan(p.first, p.count)) {
             auto* body = bodies[i];
             const auto lever = toJolt(p.point) - body->GetCenterOfMassPosition();
-            terms.push_back({body, weight, lever});
-            row.velocity += body->GetPointVelocityCOM(lever) * weight;
+            auto& term = terms.emplace_back(Term{body, weight, lever, {}});
+            if (torque) {
+                auto& matrix = term.torque.emplace(JPH::Mat44::sIdentity());
+                for (int j = 0; j < 3; ++j)
+                    matrix.SetColumn3(j, toJolt((*torque)[j]));
+            }
+            row.velocity += term.motion();
         }
         commit(row, p.depth, 1, p.stiffness, p.dissipation);
     }
@@ -148,11 +153,28 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
     }
 }
 
-bool SkinConstraint::SolveVelocityConstraint(float) {
+// Implicit Hunt-Crossley, with closing speed positive. The velocity
+// before this row's impulse is v0. Solve p = h k [x + h v]+ [1 + d v]+
+// with v = v0 - inverseMass p. Use the smaller root, rationalized to
+// preserve accuracy for soft contact and very light dynamic bodies.
+static float normalImpulse(double h, double inv, double k, double d, double x, double v0) {
+    const double a = x + h * v0;
+    const double b = 1 + d * v0;
+    if (a <= 0 || b <= 0)
+        return 0;
+    const double m = h * k * inv;
+    const double sum = m * (a * d + b * h);
+    const double difference = m * (x * d - h);
+    return float(2 * h * k * a * b / (1 + sum + std::sqrt(1 + 2 * sum + difference * difference)));
+}
+
+bool SkinConstraint::SolveVelocityConstraint(float h) {
     bool active = false;
     for (auto& r : rows) {
-        const auto delta = r.mass * (closing(r).Dot(r.normal) - r.spring.GetBias(r.lambda));
-        const float lambda = std::max(0.f, r.lambda + delta);
+        const auto speed = closing(r).Dot(r.normal);
+        const float lambda = r.stiffness ? normalImpulse(h, r.inverseMass, r.stiffness, r.dissipation, r.depth,
+                                                         double(speed) + double(r.inverseMass) * r.lambda)
+                                         : std::max(0.f, r.lambda + r.mass * (speed - r.spring.GetBias(r.lambda)));
         if (lambda != r.lambda) {
             apply(r, r.normal * (lambda - r.lambda));
             r.lambda = lambda;
