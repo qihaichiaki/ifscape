@@ -116,6 +116,12 @@ class PmxTests(unittest.TestCase):
         self.assertEqual(joint["maxTravel"], [0, 0, .3])
         self.assertEqual(joint["minAngle"], [0, 0, 1])
         self.assertEqual(joint["maxAngle"], [0, 0, 0])
+        self.assertNotIn("iterations", joint)
+        model.rigid_bodies.append(replace(body, bone=1, mode=1))
+        model.joints.append(replace(model.joints[0], a=1, b=2))
+        coupled = rigid_profile(scene, coupled_iterations=28)
+        self.assertEqual(coupled["joints"][1]["iterations"], 28)
+        self.assertEqual(coupled["iterations"], 10)
 
     def test_pmx_joint_frames_masks_and_seams(self):
         model = pmx.load(self.source)

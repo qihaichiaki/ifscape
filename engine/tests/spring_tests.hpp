@@ -60,6 +60,13 @@ void rigidRigTests() {
     advance(fork,identity);
     check(rig.evaluate(fork).matrices==pose.matrices && rig.evaluate(fork).matrices==pose.matrices,
           "rigidRig checkpoint resumes independently after another actor and repeat sampling");
+    source["bodies"][1]["drag"] = 1;
+    const auto damped = compile(source);
+    advanceSprings(rig,mesh,identity,damped,{});
+    advanceSprings(rig,mesh,identity,damped,{});
+    check(std::abs(rig.evaluate(mesh).matrices[1][3].y+.18f+2.f*9.8f/(120*120))<1.e-6f,
+          "rigidRig full drag retains both substeps of gravity");
+    source["bodies"][1]["drag"] = .9;
     auto& joint=source["joints"][0];
     joint["minTravel"]={0,0.2,0};
     joint["maxTravel"]=joint["minTravel"];

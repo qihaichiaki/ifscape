@@ -48,6 +48,7 @@ const JPH::Shape* shape(const Body& body) {
 
 void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body& b) {
     Six s;
+    s.mNumVelocityStepsOverride = j.iterations;
     s.mSwingType = JPH::ESwingType::Pyramid;
     auto rot = toJolt(j.bind.rotation);
     s.mAxisX1 = s.mAxisX2 = rot.RotateAxisX();
@@ -89,9 +90,12 @@ class Simulation final : public Solver, private JPH::ContactListener {
     JPH::ObjectVsBroadPhaseLayerFilterMask vs{layers};
     Filter filter;
     JPH::PhysicsSystem world;
-    JPH::TempAllocatorImplWithMallocFallback temp{2 * 1024 * 1024};
+    // The contact solver reserves against *capacity* on every update.
+    JPH::TempAllocatorImplWithMallocFallback temp{
+        std::max(1024u * 1024, 8192u * unsigned(config.bodies.size() + SpringTick3D::maxObstacles))};
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
     std::vector<JPH::Body*> bodies;
+    std::vector<float> retention;
     struct Proxy {
         JPH::Body* body{};
         Vec3 size{0};
@@ -164,6 +168,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
             auto id = p.body->GetID();
             if (i >= input.size()) {
                 api.SetPositionAndRotationWhenChanged(id, V(0, -1.e5f, 0), Q::sIdentity(), activate);
+                p.body->SetLinearVelocity(V::sZero());
                 continue;
             }
             const auto& obstacle = input[i];
@@ -183,9 +188,13 @@ class Simulation final : public Solver, private JPH::ContactListener {
     void setDamping(float h) {
         if (lastStep == h)
             return;
+        retention.resize(bodies.size());
         for (size_t i = 0; i < bodies.size(); ++i) {
             auto* motion = bodies[i]->GetMotionProperties();
-            motion->SetLinearDamping(damping(config.bodies[i].drag, h));
+            // Bullet damps the incoming velocity *before* integrating
+            // gravity. Jolt normally damps after forces. At d=1 that
+            // difference alone would completely cancel gravity and wind.
+            retention[i] = std::pow(std::max(0.f, 1.f - config.bodies[i].drag), h);
             motion->SetAngularDamping(damping(config.bodies[i].spin, h));
         }
         lastStep = h;
@@ -237,7 +246,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
         const unsigned steps = std::max(1u, unsigned(std::ceil(seconds * 60 * config.substeps - 1.e-4f)));
         const auto h = seconds / float(steps);
         setDamping(h);
-        borders(tick.obstacles, origin, metres);
+        borders(tick.obstacles, before ? before->origin : origin, metres);
         // A translating, nonrotating frame avoids both large coordinates
         // and spurious drag at constant speed. Acceleration and turns remain.
         now.velocity = before ? (origin - before->origin) / seconds : Vec3(0);
@@ -257,6 +266,10 @@ class Simulation final : public Solver, private JPH::ContactListener {
             before ? toJolt(config.inertia * (before->velocity - now.velocity) / (metres * steps)) : V::sZero();
         for (unsigned n = 0; n < count; ++n) {
             const float t = float(n + 1) / float(count);
+            // Scenery is stationary in the world, moving in this frame.
+            // Carry its surface velocity through contact and friction.
+            for (size_t i = 0; i < tick.obstacles.size(); ++i)
+                proxies[i].body->SetLinearVelocityClamped(toJolt(-now.velocity / metres));
             for (size_t i = 0; i < bodies.size(); ++i) {
                 auto* body = bodies[i];
                 const auto& b = config.bodies[i];
@@ -266,7 +279,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
                     body->MoveKinematic(toJolt(glm::mix(old.center, f.center, t)),
                                         toJolt(glm::slerp(old.rotation, f.rotation, t)), h);
                 } else {
-                    body->SetLinearVelocityClamped(body->GetLinearVelocity() + dv);
+                    body->SetLinearVelocityClamped(body->GetLinearVelocity() * retention[i] + dv);
                     if (b.wind > 0) {
                         const auto air = toJolt((tick.wind - now.velocity) / metres) - body->GetLinearVelocity();
                         body->AddForce(air * (b.mass * b.wind));

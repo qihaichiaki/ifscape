@@ -17,7 +17,7 @@ struct Body {
 };
 struct Joint {
     Frame bind;
-    unsigned a{}, b{};
+    unsigned a{}, b{}, iterations{};
     Vec3 minTravel{}, maxTravel{}, minAngle{}, maxAngle{}, spring{}, torque{};
 };
 struct Settings {

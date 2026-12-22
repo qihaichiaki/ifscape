@@ -9,7 +9,7 @@ import numpy as np
 from .pmx_glb import PmxScene
 
 
-def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30):
+def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30, coupled_iterations=24):
     """Build a spring3D profile from the original rigid bodies and 6-DOF joints.
 
     The GLB skeleton already contains the animation-side IK and grants. Export
@@ -64,6 +64,12 @@ def rigid_profile(scene: PmxScene, *, substeps=2, iterations=10, warmup=30):
             maxAngle=bounds(j.max_rotation, j.min_rotation),
             spring=list(j.translation_spring), torque=list(j.rotation_spring),
         ))
+        # Offset, redundant constraints between two masses driving one bone
+        # converge much more slowly than a hanging chain. Jolt takes the max
+        # within each connected island, leaving unrelated cloth at base cost.
+        a, b = bodies[j.a], bodies[j.b]
+        if j.a != j.b and a["mode"] and b["mode"] and a["node"] and a["node"] == b["node"]:
+            joints[-1]["iterations"] = max(iterations, coupled_iterations)
     for i, bone in enumerate(model.skeleton):
         if bone.inherit in drivers and i not in drivers and bone.flags & 0x300:
             grants.append(dict(node=node(i), source=node(bone.inherit),

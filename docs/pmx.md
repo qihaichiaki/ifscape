@@ -115,10 +115,10 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 
 `ifscape.rigidRig/1` 使用 Jolt 的独立角色空间。轴向与 GLB 一致，`unit` 是一个模型单位对应的米数。模拟使用原长度单位和每秒平方 98 单位的向下重力，保留小物体的惯量、弹簧力矩与约束尺度。运动学锚点在子步之间插值。平移随角色移动，世界轴不旋转，角色加速和转向保留惯性。每次更新把速度、接触及约束历史随姿态保存，可以从同一个检查点分叉或让多名角色共享配方。
 
-- 三种形状使用半径、盒半长和胶囊直段全长。碰撞需双向许可。响应沿用摩擦与恢复系数乘积，胶囊按包围盒估算惯量。将每秒阻尼 `d` 换为单步保留率 `(1-min(d,1))^h`，再求 Jolt 线性阻尼系数。参见 [Bullet 刚体](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btRigidBody.cpp)。
+- 三种形状使用半径、盒半长和胶囊直段全长。碰撞需双向许可。响应沿用摩擦与恢复系数乘积，胶囊按包围盒估算惯量。将每秒阻尼 `d` 换为单步保留率 `(1-min(d,1))^h`，角速度使用等效的 Jolt 阻尼系数。线速度在本步外力之前衰减，避免完全阻尼抵消重力。可对照 [Bullet 的阻尼时序](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.cpp) 与[外力冲量](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolver.cpp)。参见 [Bullet 刚体](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/Dynamics/btRigidBody.cpp)。
 - PMX 的自由轴在 Jolt 中显式留空。非零锁定平移进入锚点。活动轴的弹簧用位置马达。Jolt 的[六自由度约束](https://jrouwe.github.io/JoltPhysics/class_six_d_o_f_constraint_settings.html)用扭转和四棱锥摆角表示角限位，与 [Bullet 的 XYZ 角和弹簧马达](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btGeneric6DofSpringConstraint.cpp)在大角度和复合约束下会产生差异。
 - 模式 0 跟随动画，1 写回位置与旋转，2 保持相对父级的动画平移。多刚体同骨时保留所有质量和关节，按文件顺序取最后一个动态写入者。支持由动态骨直接驱动的位移和旋转追加。动作端负责其余追加、IK 与轴约束。避免在同一写入骨上再次叠加预制次级曲线。
-- `substeps` 为每 1/60 秒的子步数，`iterations` 为速度迭代数，`warmup` 为复位预热子步数。可选的 `inertia` 默认各轴为 1。若游戏弹道重力与模型不同，可单独换算竖向根加速度。每个刚体可指定 `wind` 作为相对气流的速度响应系数，默认 0。环境接触由 [spring3D](spring3d.md) 的 `obstacles` 提供。
+- `substeps` 为每 1/60 秒的子步数，`iterations` 为速度迭代数，`warmup` 为复位预热子步数。关节还可指定局部 `iterations`，由 Jolt 在同一约束岛内取最大值。连接同骨骼的多个动态体时，`coupled_iterations` 默认将该岛提升至至少 24 次，避免冗余约束在快速换向时产生持续偏转。可选的 `inertia` 默认各轴为 1。若游戏弹道重力与模型不同，可单独换算竖向根加速度。每个刚体可指定 `wind` 作为相对气流的速度响应系数，默认 0。环境接触由 [spring3D](spring3d.md) 的 `obstacles` 提供。
 - 报告的 `rigidBodies`、`constraints`、`rigidSubsteps` 给出实际刚体、有效连接和本次子步数。首尾同一刚体的连接只保留源记录。`joints` 是独立驱动骨数，`contacts` 是末子步接触流形数，`maxOffset` 和 `rmsSpeed` 以驱动骨原点计。检查摆动幅度时也应测量实际蒙皮末端。
 
 仅支持 PMX 刚体和类型 0 六自由度弹簧关节。旋转使用 YXZ，骨骼须为刚性变换。动作与物理分工可参考 [babylon-mmd 对 PMX 的说明](https://noname0310.github.io/babylon-mmd/docs/reference/understanding-mmd-behaviour/introduction-to-pmx-and-pmd/#physics)。对照应使用相同动作、根轨迹、采样时间和蒙皮，分别测量静态偏置、动态跨度和逐帧突变。

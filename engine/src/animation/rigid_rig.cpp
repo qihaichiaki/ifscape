@@ -86,11 +86,13 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
         bindings.push_back({i, b.mode, offset});
     }
     for (const auto& item : joints) {
-        fields(item, {"a", "b", "center", "yxz", "minTravel", "maxTravel", "minAngle", "maxAngle", "spring", "torque"});
+        fields(item, {"a", "b", "center", "yxz", "minTravel", "maxTravel", "minAngle", "maxAngle", "spring", "torque",
+                      "iterations"});
         auto& j = settings.joints.emplace_back();
         j.bind = frame(item);
         j.a = index(item, "a", bodies.size());
         j.b = index(item, "b", bodies.size());
+        j.iterations = item.contains("iterations") ? index(item, "iterations", 65) : 0;
         if (!bindings[j.a].mode && !bindings[j.b].mode)
             throw std::invalid_argument("rigidRig needs a dynamic joint endpoint");
         j.minTravel = point(item.at("minTravel"));
