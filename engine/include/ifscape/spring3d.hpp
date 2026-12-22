@@ -26,6 +26,10 @@ struct SpringTick3D {
     bool reset = false;
     static constexpr size_t maxObstacles = 8;
     std::span<const SpringObstacle3D> obstacles{};
+    // Slot 0 is disabled. Save after a step, load without advancing the
+    // clock. The caller restores the corresponding animation and root.
+    static constexpr unsigned maxSlots = 16;
+    unsigned saveSlot{}, loadSlot{};
 };
 
 struct SpringReport3D {

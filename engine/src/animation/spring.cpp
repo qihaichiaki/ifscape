@@ -305,18 +305,50 @@ void project(Particle& p, const SpringProfile::Group& group, const std::vector<C
 }
 } // namespace
 
+struct SpringSlots {
+    std::array<std::shared_ptr<const SpringPose>, SpringTick3D::maxSlots> saved;
+};
+
 SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
                               const std::shared_ptr<const SpringProfile>& profile, const SpringTick3D& tick) {
     if (!(tick.seconds >= 0 && tick.seconds <= .1f && length2(tick.wind) <= 1.e6f))
         throw std::invalid_argument("spring3D expected 0..0.1 seconds and wind within 1000 m/s");
+    if (tick.saveSlot > SpringTick3D::maxSlots || tick.loadSlot > SpringTick3D::maxSlots)
+        throw std::invalid_argument("spring3D slot outside range");
+    if (tick.loadSlot) {
+        if (tick.saveSlot || tick.reset || tick.seconds != 0)
+            throw std::invalid_argument("spring3D loadSlot requires a separate zero-second sample");
+        const auto& slots = mesh.springSlots;
+        if (!slots || !slots->saved[tick.loadSlot - 1] || slots->saved[tick.loadSlot - 1]->profile != profile)
+            throw std::invalid_argument("spring3D missing slot for this actor and profile");
+        mesh.springs = slots->saved[tick.loadSlot - 1];
+        return Spring3D::inspect(mesh);
+    }
+    const auto publish = [&](std::shared_ptr<const SpringPose> pose, bool invalidate) {
+        if (tick.saveSlot) {
+            if (!pose || pose->profile != profile)
+                throw std::invalid_argument("spring3D saveSlot needs a sampled pose");
+            // Copy the small index only. World snapshots and other actors
+            // keep their own immutable bookmarks on divergent timelines.
+            auto slots = !invalidate && mesh.springSlots ? std::make_shared<SpringSlots>(*mesh.springSlots)
+                                                         : std::make_shared<SpringSlots>();
+            slots->saved[tick.saveSlot - 1] = pose;
+            mesh.springSlots = std::move(slots);
+        } else if (invalidate)
+            mesh.springSlots.reset();
+        mesh.springs = std::move(pose);
+    };
     std::array<Obstacle, SpringTick3D::maxObstacles> storage;
     if (tick.obstacles.size() > storage.size())
         throw std::invalid_argument("spring3D expected at most 8 obstacles");
     std::span<Obstacle> obstacles(storage.data(), tick.obstacles.size());
     std::transform(tick.obstacles.begin(), tick.obstacles.end(), obstacles.begin(), prepare);
     if (!tick.reset && (tick.seconds == 0 ||
-        ((profile->soft || profile->rigid) && tick.seconds <= 1.e-6f && mesh.springs && mesh.springs->profile == profile)))
+        ((profile->soft || profile->rigid) && tick.seconds <= 1.e-6f && mesh.springs && mesh.springs->profile == profile))) {
+        if (tick.saveSlot)
+            publish(mesh.springs, false);
         return Spring3D::inspect(mesh);
+    }
 
     const Vec3 origin(actor[3]);
     const glm::mat3 axes(actor);
@@ -362,7 +394,7 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
     report.reset = !prior;
     if (spec.rigid) {
         advanceRigidRig(rig, source, *next, prior, rotation, scale, tick);
-        mesh.springs = std::move(next);
+        publish(std::move(next), !prior);
         return report;
     }
     // Feed the displaced bones to both animated capsules and cloth roots.
@@ -597,7 +629,7 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         diffuse(spec, *next, diffusion);
     }
     report.rmsSpeed = std::sqrt(report.rmsSpeed / float(n + report.mounts));
-    mesh.springs = std::move(next);
+    publish(std::move(next), !prior);
     return report;
 }
 

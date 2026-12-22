@@ -95,16 +95,37 @@ void rigidSkinSupportTests() {
         const auto initial = advance();
         check(!initial.supportImpulses && std::abs(initial.maxShift - .01f) < 1.e-6f &&
               rig.evaluate(actor).matrices[4][3].x == .04f, "skin support fits only the cloth without preloading");
+        SpringTick3D save, load;
+        save.seconds = load.seconds = 0;
+        save.saveSlot = 2;
+        load.loadSlot = 2;
+        advanceSprings(rig, actor, Mat4(1), profile, save);
         auto earlier = actor;
         const auto step = advance();
         const auto state = actor.springs->rigid->history.solved;
         const float a = state[0].center.x + .4f, b = state[1].center.x - .4f;
         check(step.supportImpulses == 1 && !step.surfaceImpulses && a < 0 && b > 0 &&
               std::abs(a+4*b) < 1.e-6f, "skin contact conserves momentum across dynamic groups");
-        actor = earlier;
+        const auto after = actor.springs;
+        advanceSprings(rig, actor, Mat4(1), profile, load);
+        check(actor.springs == earlier.springs, "restore actor bookmark without a solver step");
         advance();
         check(actor.springs->rigid->history.solved[0].center == state[0].center,
               "support constraint has no stale actor multipliers");
+        advanceSprings(rig, actor, Mat4(1), profile, save);
+        advanceSprings(rig, earlier, Mat4(1), profile, load);
+        check(earlier.springs != after && earlier.springs != actor.springs,
+              "previous world snapshots keep their own bookmark");
+        save.reset = true;
+        save.saveSlot = 1;
+        advanceSprings(rig, actor, Mat4(1), profile, save);
+        rejects([&] { advanceSprings(rig, actor, Mat4(1), profile, load); }, "reset clears old bookmarks");
+        load.loadSlot = 1;
+        advanceSprings(rig, actor, Mat4(1), profile, load);
+        load.seconds = .01f;
+        rejects([&] { advanceSprings(rig, actor, Mat4(1), profile, load); }, "load cannot advance simulation");
+        Spring3D::reset(actor);
+        check(!actor.springSlots && !actor.springs, "release all saved states with the actor");
         return a;
     };
     const auto first = run();

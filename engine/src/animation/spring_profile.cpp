@@ -672,5 +672,8 @@ SpringReport3D Spring3D::step(Context& c, const std::string& id, const SpringTic
 
 SpringReport3D Spring3D::inspect(const Mesh& mesh) { return mesh.springs ? mesh.springs->report : SpringReport3D{}; }
 
-void Spring3D::reset(Mesh& mesh) { mesh.springs.reset(); }
+void Spring3D::reset(Mesh& mesh) {
+    mesh.springs.reset();
+    mesh.springSlots.reset();
+}
 } // namespace ifscape
