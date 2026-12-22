@@ -132,6 +132,33 @@ return {
     sample.step(throwTest, c.contacts);
     check(c.contacts.empty() && close(load.velocity.x, 73), "no stale contacts or repeated substep load");
 
+    // With default density these tensors are below Jolt's fallback threshold.
+    // Rotate the box so its smallest local moment is about world Y.
+    World miniatures;
+    auto& toy = miniatures.create("toy");
+    auto& small = toy.body3d.emplace();
+    small.type = "dynamic";
+    small.gravity = small.lockRotation = false;
+    small.size = {.06f, .03f, .02f};
+    toy.rotation.z = 90;
+    const float ixx = .06f * .03f * .02f * (.03f * .03f + .02f * .02f) / 12;
+    miniatures.angularImpulse3D("toy", {0, ixx, 0});
+    sample.step(miniatures, c.contacts);
+    check(close(glm::radians(small.angularVelocity.y), 1), "small box retains its principal moments in body space");
+    small.shape = "sphere";
+    small.size = Vec3(.1f);
+    small.angularVelocity = Vec3(0);
+    constexpr float radius = .05f;
+    const float mass = (4.f / 3) * std::numbers::pi_v<float> * radius * radius * radius;
+    miniatures.angularImpulse3D("toy", {0, 0, .4f * mass * radius * radius});
+    sample.step(miniatures, c.contacts);
+    check(close(glm::radians(small.angularVelocity.z), 1), "small sphere retains its authored radius for inertia");
+    small.size = Vec3(1.e-16f);
+    rejects([&] { sample.sync(miniatures); }, "reject mass underflow before handing a body to Jolt");
+    small.size = Vec3(.1f);
+    sample.sync(miniatures);
+    check(sample.count() == 1, "recover from invalid miniature shape");
+
     // Distinguish near pairs from a collision that the solver is about to stop.
     ball.position = {0, .51f, 0};
     sphere.gravity = false;
