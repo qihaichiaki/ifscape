@@ -64,6 +64,43 @@ void rigidRigProxyTests() {
     check(advance(shared, other, Vec3(0), nullptr) == 0, "rigidRig unused scenery has no active contacts");
 }
 
+void rigidRigRedundantJointTests() {
+    // A seam constrained along X by two animation anchors. Loading only
+    // one anchor produces equal and opposite impulses. Once at rest, a
+    // small change of basis must not release that old load along free Y.
+    articulation::Settings settings;
+    settings.iterations = 10;
+    settings.substeps = 1;
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& body = settings.bodies.emplace_back();
+        body.bind = {Vec3(0), glm::quat(1, 0, 0, 0)};
+        body.size.x = .1f;
+        body.mass = 1;
+        body.mode = i == 2;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& joint = settings.joints.emplace_back();
+        joint.bind = settings.bodies[i].bind;
+        joint.a = i;
+        joint.b = 2;
+        joint.minTravel = Vec3(0, 1, 1); // reversed bounds are free
+        joint.minAngle = Vec3(1);
+    }
+    auto solver = articulation::create(settings);
+    articulation::History state;
+    for (int tick = 0; tick < 1810; ++tick) {
+        articulation::History next;
+        next.targets.assign(3, settings.bodies.front().bind);
+        next.targets[0].center.x = std::min(tick, 12) * .0005f;
+        if (tick >= 1800)
+            next.targets[0].rotation = glm::angleAxis(.06f, Vec3(0, 0, 1));
+        SpringReport3D report;
+        solver->step(next, tick ? &state : nullptr, Vec3(0), 1, {}, report);
+        state = std::move(next);
+    }
+    check(std::abs(state.solved[2].center.y) < .005f, "rigidRig redundant anchors cannot launch a resting seam");
+}
+
 void grantLoadTests() {
     using animation::GrantTransform;
     using articulation::Frame;
@@ -345,6 +382,7 @@ void rigidRigTests() {
     grantLoadTests();
     rigidSkinSupportTests();
     rigidRigProxyTests();
+    rigidRigRedundantJointTests();
     using namespace animation;
     auto rig = ribbonRig();
     Mesh mesh;

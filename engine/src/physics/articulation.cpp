@@ -87,6 +87,12 @@ void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body&
         }
     }
     auto* constraint = static_cast<JPH::SixDOFConstraint*>(s.Create(a, b));
+    // In a redundant lattice, opposing impulses can cancel in velocity
+    // space and therefore survive every iteration. Reapplying them in
+    // the next pose's changed joint frames then injects energy. Give the
+    // initial guess a finite memory (~231 solves per half-life), keeping
+    // the sustained load on long chains. Do not damp the solved velocity.
+    constraint->SetWarmStartFactor(.997f);
     for (int k = 0; k < 6; ++k)
         if (motors & (1u << k))
             constraint->SetMotorState(Six::EAxis(k), JPH::EMotorState::Position);

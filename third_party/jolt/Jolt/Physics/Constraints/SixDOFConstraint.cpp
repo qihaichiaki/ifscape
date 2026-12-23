@@ -608,6 +608,8 @@ void SixDOFConstraint::ResetWarmStart()
 
 void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio)
 {
+	inWarmStartImpulseRatio *= mWarmStartFactor;
+
 	// Warm start translation motors
 	if (mTranslationMotorActive)
 		for (int i = 0; i < 3; ++i)

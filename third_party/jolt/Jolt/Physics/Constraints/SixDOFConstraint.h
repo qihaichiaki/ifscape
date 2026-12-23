@@ -129,6 +129,9 @@ public:
 	virtual void				RestoreState(StateRecorder &inStream) override;
 	virtual Ref<ConstraintSettings> GetConstraintSettings() const override;
 
+	/// Ifscape: fraction of the previous solve's impulses to reuse as the next initial guess.
+	void						SetWarmStartFactor(float inFactor)							{ JPH_ASSERT(inFactor >= 0.0f && inFactor <= 1.0f); mWarmStartFactor = inFactor; }
+
 	// See: TwoBodyConstraint
 	virtual Mat44				GetConstraintToBody1Matrix() const override					{ return Mat44::sRotationTranslation(mConstraintToBody1, mLocalSpacePosition1); }
 	virtual Mat44				GetConstraintToBody2Matrix() const override					{ return Mat44::sRotationTranslation(mConstraintToBody2, mLocalSpacePosition2); }
@@ -231,6 +234,8 @@ private:
 	inline bool					HasFriction(EAxis inAxis) const								{ return !IsFixedAxis(inAxis) && mMaxFriction[inAxis] > 0.0f; }
 
 	// CONFIGURATION PROPERTIES FOLLOW
+
+	float						mWarmStartFactor = 1.0f;
 
 	// Local space constraint positions
 	Vec3						mLocalSpacePosition1;

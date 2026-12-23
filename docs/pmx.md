@@ -127,6 +127,7 @@ local r = c.spring3D("bell", "assets/bell.physics.json", {seconds=dt, reset=tele
 - PMX 的自由轴在 Jolt 中显式留空。非零锁定平移进入锚点。活动轴的弹簧用位置马达。Jolt 的[六自由度约束](https://jrouwe.github.io/JoltPhysics/class_six_d_o_f_constraint_settings.html)用扭转和四棱锥摆角表示角限位，与 [Bullet 的 XYZ 角和弹簧马达](https://github.com/bulletphysics/bullet3/blob/master/src/BulletDynamics/ConstraintSolver/btGeneric6DofSpringConstraint.cpp)在大角度和复合约束下会产生差异。
 - 模式 0 跟随动画，1 写回位置与旋转，2 保持相对父级的动画平移。多刚体同骨时保留所有质量和关节，按文件顺序取最后一个动态写入者。支持由动态骨直接驱动的位移和旋转追加。动作端负责其余追加、IK 与轴约束。避免在同一写入骨上再次叠加预制次级曲线。
 - 每 1/60 秒的 `substeps` 是物理子步数，`warmup` 是复位时的预热子步数。Jolt 在约束岛内使用最大的速度迭代数 `iterations`。`rigid_profile` 对同一骨骼上多个动态体相连的岛至少使用 `coupled_iterations` 次迭代，默认 18。其运动学支点的 `priority` 为 1，在普通关节之后解算，减小冗余约束下的锚点误差。
+- 六自由度关节在每个子步用上一子步冲量的 99.7% 作为迭代初值，仍按步长比换算。闭合衣片受压时，多条约束能产生互相抵消的冲量，速度误差接近零也无法消除它们。全量复用会让这部分载荷不断积累，关节轴转动时又转成额外动能。按子步衰减初值后，过期分量约 231 次求解减半，当前的承重和碰撞仍由本步迭代求出。该处理只用于 `rigidRig` 关节，风力、刚体速度、蒙皮反力与普通场景约束均沿用原有计算。
 - 保留三轴完整的根速度变化，并平均分到子步。单位时间内的速度变化由真实位移求出，求解器不需要游戏的跳跃重力配置。刚体可设 `wind` 作为将场景风速换为外加速度的增益，默认 0，静风不引入额外阻尼。场景接触由 [spring3D](spring3d.md) 的 `obstacles` 提供，保留掩码为零的物体不参与接触这一约定。
 - 报告的 `rigidBodies`、`constraints`、`rigidSubsteps` 给出实际刚体、有效连接和本次子步数。首尾同一刚体的连接只保留源记录。`joints` 是独立驱动骨数，`contacts` 是末子步接触流形数，`maxOffset` 和 `rmsSpeed` 以驱动骨原点计。检查摆动幅度时也应测量实际蒙皮末端。
 
