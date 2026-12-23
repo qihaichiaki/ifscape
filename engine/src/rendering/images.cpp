@@ -206,9 +206,11 @@ void Textures::trim(const Assets::Names& keep, std::set<const Texture*>& referen
 #endif
     std::erase_if(cache_, [&](const auto& row) { return !referenced.contains(&row.second); });
 }
-size_t Textures::bytes() const {
-    size_t total=white_.bytes;
-    for (const auto& [key,t]:cache_) total+=t.bytes;
-    return total;
+TextureStats Textures::stats() const {
+    TextureStats result;
+    result.add(white_.width, white_.height, white_.bytes);
+    for (const auto& [key, t] : cache_)
+        result.add(t.width, t.height, t.bytes);
+    return result;
 }
 } // namespace ifscape::render

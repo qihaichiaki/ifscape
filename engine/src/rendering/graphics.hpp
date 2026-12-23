@@ -42,6 +42,29 @@ struct FrameSample {
     double waitMs{}, readbackMs{};
 };
 
+// Measure resident level zero, independent of the device limit, selected
+// mip or file encoding. Backends pass each allocation once, without aliases.
+struct TextureStats {
+    size_t bytes{}, count{};
+    int width{}, height{};
+
+    void add(int w, int h, size_t allocation) {
+        bytes += allocation;
+        const size_t area = size_t(w) * h, largest = size_t(width) * height;
+        if (area > largest || (area == largest && w > width)) {
+            width = w;
+            height = h;
+            count = 0;
+        }
+        if (width == w && height == h)
+            ++count;
+    }
+    void describe(Json& out) const {
+        out["textureBytesEstimate"] = bytes;
+        out["largestTexture"] = {{"width", width}, {"height", height}, {"count", count}};
+    }
+};
+
 // The simulation does not need a window, a GPU, or a renderer to exist.
 struct Graphics {
     virtual ~Graphics() = default;

@@ -31,6 +31,13 @@ def png(pixels):
     return target.getvalue()
 
 
+def plate(image):
+    mesh = SurfaceMesh("plate")
+    mesh.mat = "sample"
+    mesh.face([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], "ffffff", uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
+    return BinaryScene(mesh, materials={"sample": {"texture": image, "unlit": True}}).bytes()
+
+
 def fixture(root):
     art = root / "assets/tiles"
     art.mkdir(parents=True, exist_ok=True)
@@ -41,11 +48,7 @@ def fixture(root):
     noise = np.random.default_rng(2026).integers(0, 256, (128, 128, 3), dtype="u1")
     (art / "raw.png").write_bytes(png(noise))
     (art / "tiny.png").write_bytes(png(noise[:32, :32]))
-    mesh = SurfaceMesh("plate")
-    mesh.mat = "sample"
-    mesh.face([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], "ffffff", uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
-    model = BinaryScene(mesh, materials={"sample": {"texture": image, "unlit": True}})
-    (art / "plate.glb").write_bytes(model.bytes())
+    (art / "plate.glb").write_bytes(plate(image))
     write_json(
         art / "embedded.gltf",
         {
@@ -149,6 +152,17 @@ def main():
     original, reference = frame("source")
     gpu = original["gpu"]
     require(gpu["textureAliases"] == 1 and original["residentBytes"] < original["bytes"], "duplicate upload")
+    # Exercise the 8K axis on embedded PNGs without requiring a 341 MiB
+    # allocation on every test GPU. Keep the BC7 fixture unchanged.
+    model = binary / "data/assets/tiles/plate.glb"
+    initial = model.read_bytes()
+    try:
+        model.write_bytes(plate(png(np.full((64, 8192, 3), [12, 96, 220], dtype="u1"))))
+        wide, _ = frame("wide")
+        largest = wide["gpu"]["largestTexture"]
+        require(largest == {"width": 8192, "height": 64, "count": 1}, largest)
+    finally:
+        model.write_bytes(initial)
     if not gpu["device"]["compute"]:
         print("Validated source path without BC7 support.")
         return

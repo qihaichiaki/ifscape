@@ -103,11 +103,11 @@ class Renderer final : public FrameRenderer {
         Json result = {{"renderer", reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
                        {"version", reinterpret_cast<const char*>(glGetString(GL_VERSION))},
                        {"textures", textures_.count()},
-                       {"textureBytesEstimate", textures_.bytes()},
                        {"textureAliases", textures_.aliases()},
                        {"textureBytesSaved", textures_.sharedBytes()},
                        {"objects", liveObjects},
                        {"glyphs", canvas_.glyphCount()}};
+        textures_.stats().describe(result);
         textures_.describeCooked(result);
         textures_.describeStream(result);
 #ifdef __EMSCRIPTEN__

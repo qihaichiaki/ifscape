@@ -110,7 +110,7 @@ public:
 #endif
     const Texture& white() const { return white_; }
     size_t count() const { return cache_.size()+1; }
-    size_t bytes() const;
+    TextureStats stats() const;
     size_t aliases() const { return aliases_.size(); }
     size_t sharedBytes() const { return sharedBytes_; }
     void trim(const Assets::Names& keep, std::set<const Texture*>& referenced);

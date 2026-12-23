@@ -168,13 +168,14 @@ void Images::trim(const Assets::Names& keep) {
 void Images::stats(Json& result) const {
     describeStream(result);
     std::set<const Texture*> unique;
-    size_t bytes{}, saved{}, compressed{}, levels{}, blocks{};
+    TextureStats sizes;
+    size_t saved{}, compressed{}, levels{}, blocks{};
     for (const auto& [key, tex] : names_) {
         if (!unique.insert(tex.get()).second) {
             saved += tex->bytes;
             continue;
         }
-        bytes += tex->bytes;
+        sizes.add(tex->width, tex->height, tex->bytes);
         if (tex->compressed) {
             ++blocks;
             compressed += tex->bytes;
@@ -182,7 +183,7 @@ void Images::stats(Json& result) const {
         }
     }
     result["textures"] = unique.size();
-    result["textureBytesEstimate"] = bytes;
+    sizes.describe(result);
     result["textureAliases"] = names_.size() - unique.size();
     result["textureBytesSaved"] = saved;
     if (index_ && (!index_->files.empty() || !error_.empty())) {

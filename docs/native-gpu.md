@@ -20,6 +20,10 @@ python ifscape.py run $p --renderer d3d12
 
 ## 看懂运行数据
 
+用 `inspect --renderer d3d12 --render --frames 1 --select /resources/gpu/largestTexture` 查看已上传贴图中像素数最多的那一张的宽高和同尺寸贴图数量。按第 0 级 mip 的像素数比较，面积相同时优先取较宽的尺寸。多个材质复用同一张贴图只计一次。OpenGL 也提供这项统计。设备支持的最大边长另见 `device.maxTextureSize`。
+
+Windows 的 D3D12 材质路径支持 8192 × 8192 的 PNG，包括 GLB 内嵌图。保留源文件时可直接嵌入原始字节。未启用 BC7 时，一张这样的 RGBA8 贴图首级占 256 MiB，连同完整 mip 链约占 341 MiB。可结合 `textureBytesEstimate` 和 `memory.textures` 检查资源用量。开发版反馈对照截图的 4096 像素上限仅用于该截图流程。
+
 模型解码、动作求值、地形、实例文件、光照探针、文字排版和截图编码由引擎共用。D3D12 将几何和实例留在显存，使用[动态资源索引](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html)、反向深度和线性 HDR。显卡按视锥和距离筛选每个实例，再[生成并执行绘制参数](https://learn.microsoft.com/en-us/windows/win32/direct3d12/indirect-drawing)。半透明物件先按远近排序。
 
 载入场景时，大于一页的预加载批次在 GPU 复制完成后立即归还上传缓冲。这样大纹理的回收成本计入载入时间，避免在前几帧轮换缓冲时停顿。可见的 D3D12 窗口在模拟计时开始前绘制初始场景并建立交换链。正常绘制和流式加载仍然异步提交。
