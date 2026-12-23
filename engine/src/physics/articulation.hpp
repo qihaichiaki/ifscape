@@ -1,4 +1,5 @@
 #pragma once
+#include "part_filter.hpp"
 #include <ifscape/spring3d.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <optional>
@@ -15,6 +16,7 @@ struct Body {
     unsigned mode{}, shape{}, group{}, mask{};
     Vec3 size{0};
     float mass{}, drag{}, spin{}, friction{}, restitution{}, wind{};
+    PartFilter filter;
 };
 struct Joint {
     Frame bind;
@@ -32,6 +34,7 @@ struct History {
     std::string snapshot;
     // Checkpoint numbers are private to one profile, never actor addresses.
     uint64_t checkpoint{};
+    uint32_t disabledParts{};
     Vec3 origin{0}, velocity{0};
 };
 // Optional contacts on a skinned surface finer than the authored

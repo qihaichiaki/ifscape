@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rig.hpp"
+#include "physics/part_filter.hpp"
 #include <ifscape/spring3d.hpp>
 
 namespace ifscape::articulation { class SkinShape; }
@@ -85,6 +86,7 @@ struct SpringProfile {
     struct Support {
         struct Point {
             size_t first{}, count{};
+            articulation::PartFilter filter;
         };
         std::shared_ptr<const articulation::SkinShape> shape;
         std::vector<Point> vertices, samples, outerFit;
@@ -93,6 +95,7 @@ struct SpringProfile {
         Vec3 insideOffset{0};
         float radius{}, thickness{}, compliance{}, friction{}, stiffness{}, dissipation{};
         bool reverse{}, fitSamples{}, continuous{}, sweepOuter{};
+        articulation::PartFilter filter;
     };
     struct SkinContact {
         size_t first{}, count{};
@@ -102,6 +105,7 @@ struct SpringProfile {
         bool anchorA{}; // sample the moving support, only load side B
         size_t patch{};
         float maxStretch{}; // optional upper bound relative to the posed edge, rigidRig only
+        articulation::PartFilter filter;
     };
     struct Binding {
         size_t node{}, link{};

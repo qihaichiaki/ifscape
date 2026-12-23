@@ -145,7 +145,7 @@ def problems(value, *, embedded=False, library=False):
                 or (key not in ("normalScale", "clearcoatNormalScale", "sway") and data > 1)
             ):
                 yield key, "invalid material factor"
-        elif key == "pin":
+        elif key in ("pin", "visible"):
             if not isinstance(data, bool):
                 yield key, "expected a boolean"
         else:

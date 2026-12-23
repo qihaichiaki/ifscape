@@ -54,8 +54,9 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
     const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), path); };
     for (const auto& item : bodies) {
         fields(item, {"node", "mode", "shape", "group", "mask", "mass", "drag", "spin", "friction", "restitution",
-                      "size", "center", "yxz", "wind"});
+                      "size", "center", "yxz", "wind", "parts", "unlessParts", "anyParts"});
         auto& b = settings.bodies.emplace_back();
+        b.filter = partFilter(item);
         b.bind = frame(item);
         b.mode = index(item, "mode", 3);
         b.shape = index(item, "shape", 3);
@@ -82,7 +83,7 @@ RigidRig::RigidRig(const Rig& rig, const std::string& path, const Json& data) {
             if (b.mode)
                 driver[i] = int(bindings.size());
         }
-        bindings.push_back({i, b.mode, offset});
+        bindings.push_back({i, b.mode, offset, b.filter});
     }
     for (const auto& item : joints) {
         fields(item, {"a", "b", "center", "yxz", "minTravel", "maxTravel", "minAngle", "maxAngle", "spring", "torque",
@@ -191,10 +192,11 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
         rig.appendPose(source, rig.hierarchy);
     }
     auto& state = out->history;
+    state.disabledParts = tick.disabledParts;
     state.targets.reserve(spec.bindings.size());
     auto& report = next.report;
     report.reset = !previous;
-    report.joints = spec.count;
+    const auto active = [&](int d) { return spec.bindings[d].filter.active(tick.disabledParts); };
     for (const auto& b : spec.bindings) {
         Mat4 pose = b.node >= 0 ? source.matrices.at(b.node) : Mat4(1);
         // A collider attached below a physics grant sees the last completed
@@ -223,8 +225,9 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
     // An append source may appear after its receiving bone in glTF order.
     for (auto i : spec.order) {
         int d = spec.driver[i];
-        if (d < 0)
+        if (d < 0 || !active(d))
             continue;
+        ++report.joints;
         const auto& b = spec.bindings[d];
         const auto& f = state.solved[d];
         const auto& animated = source.matrices[i];
@@ -240,7 +243,8 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
         const auto inherited = parent >= 0 ? out->correction[parent] : Mat4(1);
         const auto pivot = source.matrices[i][3];
         auto& change = out->correction[i];
-        if (d == -1)
+        if (d == -1 || (d >= 0 && !active(d)) ||
+            (d < -1 && !active(spec.driver[spec.grants[-d - 2].source])))
             change = inherited;
         else if (d < 0) {
             const auto& g = spec.grants[-d - 2];
@@ -260,7 +264,7 @@ void advanceRigidRig(const Rig& rig, Pose& source, SpringPose& next, const Sprin
                 change[3] += inherited * pivot - change * pivot;
             const auto offset = Vec3(change * pivot - pivot) * scale;
             report.maxOffset = std::max(report.maxOffset, glm::length(offset));
-            if (previous && tick.seconds > 1.e-6f) {
+            if (previous && tick.seconds > 1.e-6f && spec.bindings[d].filter.active(previous->history.disabledParts)) {
                 auto v = (Vec3((change - previous->correction[i]) * pivot) * scale) / tick.seconds;
                 report.rmsSpeed += glm::dot(v, v);
             }

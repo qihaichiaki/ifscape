@@ -151,10 +151,11 @@ void SkinConstraint::prepare(Surface& surface, std::span<JPH::Body* const> bodie
     // inertia in the batch is the limb. The owner receives no impulse.
     owner = terms.empty() ? nullptr : terms.front().body;
     if (!owner && !rows.empty()) {
-        const auto i = std::find_if(bodies.begin(), bodies.end(), [](auto* b) { return b->IsDynamic(); });
-        if (i == bodies.end())
-            throw std::invalid_argument("skin constraint needs an active island");
-        owner = *i;
+        const auto i = std::find_if(bodies.begin(), bodies.end(), [](auto* b) { return b->IsDynamic() && b->IsActive(); });
+        if (i != bodies.end())
+            owner = *i;
+        else
+            rows.clear(); // the last dynamic part has been removed
     }
 }
 

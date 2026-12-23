@@ -657,12 +657,13 @@ void inertia(Context& c, const std::string& id, const Json& options) {
 }
 
 Json Animations::spring(Context& c, const std::string& id, const std::string& path, const Json& options) {
-    fields(options, {"seconds", "wind", "reset", "obstacles", "saveSlot", "loadSlot"});
+    fields(options, {"seconds", "wind", "reset", "obstacles", "saveSlot", "loadSlot", "disabledParts"});
     SpringTick3D tick;
     tick.seconds = c.frozen ? 0.f : number(options, "seconds", tick.seconds);
     tick.reset = options.value("reset", false);
     tick.saveSlot = unsigned(integer(options, "saveSlot", 0, SpringTick3D::maxSlots));
     tick.loadSlot = unsigned(integer(options, "loadSlot", 0, SpringTick3D::maxSlots));
+    tick.disabledParts = uint32_t(integer(options, "disabledParts", 0, UINT32_MAX));
     if (options.contains("wind"))
         tick.wind = point(options.at("wind"));
     std::array<SpringObstacle3D, SpringTick3D::maxObstacles> obstacles;

@@ -35,12 +35,15 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     const auto& spec = *next.profile;
     const auto& fit = *spec.rigid;
     const auto& samples = spec.samples;
+    const auto disabled = pose.history.disabledParts;
+    const auto activeCarrier = [&](size_t i) { return fit.bindings[fit.driver[i]].filter.active(disabled); };
     auto& shifts = pose.shifts;
     shifts.resize(fit.driver.size(), Vec3(0));
     if (previous && fit.release > 0) {
         const float decay = std::exp2(-seconds / fit.release);
         for (auto i : fit.order)
-            shifts[i] = previous->shifts[i] * decay;
+            if (fit.carrier[i] == i && activeCarrier(i))
+                shifts[i] = previous->shifts[i] * decay;
     }
     const auto point = [&](size_t i, Vec3 offset) {
         return Vec3(pose.correction[i] * (source.matrices[i] * Vec4(offset, 1)));
@@ -73,7 +76,7 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
             const auto& w = samples.influences[k];
             const Vec4 x = source.matrices[w.node] * Vec4(w.offset, 1);
             v.posed += Vec3(pose.correction[w.node] * x) * w.weight;
-            if (w.link && !(anchorA && w.weight < 0))
+            if (w.link && activeCarrier(*w.link) && !(anchorA && w.weight < 0))
                 v.add(*w.link, w.weight);
             if (normal)
                 v.normal += Vec3(x) * w.weight;
@@ -95,6 +98,8 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     std::vector<Sheet> sheets;
     std::vector<Sample> supported;
     for (const auto& c : samples.supports) {
+        if (!c.filter.active(disabled))
+            continue;
         if (!c.inside && !c.fitSamples)
             continue; // pressure-only pair, no independent render displacement
         if (c.inside) {
@@ -104,14 +109,17 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
             sheet.probes.reserve(c.samples.size());
             sheet.outer.reserve(c.outerFit.size());
             sheet.mesh.resize(c.vertices.size());
-            sheet.points.resize(c.samples.size());
-            for (const auto& [first, count] : c.vertices)
-                prepare(sheet.vertices.emplace_back(), first, count, 0, false, false);
-            for (const auto& [first, count] : c.samples)
-                prepare(sheet.probes.emplace_back(), first, count, c.compliance, false, false);
+            for (const auto& v : c.vertices)
+                prepare(sheet.vertices.emplace_back(), v.first, v.count, 0, false, false);
+            for (const auto& v : c.samples)
+                if (v.filter.active(disabled))
+                    prepare(sheet.probes.emplace_back(), v.first, v.count, c.compliance, false, false);
+            sheet.points.resize(sheet.probes.size());
             // The driven envelope follows the final joint poses. It
             // resolves the visual skin only, never a second contact load.
-            for (const auto& [first, count] : c.outerFit) {
+            for (const auto& [first, count, filter] : c.outerFit) {
+                if (!filter.active(disabled))
+                    continue;
                 Sample v;
                 prepare(v, first, count, 0, false, false);
                 sheet.outer.push_back(v.posed);
@@ -121,9 +129,9 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         std::vector<Vec3> mesh;
         std::vector<articulation::SkinShape::Bounds> bounds;
         mesh.reserve(c.vertices.size());
-        for (const auto& [first, count] : c.vertices) {
+        for (const auto& vertex : c.vertices) {
             Sample v;
-            prepare(v, first, count, 0, false, false);
+            prepare(v, vertex.first, vertex.count, 0, false, false);
             mesh.push_back(v.posed);
         }
         c.shape->refit(mesh, bounds);
@@ -131,7 +139,9 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         probes.reserve(c.samples.size());
         const auto start = supported.size();
         supported.reserve(start + c.samples.size());
-        for (const auto& [first, count] : c.samples) {
+        for (const auto& [first, count, filter] : c.samples) {
+            if (!filter.active(disabled))
+                continue;
             Sample v;
             prepare(v, first, count, c.compliance, false, false);
             if (v.count) {
@@ -156,11 +166,16 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     for (size_t i = 0; i < points.size(); ++i) {
         const auto& c = samples.contacts[i];
         auto& v = points[i];
-        prepare(v, c.first, c.count, c.compliance, !c.mask, c.anchorA);
         if (c.mask)
             ++split;
-        else if (c.maxStretch > 0) {
+        else if (c.maxStretch > 0)
             edges = std::min(edges, i);
+        if (!c.filter.active(disabled))
+            continue;
+        prepare(v, c.first, c.count, c.compliance, !c.mask, c.anchorA);
+        if (c.mask)
+            continue;
+        if (c.maxStretch > 0) {
             // Limit only additional strain introduced by surface pressure.
             // Never pull an unconstrained simulated edge towards the bind pose.
             v.gap = std::max(glm::length(v.posed), glm::length(v.normal) * c.maxStretch);
@@ -263,7 +278,7 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         size_t active = 0;
         for (size_t i = start; i < end; ++i) {
             const auto& c = samples.contacts[i];
-            if (mask && !(mask & c.mask))
+            if (!c.filter.active(disabled) || (mask && !(mask & c.mask)))
                 continue;
             const auto& v = points[i];
             Vec3 at = v.posed;
@@ -313,6 +328,8 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
         if (!active)
             break;
         for (auto [a, b] : fit.edges) {
+            if (!activeCarrier(a) || !activeCarrier(b))
+                continue;
             loads[a].adjacent += shifts[b];
             loads[a].neighbours++;
             loads[b].adjacent += shifts[a];
@@ -333,7 +350,7 @@ void fitRigidSkin(const Pose& source, SpringPose& next, RigidPose& pose, const R
     if (previous && fit.response > 0) {
         const float retained = std::exp2(-seconds / fit.response);
         for (auto i : fit.order)
-            if (fit.carrier[i] == i)
+            if (fit.carrier[i] == i && activeCarrier(i))
                 shifts[i] = glm::mix(shifts[i], previous->shifts[i], retained);
     }
     float peak2 = 0;

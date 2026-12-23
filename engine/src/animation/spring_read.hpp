@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/part_filter.hpp"
 #include <ifscape/ifscape.hpp>
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,20 @@ inline void fields(const Json& data, std::initializer_list<std::string_view> key
     for (const auto& [key, value] : data.items())
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             throw std::invalid_argument("unknown spring3D field: " + key);
+}
+inline articulation::PartFilter partFilter(const Json& data) {
+    const auto mask = [&](const char* key) -> uint32_t {
+        const auto i = data.find(key);
+        if (i == data.end())
+            return 0;
+        if (!i->is_number_integer() || i->get<uint64_t>() > UINT32_MAX)
+            throw std::invalid_argument(std::string("rigidRig expected unsigned part mask: ") + key);
+        return i->get<uint32_t>();
+    };
+    articulation::PartFilter filter{mask("parts"), mask("unlessParts"), mask("anyParts")};
+    if ((filter.parts & filter.unlessParts) || (filter.anyParts && !(filter.anyParts & ~filter.unlessParts)))
+        throw std::invalid_argument("rigidRig conflicting part masks");
+    return filter;
 }
 inline float number(const Json& data, const char* key, float fallback, float min, float max) {
     const auto i = data.find(key);

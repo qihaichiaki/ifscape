@@ -182,6 +182,8 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
         const bool skinned=p.skin>=0;
         const auto world=skinned?matrix:matrix*pose->matrices[p.node];
         const auto& s=settings(p.material,mesh);
+        if (!s.visible)
+            continue;
         const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
             (overrideTexture?overrideTexture:p.material.base);
         const auto* palette=skinned?&pose->palettes[p.skin]:nullptr;

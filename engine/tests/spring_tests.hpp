@@ -192,6 +192,33 @@ void rigidSkinSupportTests() {
     };
     const auto first = run();
     auto& contact = data["skinContacts"][0];
+    {
+        // Independent sample ranges must not leak velocity into another
+        // surface when the compacted pressure array changes size.
+        auto optional = data;
+        auto& sheet = optional["skinContacts"][0];
+        sheet["unlessParts"] = 4;
+        sheet["sampleParts"] = Json::parse(R"([{"count":1,"parts":1}])");
+        optional["bodies"][0]["parts"] = 1;
+        const auto build = [&] { return std::make_shared<const SpringProfile>(rig, mesh.model, optional); };
+        auto actor = mesh;
+        auto profile = build();
+        const auto step = [&](unsigned disabled) {
+            SpringTick3D tick;
+            tick.disabledParts = disabled;
+            return advanceSprings(rig, actor, Mat4(1), profile, tick);
+        };
+        check(!step(0).skinContacts && !step(0).supportImpulses, "conditional support initially absent");
+        check(step(4).supportImpulses == 1, "alternative skin receives pressure when its cover is off");
+        const auto pad = actor.springs->rigid->history.solved[1].center.x;
+        const auto off = step(5);
+        check(!off.reset && !off.supportImpulses && !off.skinContacts && off.maxShift == 0 && off.rigidBodies == 1 &&
+                  actor.springs->rigid->history.solved[1].center.x > pad,
+              "removing probes releases pressure without stopping the supporting body");
+        check(step(4).rigidBodies == 2, "reinserting a panel restores its samples");
+        sheet["sampleParts"][0]["count"] = 2;
+        rejects(build, "invalid skin part range");
+    }
     auto sample = contact["samples"][0];
     contact["samples"].push_back(sample);
     check(run() == first, "duplicate seam points do not multiply paired impulses");
@@ -227,7 +254,7 @@ void rigidSkinSupportTests() {
     const auto build = [&] { return std::make_shared<const SpringProfile>(rig, mesh.model, arm); };
     // Entirely through the moving face in one solver step. The pulse
     // must be absent for a parallel miss, a back face and a retreat.
-    const auto crossing = [&](bool continuous, bool exterior, float start, float end, float y) {
+    const auto crossing = [&](bool continuous, bool exterior, float start, float end, float y, unsigned disabled = 0) {
         auto source = arm;
         auto& c = source["skinContacts"][0];
         auto& s = c["support"];
@@ -239,6 +266,9 @@ void rigidSkinSupportTests() {
                 source.erase("drives");
             s["outerFit"] = {{"samples", c["samples"]}, {"continuous", continuous}};
             c["samples"] = Json::parse(R"([[{"node":"l-mid","offset":[-0.35,0,0]}]])");
+            source["bodies"][0]["parts"] = 1;
+            c["sampleParts"] = Json::parse(R"([{"count":1,"parts":1}])");
+            s["outerFit"]["sampleParts"] = Json::parse(R"([{"count":1,"parts":2}])");
         } else {
             s["continuous"] = continuous;
             s["stiffness"] = 500;
@@ -247,9 +277,11 @@ void rigidSkinSupportTests() {
         Mesh actor = mesh;
         auto profile = std::make_shared<const SpringProfile>(rig, mesh.model, source);
         rig.nodes[6].translation = {start, y, 0};
-        advanceSprings(rig, actor, Mat4(1), profile, {});
+        SpringTick3D tick;
+        tick.disabledParts = disabled;
+        advanceSprings(rig, actor, Mat4(1), profile, tick);
         rig.nodes[6].translation.x = end;
-        const auto report = advanceSprings(rig, actor, Mat4(1), profile, {});
+        const auto report = advanceSprings(rig, actor, Mat4(1), profile, tick);
         rig.nodes[6].translation = Vec3(0);
         return report;
     };
@@ -264,6 +296,10 @@ void rigidSkinSupportTests() {
                   !crossing(true, exterior, -.053f, 0, 0).supportImpulses,
               "swept skin rejects back travel, lateral misses and a close but open gap");
     }
+    const auto single = crossing(true, true, -.053f, .05f, 0, 1);
+    check(single.rigidBodies == 1 && single.supportImpulses == 1 && single.trackedImpulses == 1 &&
+              !crossing(true, true, -.053f, .05f, 0, 3).supportImpulses,
+          "exterior contacts remain independently selectable without an inner layer");
     pad["continuous"] = true;
     pad["inside"] = "r";
     rejects(build, "continuous support requires an oriented patch");
@@ -421,6 +457,31 @@ void rigidRigTests() {
     advance(fork, identity);
     check(rig.evaluate(fork).matrices == pose.matrices && rig.evaluate(fork).matrices == pose.matrices,
           "rigidRig checkpoint resumes independently after another actor and repeat sampling");
+    {
+        auto optional = source;
+        optional["bodies"][1]["anyParts"] = 3;
+        const auto shared = compile(optional);
+        auto actor = mesh;
+        const auto step = [&](Mesh& instance, unsigned disabled) {
+            SpringTick3D tick;
+            tick.disabledParts = disabled;
+            return advanceSprings(rig, instance, identity, shared, tick);
+        };
+        step(actor, 0);
+        auto copy = actor;
+        const auto detached = step(actor, 3);
+        check(!detached.reset && !detached.joints && !detached.constraints && detached.rigidBodies == 1 &&
+                  rig.evaluate(actor).matrices == rig.bindPose.matrices,
+              "optional body and its grants and constraints are absent");
+        const auto remaining = step(copy, 1);
+        check(remaining.constraints == 1 && remaining.rigidBodies == 2 && rig.evaluate(copy).matrices == pose.matrices,
+              "another actor keeps the shared attachment with one piece equipped");
+        const auto attached = step(actor, 0);
+        check(!attached.reset && attached.constraints == 1 && rig.evaluate(actor).matrices == pose.matrices,
+              "reattach in the current pose without stale warm start");
+        optional["bodies"][1]["parts"] = -1;
+        rejects([&] { compile(optional); }, "reject invalid body part mask");
+    }
 
     // A skin sample at the end of a non-driven tip transfers its load to
     // the nearest translating body. The grant uses the unprojected motion.

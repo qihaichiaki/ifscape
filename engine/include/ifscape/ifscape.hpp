@@ -71,6 +71,7 @@ struct Material3D {
     float sway = 0, transmission = 0; // thin diffuse backlighting for foliage and cloth
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
+    bool visible = true; // omit this slot from all draw and shadow passes
     // D3D12 illustrative lighting. A named mode selects a light response,
     // never a character or a mesh name. Line widths are in 1080p pixels.
     std::string shading = "pbr", shadeMap, matcapMap, shadeRamp;

@@ -315,6 +315,8 @@ SpringReport3D advanceSprings(const Rig& rig, Mesh& mesh, const Mat4& actor,
         throw std::invalid_argument("spring3D expected 0..0.1 seconds and wind within 1000 m/s");
     if (tick.saveSlot > SpringTick3D::maxSlots || tick.loadSlot > SpringTick3D::maxSlots)
         throw std::invalid_argument("spring3D slot outside range");
+    if (tick.disabledParts && !profile->rigid)
+        throw std::invalid_argument("spring3D disabledParts requires rigidRig");
     if (tick.loadSlot) {
         if (tick.saveSlot || tick.reset || tick.seconds != 0)
             throw std::invalid_argument("spring3D loadSlot requires a separate zero-second sample");

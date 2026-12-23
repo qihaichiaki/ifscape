@@ -47,7 +47,12 @@ with Path("lintel.glb").open("xb") as output:
 ```lua
 local previous = c.material3D("arch", "slate")
 local wet = c.material3D("arch", "slate", {roughness=.25, metallic=.2})
+-- 暂时隐藏指定槽。恢复时保留上面设置的表面参数。
+c.material3D("arch", "slate", {visible=false})
+c.material3D("arch", "slate", {visible=true})
 ```
+
+`visible` 默认开启。关闭后跳过该槽的几何绘制和投影，包括 D3D12 光追场景。骨架、动画、独立配置的遮挡胶囊与碰撞仍然有效。换装时可同时切换物理部件，见 [PMX](pmx.md)。
 
 `albedo`、`normal`、`orm`、`emissionMap` 使用 `assets/` 下的 PNG 或 JPEG。`metallic` 和 `roughness` 的因子范围是 0 至 1，`-1` 恢复模型值。
 

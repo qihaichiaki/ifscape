@@ -191,7 +191,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
     const Pose& pose = sample && !mesh.deformation ? display.pose(owner_, distant, src, fixed) : fixed;
     const auto nearFade = proximityFade(mesh, matrix, Vec3(state.eyeTime), src, pose, file);
     for (const auto& section : src.sections) {
-        if (!mask_.empty() && !mask_[section.node])
+        if ((!mask_.empty() && !mask_[section.node]) || !overrideFor(section.material, mesh).visible)
             continue;
         DrawData item{};
         material(item, mesh, section.material);

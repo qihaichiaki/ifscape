@@ -173,6 +173,29 @@ void readReactions(SpringProfile& profile, const Rig& rig, const Json& items,
     }
 }
 
+// Keep one topology and one set of skin weights even when the probes
+// touching this surface come from different, independently removable parts.
+void readSampleParts(const Json& item, std::vector<SpringProfile::Support::Point>& samples) {
+    const auto spans = item.find("sampleParts");
+    if (spans == item.end())
+        return;
+    if (!spans->is_array())
+        throw std::invalid_argument("rigidRig expected sampleParts array");
+    size_t first = 0;
+    for (const auto& span : *spans) {
+        fields(span, {"count", "parts", "unlessParts", "anyParts"});
+        const auto& count = span.at("count");
+        if (!count.is_number_integer() || !count.get<uint64_t>() || count.get<uint64_t>() > samples.size() - first)
+            throw std::invalid_argument("rigidRig invalid sampleParts count");
+        const auto filter = partFilter(span);
+        const auto end = first + count.get<size_t>();
+        while (first < end)
+            samples[first++].filter = filter;
+    }
+    if (first != samples.size())
+        throw std::invalid_argument("rigidRig sampleParts must cover all samples");
+}
+
 void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                  const std::map<std::string, size_t>& indices, const std::vector<std::optional<size_t>>& nearest) {
     const auto node = [&](const Json& key) { return rig.resolve(key.get_ref<const std::string&>(), profile.model); };
@@ -185,6 +208,9 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
         throw std::invalid_argument("spring3D too many skinContacts for this profile");
     for (const auto& item : entries) {
         const float compliance = number(item, "compliance", .01f, 0, 1000);
+        if (!profile.rigid && (item.contains("parts") || item.contains("unlessParts") || item.contains("anyParts")))
+            throw std::invalid_argument("spring3D optional contacts require rigidRig");
+        const auto filter = partFilter(item);
         bool driven = false;
         const auto vertex = [&](const Json& table, float sign) {
             const size_t maxInfluences = profile.rigid ? 12 : 4;
@@ -206,7 +232,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 influences[i].weight /= sum;
         };
         if (item.contains("support")) {
-            fields(item, {"support", "samples", "radius", "compliance"});
+            fields(item, {"support", "samples", "radius", "compliance", "parts", "unlessParts", "anyParts", "sampleParts"});
             const auto& data = item.at("support");
             fields(data, {"vertices", "triangles", "thickness", "friction", "inside", "insideOffset", "reverse",
                           "outerFit", "stiffness", "dissipation", "continuous"});
@@ -219,6 +245,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 meshVertices > 32768 || meshFaces > 65536)
                 throw std::invalid_argument("rigidRig expected a weighted support mesh and samples");
             auto& patch = samples.supports.emplace_back();
+            patch.filter = filter;
             patch.radius = number(item, "radius", 0, 0, 100);
             patch.thickness = number(data, "thickness", .02f, 1.e-5f, 100);
             patch.friction = number(data, "friction", 0, 0, 2);
@@ -249,7 +276,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 vertex(v, 1);
                 if (driven && !patch.inside)
                     throw std::invalid_argument("moving skin support requires an inside direction");
-                patch.vertices.push_back({start, v.size()});
+                patch.vertices.push_back({start, v.size(), {}});
                 Vec3 p(0);
                 for (auto j = start; j < influences.size(); ++j) {
                     const auto& w = influences[j];
@@ -281,11 +308,12 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                     if (const auto carrier = influences[j].link; carrier && inner[*carrier])
                         throw std::invalid_argument("skin contact must separate disjoint carriers");
                 patch.fitSamples |= driven;
-                patch.samples.push_back({start, v.size()});
+                patch.samples.push_back({start, v.size(), {}});
             }
+            readSampleParts(item, patch.samples);
             if (data.contains("outerFit")) {
                 const auto& outer = data.at("outerFit");
-                fields(outer, {"samples", "thickness", "radius", "continuous"});
+                fields(outer, {"samples", "thickness", "radius", "continuous", "sampleParts"});
                 const auto& list = outer.at("samples");
                 meshVertices += list.size();
                 if (!patch.inside || !list.is_array() || list.empty() || meshVertices > 32768 ||
@@ -302,11 +330,12 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                     vertex(v, 1);
                     if (driven)
                         throw std::invalid_argument("outerFit needs animated exterior points");
-                    patch.outerFit.push_back({start, v.size()});
+                    patch.outerFit.push_back({start, v.size(), {}});
                 }
+                readSampleParts(outer, patch.outerFit);
             }
         } else if (item.contains("samples")) {
-            fields(item, {"samples", "collide", "radius", "compliance", "patch"});
+            fields(item, {"samples", "collide", "radius", "compliance", "patch", "parts", "unlessParts", "anyParts"});
             if (profile.rigid && item.contains("patch"))
                 throw std::invalid_argument("rigidRig always batches skin contacts");
             const auto patch = item.value("patch", false) ? skinContacts.size() + 1 : 0;
@@ -331,10 +360,10 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 vertex(sample, 1);
                 if (!driven)
                     throw std::invalid_argument("spring3D sample requires a simulated chain");
-                skinContacts.push_back({first, sample.size(), 0, compliance, mask, radius, false, patch});
+                skinContacts.push_back({first, sample.size(), 0, compliance, mask, radius, false, patch, 0, filter});
             }
         } else {
-            fields(item, {"a", "b", "fraction", "maxStretch", "compliance", "anchorA"});
+            fields(item, {"a", "b", "fraction", "maxStretch", "compliance", "anchorA", "parts", "unlessParts", "anyParts"});
             if (item.contains("maxStretch") && (!profile.rigid || item.contains("fraction")))
                 throw std::invalid_argument("maxStretch needs a rigidRig edge without fraction");
             const auto first = influences.size();
@@ -347,7 +376,7 @@ void readSamples(SpringProfile& profile, const Rig& rig, const Json& entries,
                 throw std::invalid_argument("spring3D skin contact requires a simulated chain");
             skinContacts.push_back({first, influences.size() - first, number(item, "fraction", .5f, 0, 1),
                                     compliance, 0, 0, anchor, 0,
-                                    item.contains("maxStretch") ? number(item, "maxStretch", 1, 1, 10) : 0.f});
+                                    item.contains("maxStretch") ? number(item, "maxStretch", 1, 1, 10) : 0.f, filter});
         }
     }
     if (samples.contacts.size() > limit)

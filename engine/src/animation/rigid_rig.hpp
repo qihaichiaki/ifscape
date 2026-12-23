@@ -8,6 +8,7 @@ struct RigidRig {
         int node;
         unsigned mode;
         articulation::Frame offset;
+        articulation::PartFilter filter;
     };
     struct Grant {
         size_t node, source;

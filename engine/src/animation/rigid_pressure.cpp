@@ -132,40 +132,52 @@ class SkinPressure final : public articulation::Surface {
         // Cache contact levers in body space. Interpolate changing weights'
         // offsets (e.g. keyed descendants) and animated boundary samples.
         const auto& samples = profile.samples;
-        const auto count = prior ? prior->rigid->surfaceOffsets.size() : samples.influences.size();
-        weights.reserve(count);
-        pose.surfaceOffsets.reserve(count);
+        const auto disabled = pose.history.disabledParts;
+        const auto previous = prior ? prior->rigid->history.disabledParts : disabled;
+        // Address history by the immutable source indices. Filtering one
+        // patch must never splice its last-frame sweep into another patch.
+        weights.reserve(samples.influences.size());
+        pose.surfaceOffsets.resize(samples.influences.size());
+        pose.inside.resize(samples.supports.size());
         patches.reserve(samples.supports.size());
-        const auto cache = [&](const auto& c) {
-            const Range range{weights.size(), c.count};
+        const auto cache = [&](const auto& c, bool wasActive) {
+            const Range range{weights.size(), c.count, {}};
             for (size_t j = c.first; j < c.first + c.count; ++j) {
                 const auto& w = samples.influences[j];
                 const int d = rig.driver[w.link.value_or(w.node)];
-                const bool attached = d >= 0 && rig.bindings[d].mode == 1;
+                const bool dynamic = d >= 0 && rig.bindings[d].mode == 1;
+                const bool attached = dynamic && rig.bindings[d].filter.active(disabled);
                 auto offset = point(w.node, w.offset);
                 if (attached) {
                     const auto& f = pose.history.targets[d];
                     offset = glm::conjugate(f.rotation) * (offset - f.center);
                 }
-                const auto from = prior ? prior->rigid->surfaceOffsets.at(weights.size()) : offset;
-                const auto grant = rig.pressureGrant[w.node];
+                const bool sameFrame = !dynamic || attached == rig.bindings[d].filter.active(previous);
+                const auto from = prior && wasActive && sameFrame ? prior->rigid->surfaceOffsets[j] : offset;
+                auto grant = rig.pressureGrant[w.node];
+                if (grant >= 0 && !rig.bindings[grants[grant].body].filter.active(disabled))
+                    grant = -1;
                 const auto body = grant >= 0 ? grants[grant].body : (attached ? d : -1);
                 const int motor = drives && body < 0 ? rig.driveOf[w.node] : -1;
-                weights.push_back({body, motor, grant, w.weight, w.link.has_value(), from, offset - from});
-                pose.surfaceOffsets.push_back(offset);
+                weights.push_back({body, motor, grant, w.weight, attached && w.link.has_value(), from, offset - from});
+                pose.surfaceOffsets[j] = offset;
             }
             return range;
         };
         for (const auto& c : samples.contacts) {
             if (!c.mask)
                 break;
-            if (!(c.mask & mask))
+            if (!(c.mask & mask) || !c.filter.active(disabled))
                 continue;
             particles.push_back({weights.size(), c.count, c.mask & mask, c.radius * scale});
-            cache(c);
+            cache(c, c.filter.active(previous));
         }
         if (frequency > 0)
-            for (const auto& c : samples.supports) {
+            for (size_t i = 0; i < samples.supports.size(); ++i) {
+                const auto& c = samples.supports[i];
+                if (!c.filter.active(disabled))
+                    continue;
+                const bool wasActive = c.filter.active(previous);
                 auto& p = patches.emplace_back();
                 p.shape = c.shape.get();
                 p.radius = c.radius * scale;
@@ -176,22 +188,24 @@ class SkinPressure final : public articulation::Surface {
                 p.dissipation = c.dissipation;
                 if (c.inside) {
                     const auto current = point(*c.inside, c.insideOffset);
-                    p.inside = prior ? prior->rigid->inside.at(pose.inside.size()) : current;
+                    p.inside = prior && wasActive ? prior->rigid->inside[i] : current;
                     p.motion = current - *p.inside;
                     p.reverse = c.reverse;
-                    pose.inside.push_back(current);
+                    pose.inside[i] = current;
                 }
                 p.vertices.reserve(c.vertices.size());
                 p.samples.reserve(c.samples.size());
                 for (const auto& vertex : c.vertices)
-                    p.vertices.push_back(cache(vertex));
+                    p.vertices.push_back(cache(vertex, wasActive));
                 for (const auto& probe : c.samples)
-                    p.samples.push_back(cache(probe));
+                    if (probe.filter.active(disabled))
+                        p.samples.push_back(cache(probe, wasActive && probe.filter.active(previous)));
                 if (c.sweepOuter) {
                     p.outerRadius = c.outerRadius * scale;
                     p.outer.reserve(c.outerFit.size());
                     for (const auto& v : c.outerFit)
-                        p.outer.push_back(cache(v));
+                        if (v.filter.active(disabled))
+                            p.outer.push_back(cache(v, wasActive && v.filter.active(previous)));
                 }
                 p.positions.resize(p.vertices.size());
                 p.moves.resize(p.vertices.size());
@@ -386,7 +400,7 @@ class SkinPressure final : public articulation::Surface {
         grid.build(volumes, mask, 1);
         std::fill(loads.begin(), loads.end(), Load{});
         for (const auto& p : particles) {
-            const auto [point, dp] = evaluate({p.first, p.count});
+            const auto [point, dp] = evaluate({p.first, p.count, {}});
             const Vec3 end = point + dp;
             auto active = grid.query(glm::min(point, end) - p.radius, glm::max(point, end) + p.radius, p.mask);
             if (!active)

@@ -457,6 +457,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
         a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
         a("mirror",v.mirror);
+        a("visible", v.visible);
         // Preserve the artist's controls across a temporary switch to PBR.
         a("shading", v.shading);
         a("shadeMap", v.shadeMap);

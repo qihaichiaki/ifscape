@@ -30,6 +30,8 @@ struct SpringTick3D {
     // clock. The caller restores the corresponding animation and root.
     static constexpr unsigned maxSlots = 16;
     unsigned saveSlot{}, loadSlot{};
+    // Optional rigidRig parts absent from this step. Bits are profile-defined.
+    uint32_t disabledParts{};
 };
 
 struct SpringReport3D {

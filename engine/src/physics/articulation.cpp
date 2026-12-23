@@ -55,7 +55,7 @@ const JPH::Shape* shape(const Body& body) {
     return new JPH::SphereShape(body.size.x);
 }
 
-void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body& b) {
+JPH::Constraint* connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body& b) {
     Six s;
     s.mNumVelocityStepsOverride = j.iterations;
     s.mConstraintPriority = j.priority;
@@ -97,6 +97,7 @@ void connect(JPH::PhysicsSystem& world, const Joint& j, JPH::Body& a, JPH::Body&
         if (motors & (1u << k))
             constraint->SetMotorState(Six::EAxis(k), JPH::EMotorState::Position);
     world.AddConstraint(constraint);
+    return constraint;
 }
 
 // Reuse one pool across large rigs. The last rig releases the threads
@@ -158,7 +159,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
     std::string initial;
     uint64_t serial{}, loaded{};
     float lastStep = 0;
-    size_t constraints = 0;
+    std::vector<JPH::Constraint*> constraints; // owned and checkpointed by world
     std::atomic<size_t> contacts{0}, obstacles{0}, reactionCount{0};
 
     // User data: 0 = simulated, 1 = scenery, 2+i = animated body i.
@@ -281,6 +282,53 @@ class Simulation final : public Solver, private JPH::ContactListener {
             throw std::runtime_error("mismatched rigidRig checkpoint");
     }
 
+    // Jolt records only bodies in the broad phase. Recreate membership
+    // before restoring a checkpoint, keeping IDs and joint order stable.
+    // A null snapshot means the original all-bodies bind pose.
+    void selectBodies(const History* snapshot) {
+        auto& api = world.GetBodyInterfaceNoLock();
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            auto* body = bodies[i];
+            const bool enabled = !snapshot || config.bodies[i].filter.active(snapshot->disabledParts);
+            if (enabled == body->IsInBroadPhase())
+                continue;
+            if (enabled)
+                api.AddBody(body->GetID(), activate);
+            else
+                api.RemoveBody(body->GetID());
+        }
+    }
+
+    void switchParts(const History& now, const History* before, float seconds) {
+        selectBodies(&now);
+        if (before) {
+            auto& api = world.GetBodyInterfaceNoLock();
+            for (size_t i = 0; i < bodies.size(); ++i) {
+                auto* body = bodies[i];
+                if (!body->IsInBroadPhase() || config.bodies[i].filter.active(before->disabledParts))
+                    continue;
+                // Seed only new pieces at this step's starting pose. Use
+                // the animated sweep for initial COM and angular velocity.
+                const auto& start = before->targets[i];
+                const auto& end = now.targets[i];
+                api.SetPositionAndRotation(body->GetID(), toJolt(start.center), toJolt(start.rotation), activate);
+                body->MoveKinematic(toJolt(end.center), toJolt(end.rotation), seconds);
+                api.InvalidateContactCache(body->GetID());
+            }
+        }
+        for (size_t i = 0; i < constraints.size(); ++i) {
+            auto* constraint = constraints[i];
+            if (!constraint)
+                continue;
+            const auto& j = config.joints[i];
+            const bool enabled = bodies[j.a]->IsInBroadPhase() && bodies[j.b]->IsInBroadPhase();
+            if (constraint->GetEnabled() != enabled) {
+                constraint->ResetWarmStart();
+                constraint->SetEnabled(enabled);
+            }
+        }
+    }
+
     void borders(std::span<const SpringObstacle3D> input, Vec3 origin, float metres) {
         auto& api = world.GetBodyInterfaceNoLock();
         for (size_t i = 0; i < proxies.size(); ++i) {
@@ -371,10 +419,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
         for (const auto& j : config.joints)
             // Some PMX editors emit self-links for isolated ballast bodies.
             // Preserve source indices, never give Jolt a body paired with itself.
-            if (j.a != j.b) {
-                connect(world, j, *bodies[j.a], *bodies[j.b]);
-                ++constraints;
-            }
+            constraints.push_back(j.a != j.b ? connect(world, j, *bodies[j.a], *bodies[j.b]) : nullptr);
         for (auto& p : proxies) {
             JPH::BodyCreationSettings def(new JPH::SphereShape(.01f), V(0, -1.e5f, 0), Q::sIdentity(),
                                           Motion::Kinematic, Filter::sGetObjectLayer(scenery, 0));
@@ -394,13 +439,18 @@ class Simulation final : public Solver, private JPH::ContactListener {
         // the full immutable checkpoint for forks, retries and other actors.
         const bool resume = loaded && before && before->checkpoint == loaded;
         loaded = 0;
-        if (!resume)
+        now.disabledParts = tick.disabledParts;
+        if (!resume) {
+            selectBodies(before);
             restore(before ? before->snapshot : initial);
+        }
         auto& api = world.GetBodyInterfaceNoLock();
         float seconds = tick.seconds > 1.e-6f ? tick.seconds : 1.f / 60;
         const unsigned steps = std::max(1u, unsigned(std::ceil(seconds * 60 * config.substeps - 1.e-4f)));
         const auto h = seconds / float(steps);
         setDamping(h);
+        if (!before || before->disabledParts != now.disabledParts)
+            switchParts(now, before, seconds);
         borders(tick.obstacles, before ? before->origin : origin, metres);
         // A translating, nonrotating frame avoids both large coordinates
         // and spurious drag at constant speed. Acceleration and turns remain.
@@ -418,7 +468,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
         feedback.resize(boundary ? bodies.size() : 0);
         if (boundary)
             for (size_t i = 0; i < bodies.size(); ++i)
-                feedback[i].enabled = boundary->tracks(i);
+                feedback[i].enabled = bodies[i]->IsInBroadPhase() && boundary->tracks(i);
         const unsigned count = before ? steps : config.warmup;
         // Spread the full frame acceleration over the substeps. In particular,
         // take-off and landing must deliver their impulse on the vertical axis.
@@ -433,7 +483,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
             for (size_t i = 0; i < bodies.size(); ++i) {
                 auto* body = bodies[i];
                 const auto& b = config.bodies[i];
-                if (b.mode) {
+                if (b.mode && body->IsInBroadPhase()) {
                     body->SetLinearVelocityClamped(body->GetLinearVelocity() * retention[i] + dv);
                     // Ambient gust is an external force. In still air a moving
                     // costume retains exactly its authored damping.
@@ -449,7 +499,7 @@ class Simulation final : public Solver, private JPH::ContactListener {
                 return Frame{glm::mix(old.center, f.center, t), glm::slerp(old.rotation, f.rotation, t)};
             };
             for (size_t i = 0; i < bodies.size(); ++i) {
-                if (config.bodies[i].mode)
+                if (config.bodies[i].mode || !bodies[i]->IsInBroadPhase())
                     continue;
                 auto target = animated(i);
                 if (boundary) {
@@ -483,11 +533,16 @@ class Simulation final : public Solver, private JPH::ContactListener {
         }
         report.contacts = count ? contacts.load(std::memory_order_relaxed) : 0;
         report.obstacles = count ? obstacles.load(std::memory_order_relaxed) : 0;
-        report.rigidBodies = bodies.size();
-        report.constraints = constraints;
+        report.rigidBodies = std::count_if(bodies.begin(), bodies.end(), [](auto* b) { return b->IsInBroadPhase(); });
+        report.constraints = std::count_if(constraints.begin(), constraints.end(),
+                                           [](auto* c) { return c && c->GetEnabled(); });
         report.rigidSubsteps = count;
         now.solved.reserve(bodies.size());
         for (auto* body : bodies) {
+            if (!body->IsInBroadPhase()) {
+                now.solved.push_back(now.targets[now.solved.size()]);
+                continue;
+            }
             auto p = fromJolt(body->GetPosition());
             auto q = fromJolt(body->GetRotation());
             if (!(glm::dot(p, p) < 1.e12f && std::abs(glm::dot(q, q) - 1) < .001f))
