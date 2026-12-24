@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 class CaptureGuard(unittest.TestCase):
     def setUp(self):
-        from tests.e2e import showcase
+        from tests.support import windows_capture
 
         def owner(window, pointer):
             ct.cast(pointer, ct.POINTER(wt.DWORD))[0] = 123
@@ -20,7 +20,7 @@ class CaptureGuard(unittest.TestCase):
             ct.cast(pointer, ct.POINTER(wt.RECT))[0] = box
             return True
 
-        api = self.api = object.__new__(showcase.Windows)
+        api = self.api = object.__new__(windows_capture.Windows)
         api.desktops = SimpleNamespace(current=lambda thread: 3, name=str, thread=lambda: 88, input_name=lambda: "3")
         api.owner = owner
         api.visible = lambda window: True
@@ -32,7 +32,7 @@ class CaptureGuard(unittest.TestCase):
         api.top = lambda parent: 1
         api.neighbor = lambda window, direction: 1
         api.awareness = lambda dpi: -4
-        images = patch.object(showcase.ImageGrab, "grab", return_value=SimpleNamespace(size=(800, 600)))
+        images = patch.object(windows_capture.ImageGrab, "grab", return_value=SimpleNamespace(size=(800, 600)))
         self.grab = images.start()
         self.addCleanup(images.stop)
 

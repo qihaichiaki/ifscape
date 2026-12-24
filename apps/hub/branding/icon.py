@@ -15,11 +15,7 @@ from toolchain.paths import ROOT, TOOLS
 from toolchain.sessions.web import browser_path
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
-PAGES = (
-    "engine/web/index.html",
-    "scripts/showcase/index.html",
-    "scripts/showcase/review.html",
-)
+PAGES = ("engine/web/index.html",)
 TILE = '<rect width="100" height="100" rx="23" fill="#0C2330"/>'
 LIGHT = ("#20A48C", "#F9B548", "#0C786F", "#DC7329", "#095552", "#B65225", "#16776C")
 

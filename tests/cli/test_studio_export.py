@@ -187,7 +187,6 @@ class StudioComponentTests(unittest.TestCase):
             "examples/skyway/game.json",
             "docs/morph3d.md",
             "tests/fixtures/media/ui/sound.png",
-            "scripts/showcase/launcher.cpp",
             "licenses/glm.txt",
             "licenses/README.md",
         }
@@ -201,6 +200,7 @@ class StudioComponentTests(unittest.TestCase):
             "apps/hub/branding/icon.py",
             "apps/hub/branding/banner.svg",
             "scripts/export.py",
+            "scripts/review.py",
             "games/mine/game.json",
             ".local/tools/old.py",
             "reports/build.json",

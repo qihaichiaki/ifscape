@@ -48,6 +48,35 @@ class EvidenceTests(unittest.TestCase):
         self.component = {}
         self.png = (ROOT / "templates/2d/assets/pilot.png").read_bytes()
 
+    def test_offline_index_uses_current_players_and_survives_final_receipt(self):
+        from scripts.release import players
+        from scripts.review import page
+
+        packages = {
+            stem: dict(
+                project=project,
+                platform=host,
+                profile=profile,
+                bytes=123,
+                buildSeconds=1,
+                identity="a" * 64,
+                sha256=f"{i:064x}",
+                manifestSha256="c" * 64,
+            )
+            for i, (stem, project, host, profile) in enumerate(players())
+        }
+        write_json(self.reports / "players.json", dict(version=VERSION, revision=REVISION, packages=packages))
+        (self.reports / "frame & #1.png").write_bytes(self.png)
+        report = page(self.reports, evidence.report_files(self.reports))
+        for stem in packages:
+            self.assertIn(stem, report)
+        self.assertIn('href="players.json"', report)
+        self.assertIn('src="frame%20%26%20%231.png"', report)
+        self.assertIn("frame &amp; #1.png", report)
+        (self.reports / "index.html").write_bytes(report.encode("utf-8"))
+        write_json(self.reports / "verification.json", {})
+        self.assertEqual(report, page(self.reports, evidence.report_files(self.reports)))
+
     def test_review_rejects_absolute_machine_paths_in_diagnostics(self):
         report = self.reports / "errors.json"
         for directory in (r"Z:\工作目录\sample", "z:/private root/demo"):

@@ -27,7 +27,7 @@ from tests.support import isolated_desktop
 from tests.e2e import vale_route
 from tests.support.package_support import VERSION, extract, run, now, entrypoints
 from tests.support.playtest_driver import _KEYS, _pixel
-from tests.e2e.showcase import Windows
+from tests.support.windows_capture import Windows
 from toolchain.build.package import sha256
 from toolchain.projects.project import Project, read_object, scratch_dir, write_json
 

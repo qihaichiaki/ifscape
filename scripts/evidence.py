@@ -441,7 +441,7 @@ def packages(root, files, revision, source, source_sha, component):
         and installed["archives"] == {prefix + "-Source.zip": source_sha, prefix + "-Studio.zip": studio_sha},
         "Installed workbench mismatch",
     )
-    require((root / "index.html").read_bytes() == page(root).encode("utf-8"), "Regenerate the offline report")
+    require((root / "index.html").read_bytes() == page(root, files).encode("utf-8"), "Regenerate the offline report")
     images = 0
     for name in files:
         if name.endswith(".png"):

@@ -55,7 +55,6 @@ SOURCE_FILES = {
     "apps/__init__.py",
     "apps/hub/branding/ifscape.ico",
     "scripts/requirements.txt",
-    "scripts/showcase/launcher.cpp",
 }
 
 
